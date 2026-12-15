@@ -10,20 +10,467 @@ const TAPBACK_EMOJI = {
   2005: "❓",
 };
 
-const SEND_EFFECT_LABELS = {
-  "com.apple.MobileSMS.expressivesend.impact": "以震撼效果发送",
-  "com.apple.MobileSMS.expressivesend.loud": "以放大效果发送",
-  "com.apple.MobileSMS.expressivesend.gentle": "以轻柔效果发送",
-  "com.apple.MobileSMS.expressivesend.invisibleink": "以隐形墨水效果发送",
-  "com.apple.messages.effect.CKEchoEffect": "以回声效果发送",
-  "com.apple.messages.effect.CKSpotlightEffect": "以聚光灯效果发送",
-  "com.apple.messages.effect.CKHappyBirthdayEffect": "以气球效果发送",
-  "com.apple.messages.effect.CKConfettiEffect": "以五彩纸屑效果发送",
-  "com.apple.messages.effect.CKHeartEffect": "以爱心效果发送",
-  "com.apple.messages.effect.CKLasersEffect": "以镭射效果发送",
-  "com.apple.messages.effect.CKFireworksEffect": "以烟花效果发送",
-  "com.apple.messages.effect.CKSparklesEffect": "以欢庆效果发送",
+const LANG_STORAGE_KEY = "micago_web_lang";
+const SUPPORTED_LANGS = ["en", "zh-Hans", "zh-Hant"];
+
+const I18N = {
+  en: {
+    langBadge: "EN",
+    switchLang: "Switch language (EN / 简 / 繁)",
+    themeLight: "Switch to light mode",
+    themeDark: "Switch to dark mode",
+    connecting: "Connecting…",
+    accessPassword: "Access password",
+    unlock: "Unlock",
+    errWrongPassword: "Incorrect password. Please try again.",
+    errTooManyAttempts: "Too many attempts. Please try again later.",
+    errLoginFailed: "Sign-in failed",
+    errServerUnreachable: "Unable to connect to server",
+    collapseSidebar: "Collapse sidebar",
+    showSidebar: "Show sidebar",
+    logout: "Sign out",
+    searchContacts: "Search contacts",
+    clearSearch: "Clear search",
+    filterAll: "All",
+    filterUnread: "Unread",
+    loadingChats: "Loading conversations…",
+    noMatchingContacts: "No matching contacts",
+    noUnreadChats: "No unread conversations",
+    noChats: "No conversations yet",
+    youPrefix: "You: ",
+    you: "You",
+    markRead: "Mark as read",
+    markUnread: "Mark as unread",
+    markedUnreadToast: "Marked as unread",
+    selectConversation: "Select a conversation",
+    scrollToBottom: "Scroll to bottom",
+    dropToAttach: "Drop files to attach",
+    membersCount: "{n} members",
+    switchRoute: "Switch send address",
+    backToChats: "Back to conversations",
+    searchChat: "Search messages",
+    mediaFilesLinks: "Media, files & links",
+    live: "Live",
+    reconnecting: "Reconnecting",
+    liveTooltip: "Real-time sync connected",
+    reconnectingTooltip: "Reconnecting…",
+    inChatSearchPlaceholder: "Search messages or files in this chat…",
+    closeSearch: "Close search",
+    searching: "Searching…",
+    noSearchMatches: "No matching messages",
+    msgPlaceholder: "[Message]",
+    locateFailed: "Could not locate message",
+    locateError: "Failed to locate message",
+    locateNotVisible: "Message not found in current view",
+    loading: "Loading…",
+    noContent: "Nothing here yet",
+    noMedia: "No photos or videos",
+    videoBadge: "Video",
+    attachment: "Attachment",
+    locate: "Locate",
+    noFiles: "No files",
+    noLinks: "No links",
+    loadMore: "Load more",
+    tabMedia: "Media",
+    tabFiles: "Files",
+    tabLinks: "Links",
+    close: "Close",
+    loadMediaError: "Failed to load media",
+    loadingMessages: "Loading messages…",
+    loadingOlder: "Loading earlier messages…",
+    loadOlder: "Load earlier messages",
+    noMessages: "No messages yet",
+    retracted: "Message unsent",
+    attSticker: "[Sticker]",
+    attVoice: "[Voice message]",
+    attPhoto: "[Photo]",
+    attVideo: "[Video]",
+    attFilePrefix: "[File]",
+    attBracket: "[Attachment]",
+    attSingleDraft: "[Attachment] {name}",
+    attMultiDraft: "[{n} attachments]",
+    clickToDownload: "Click to download",
+    statusFailed: "Send failed",
+    statusUnconfirmed: "Awaiting confirmation…",
+    statusSending: "Sending…",
+    statusEdited: "Edited",
+    statusRead: "Read",
+    statusDelivered: "Delivered",
+    copyText: "Copy text",
+    copied: "Copied",
+    copyFailed: "Copy failed",
+    remove: "Remove",
+    readonlyRoute: "This route is view-only (SMS sending is not enabled on Mac)",
+    removeAttachment: "Remove attachment",
+    addAttachment: "Attach files",
+    send: "Send",
+    sms: "SMS",
+    message: "Message",
+    downloadOriginal: "Download original",
+    prevImage: "Previous",
+    nextImage: "Next",
+    maxFilesToast: "Up to 12 files per message",
+    loadChatsError: "Failed to load conversations",
+    loadChatsNetworkError: "Failed to load conversations. Check your connection.",
+    loadHistoryError: "Failed to load message history",
+    sendAttError: "Failed to send attachment",
+    sendAttNetworkError: "Failed to send attachment. Check your connection.",
+    sendMsgError: "Failed to send message",
+    sendMsgNetworkError: "Send failed. Check your connection.",
+    sysGroupRenamedTo: "Group name changed to \"{title}\"",
+    sysMemberLeft: "Someone left the group",
+    sysMemberJoined: "Someone joined the group",
+    sysGroupRenamed: "Group name changed",
+    sysGroupPhotoChanged: "Group photo changed",
+    sysGroupUpdated: "Group info updated",
+    yesterday: "Yesterday",
+    todayAt: "Today {time}",
+    yesterdayAt: "Yesterday {time}",
+    listSep: ", ",
+    effects: {
+      "com.apple.MobileSMS.expressivesend.impact": "Sent with Slam",
+      "com.apple.MobileSMS.expressivesend.loud": "Sent with Loud",
+      "com.apple.MobileSMS.expressivesend.gentle": "Sent with Gentle",
+      "com.apple.MobileSMS.expressivesend.invisibleink": "Sent with Invisible Ink",
+      "com.apple.messages.effect.CKEchoEffect": "Sent with Echo",
+      "com.apple.messages.effect.CKSpotlightEffect": "Sent with Spotlight",
+      "com.apple.messages.effect.CKHappyBirthdayEffect": "Sent with Balloons",
+      "com.apple.messages.effect.CKConfettiEffect": "Sent with Confetti",
+      "com.apple.messages.effect.CKHeartEffect": "Sent with Love",
+      "com.apple.messages.effect.CKLasersEffect": "Sent with Lasers",
+      "com.apple.messages.effect.CKFireworksEffect": "Sent with Fireworks",
+      "com.apple.messages.effect.CKSparklesEffect": "Sent with Celebration",
+    },
+  },
+  "zh-Hans": {
+    langBadge: "简",
+    switchLang: "切换语言（EN / 简 / 繁）",
+    themeLight: "切换浅色模式",
+    themeDark: "切换深色模式",
+    connecting: "正在连接…",
+    accessPassword: "访问密码",
+    unlock: "解锁",
+    errWrongPassword: "密码错误，请重试",
+    errTooManyAttempts: "错误次数过多，请稍后再试",
+    errLoginFailed: "登录失败",
+    errServerUnreachable: "无法连接到服务器",
+    collapseSidebar: "收起边栏",
+    showSidebar: "显示边栏",
+    logout: "退出登录",
+    searchContacts: "搜索联系人",
+    clearSearch: "清除搜索",
+    filterAll: "全部",
+    filterUnread: "未读",
+    loadingChats: "正在加载会话…",
+    noMatchingContacts: "没有匹配的联系人",
+    noUnreadChats: "暂无未读会话",
+    noChats: "暂无会话",
+    youPrefix: "你: ",
+    you: "你",
+    markRead: "标为已读",
+    markUnread: "标为未读",
+    markedUnreadToast: "已标为未读",
+    selectConversation: "选择一个会话",
+    scrollToBottom: "回到底部",
+    dropToAttach: "松开即可添加到发送栏",
+    membersCount: "{n} 位成员",
+    switchRoute: "切换发送地址",
+    backToChats: "返回会话列表",
+    searchChat: "搜索聊天记录",
+    mediaFilesLinks: "媒体、文件与链接",
+    live: "实时",
+    reconnecting: "重连中",
+    liveTooltip: "实时同步已连接",
+    reconnectingTooltip: "正在重连…",
+    inChatSearchPlaceholder: "搜索本会话消息或文件名…",
+    closeSearch: "关闭搜索",
+    searching: "搜索中…",
+    noSearchMatches: "没有找到匹配的消息",
+    msgPlaceholder: "[消息]",
+    locateFailed: "未能定位到该消息",
+    locateError: "定位消息失败",
+    locateNotVisible: "未在当前视图中找到该消息",
+    loading: "加载中…",
+    noContent: "暂无内容",
+    noMedia: "暂无图片或视频",
+    videoBadge: "视频",
+    attachment: "附件",
+    locate: "定位",
+    noFiles: "暂无文件",
+    noLinks: "暂无链接",
+    loadMore: "加载更多",
+    tabMedia: "媒体",
+    tabFiles: "文件",
+    tabLinks: "链接",
+    close: "关闭",
+    loadMediaError: "加载媒体资料失败",
+    loadingMessages: "正在加载消息…",
+    loadingOlder: "正在加载更早历史…",
+    loadOlder: "加载更早消息",
+    noMessages: "暂无消息",
+    retracted: "消息已撤回",
+    attSticker: "[贴纸]",
+    attVoice: "[语音消息]",
+    attPhoto: "[图片]",
+    attVideo: "[视频]",
+    attFilePrefix: "[文件]",
+    attBracket: "[附件]",
+    attSingleDraft: "[附件] {name}",
+    attMultiDraft: "[{n} 个附件]",
+    clickToDownload: "点击下载",
+    statusFailed: "发送失败",
+    statusUnconfirmed: "等待确认…",
+    statusSending: "发送中…",
+    statusEdited: "已编辑",
+    statusRead: "已读",
+    statusDelivered: "已送达",
+    copyText: "复制文本",
+    copied: "已复制",
+    copyFailed: "复制失败",
+    remove: "移除",
+    readonlyRoute: "此路线当前仅可查看（未在 Mac 端启用 SMS 发送）",
+    removeAttachment: "移除附件",
+    addAttachment: "添加附件",
+    send: "发送",
+    sms: "短信",
+    message: "消息",
+    downloadOriginal: "下载原图",
+    prevImage: "上一张",
+    nextImage: "下一张",
+    maxFilesToast: "单次最多附加 12 个文件",
+    loadChatsError: "加载会话失败",
+    loadChatsNetworkError: "加载会话失败，请检查网络连接",
+    loadHistoryError: "加载历史消息失败",
+    sendAttError: "附件发送失败",
+    sendAttNetworkError: "附件发送失败，请检查网络连接",
+    sendMsgError: "消息发送失败",
+    sendMsgNetworkError: "发送失败，请检查网络连接",
+    sysGroupRenamedTo: "群名称已更改为「{title}」",
+    sysMemberLeft: "有成员退出了群聊",
+    sysMemberJoined: "有成员加入了群聊",
+    sysGroupRenamed: "群名称已更改",
+    sysGroupPhotoChanged: "群头像已更改",
+    sysGroupUpdated: "群组信息已更新",
+    yesterday: "昨天",
+    todayAt: "今天 {time}",
+    yesterdayAt: "昨天 {time}",
+    listSep: "、",
+    effects: {
+      "com.apple.MobileSMS.expressivesend.impact": "以震撼效果发送",
+      "com.apple.MobileSMS.expressivesend.loud": "以放大效果发送",
+      "com.apple.MobileSMS.expressivesend.gentle": "以轻柔效果发送",
+      "com.apple.MobileSMS.expressivesend.invisibleink": "以隐形墨水效果发送",
+      "com.apple.messages.effect.CKEchoEffect": "以回声效果发送",
+      "com.apple.messages.effect.CKSpotlightEffect": "以聚光灯效果发送",
+      "com.apple.messages.effect.CKHappyBirthdayEffect": "以气球效果发送",
+      "com.apple.messages.effect.CKConfettiEffect": "以五彩纸屑效果发送",
+      "com.apple.messages.effect.CKHeartEffect": "以爱心效果发送",
+      "com.apple.messages.effect.CKLasersEffect": "以镭射效果发送",
+      "com.apple.messages.effect.CKFireworksEffect": "以烟花效果发送",
+      "com.apple.messages.effect.CKSparklesEffect": "以欢庆效果发送",
+    },
+  },
+  "zh-Hant": {
+    langBadge: "繁",
+    switchLang: "切換語言（EN / 简 / 繁）",
+    themeLight: "切換淺色模式",
+    themeDark: "切換深色模式",
+    connecting: "正在連線…",
+    accessPassword: "存取密碼",
+    unlock: "解鎖",
+    errWrongPassword: "密碼錯誤，請重試",
+    errTooManyAttempts: "錯誤次數過多，請稍後再試",
+    errLoginFailed: "登入失敗",
+    errServerUnreachable: "無法連線到伺服器",
+    collapseSidebar: "收合側欄",
+    showSidebar: "顯示側欄",
+    logout: "登出",
+    searchContacts: "搜尋聯絡人",
+    clearSearch: "清除搜尋",
+    filterAll: "全部",
+    filterUnread: "未讀",
+    loadingChats: "正在載入對話…",
+    noMatchingContacts: "沒有相符的聯絡人",
+    noUnreadChats: "尚無未讀對話",
+    noChats: "尚無對話",
+    youPrefix: "你: ",
+    you: "你",
+    markRead: "標為已讀",
+    markUnread: "標為未讀",
+    markedUnreadToast: "已標為未讀",
+    selectConversation: "選擇一個對話",
+    scrollToBottom: "捲動到底部",
+    dropToAttach: "放開即可加入附件",
+    membersCount: "{n} 位成員",
+    switchRoute: "切換傳送地址",
+    backToChats: "返回對話列表",
+    searchChat: "搜尋聊天記錄",
+    mediaFilesLinks: "媒體、檔案與連結",
+    live: "即時",
+    reconnecting: "重新連線中",
+    liveTooltip: "即時同步已連線",
+    reconnectingTooltip: "正在重新連線…",
+    inChatSearchPlaceholder: "搜尋本對話訊息或檔名…",
+    closeSearch: "關閉搜尋",
+    searching: "搜尋中…",
+    noSearchMatches: "找不到相符的訊息",
+    msgPlaceholder: "[訊息]",
+    locateFailed: "無法定位該訊息",
+    locateError: "定位訊息失敗",
+    locateNotVisible: "在目前檢視中找不到該訊息",
+    loading: "載入中…",
+    noContent: "尚無內容",
+    noMedia: "尚無圖片或影片",
+    videoBadge: "影片",
+    attachment: "附件",
+    locate: "定位",
+    noFiles: "尚無檔案",
+    noLinks: "尚無連結",
+    loadMore: "載入更多",
+    tabMedia: "媒體",
+    tabFiles: "檔案",
+    tabLinks: "連結",
+    close: "關閉",
+    loadMediaError: "載入媒體資料失敗",
+    loadingMessages: "正在載入訊息…",
+    loadingOlder: "正在載入更早記錄…",
+    loadOlder: "載入更早訊息",
+    noMessages: "尚無訊息",
+    retracted: "訊息已收回",
+    attSticker: "[貼圖]",
+    attVoice: "[語音訊息]",
+    attPhoto: "[圖片]",
+    attVideo: "[影片]",
+    attFilePrefix: "[檔案]",
+    attBracket: "[附件]",
+    attSingleDraft: "[附件] {name}",
+    attMultiDraft: "[{n} 個附件]",
+    clickToDownload: "點擊下載",
+    statusFailed: "傳送失敗",
+    statusUnconfirmed: "等待確認…",
+    statusSending: "傳送中…",
+    statusEdited: "已編輯",
+    statusRead: "已讀",
+    statusDelivered: "已送達",
+    copyText: "複製文字",
+    copied: "已複製",
+    copyFailed: "複製失敗",
+    remove: "移除",
+    readonlyRoute: "此路線目前僅供檢視（未在 Mac 端啟用簡訊傳送）",
+    removeAttachment: "移除附件",
+    addAttachment: "加入附件",
+    send: "傳送",
+    sms: "簡訊",
+    message: "訊息",
+    downloadOriginal: "下載原圖",
+    prevImage: "上一張",
+    nextImage: "下一張",
+    maxFilesToast: "單次最多附加 12 個檔案",
+    loadChatsError: "載入對話失敗",
+    loadChatsNetworkError: "載入對話失敗，請檢查網路連線",
+    loadHistoryError: "載入歷史訊息失敗",
+    sendAttError: "附件傳送失敗",
+    sendAttNetworkError: "附件傳送失敗，請檢查網路連線",
+    sendMsgError: "訊息傳送失敗",
+    sendMsgNetworkError: "傳送失敗，請檢查網路連線",
+    sysGroupRenamedTo: "群組名稱已更改為「{title}」",
+    sysMemberLeft: "有成員離開了群組",
+    sysMemberJoined: "有成員加入了群組",
+    sysGroupRenamed: "群組名稱已更改",
+    sysGroupPhotoChanged: "群組頭像已更改",
+    sysGroupUpdated: "群組資訊已更新",
+    yesterday: "昨天",
+    todayAt: "今天 {time}",
+    yesterdayAt: "昨天 {time}",
+    listSep: "、",
+    effects: {
+      "com.apple.MobileSMS.expressivesend.impact": "以震撼效果傳送",
+      "com.apple.MobileSMS.expressivesend.loud": "以放大效果傳送",
+      "com.apple.MobileSMS.expressivesend.gentle": "以輕柔效果傳送",
+      "com.apple.MobileSMS.expressivesend.invisibleink": "以隱形墨水效果傳送",
+      "com.apple.messages.effect.CKEchoEffect": "以回聲效果傳送",
+      "com.apple.messages.effect.CKSpotlightEffect": "以聚光燈效果傳送",
+      "com.apple.messages.effect.CKHappyBirthdayEffect": "以氣球效果傳送",
+      "com.apple.messages.effect.CKConfettiEffect": "以彩紙效果傳送",
+      "com.apple.messages.effect.CKHeartEffect": "以愛心效果傳送",
+      "com.apple.messages.effect.CKLasersEffect": "以雷射效果傳送",
+      "com.apple.messages.effect.CKFireworksEffect": "以煙火效果傳送",
+      "com.apple.messages.effect.CKSparklesEffect": "以歡慶效果傳送",
+    },
+  },
 };
+
+let currentLang = "en";
+
+function normalizeLang(raw) {
+  const s = String(raw || "").trim().toLowerCase().replaceAll("_", "-");
+  if (!s) return "en";
+  if (s.startsWith("zh")) {
+    if (s.includes("hant") || s.includes("-tw") || s.includes("-hk") || s.includes("-mo")) {
+      return "zh-Hant";
+    }
+    return "zh-Hans";
+  }
+  return "en";
+}
+
+function initLang() {
+  try {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved && SUPPORTED_LANGS.includes(saved)) {
+      currentLang = saved;
+      document.documentElement.lang = currentLang;
+      return;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const preferred =
+    (Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language || "en";
+  currentLang = normalizeLang(preferred);
+  document.documentElement.lang = currentLang;
+}
+
+function t(key, vars = null) {
+  const table = I18N[currentLang] || I18N.en;
+  let value = table[key] ?? I18N.en[key] ?? key;
+  if (vars && typeof value === "string") {
+    for (const [k, v] of Object.entries(vars)) {
+      value = value.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return value;
+}
+
+function effectLabelFor(styleId) {
+  if (!styleId) return "";
+  const table = I18N[currentLang]?.effects || I18N.en.effects;
+  return table[styleId] || I18N.en.effects[styleId] || "";
+}
+
+function cycleLang() {
+  const idx = SUPPORTED_LANGS.indexOf(currentLang);
+  currentLang = SUPPORTED_LANGS[(idx + 1) % SUPPORTED_LANGS.length];
+  document.documentElement.lang = currentLang;
+  try {
+    localStorage.setItem(LANG_STORAGE_KEY, currentLang);
+  } catch {
+    // ignore
+  }
+  renderAll();
+}
+
+function updateLangButtons() {
+  const badge = t("langBadge");
+  const label = t("switchLang");
+  document.querySelectorAll("[data-lang-toggle]").forEach((btn) => {
+    btn.textContent = badge;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  });
+}
+
+initLang();
 
 const AVATAR_GRADIENTS = [
   "linear-gradient(180deg, #5ac8fa 0%, #007aff 100%)",
@@ -98,7 +545,7 @@ function updateThemeButtons() {
   const dark = isDarkModeActive();
   document.querySelectorAll("[data-theme-toggle]").forEach((btn) => {
     btn.innerHTML = dark ? ICONS.sun : ICONS.moon;
-    const label = dark ? "切换浅色模式" : "切换深色模式";
+    const label = dark ? t("themeLight") : t("themeDark");
     btn.title = label;
     btn.setAttribute("aria-label", label);
   });
@@ -324,7 +771,7 @@ function convDisplayName(conv) {
     if (chat.chatIdentifier && chat.chatIdentifier.trim()) return chat.chatIdentifier.trim();
   }
   if (Array.isArray(chat.participants) && chat.participants.length > 0) {
-    return chat.participants.map(resolveHandle).join("、");
+    return chat.participants.map(resolveHandle).join(t("listSep"));
   }
   return chat.chatIdentifier || chat.guid;
 }
@@ -341,7 +788,7 @@ function convAvatarHash(conv) {
 
 function routeShortLabel(route) {
   const svc = (route.effectiveService || "").toLowerCase();
-  const svcText = svc === "imessage" ? "iMessage" : svc === "sms" ? "短信" : svc.toUpperCase() || "消息";
+  const svcText = svc === "imessage" ? "iMessage" : svc === "sms" ? t("sms") : svc.toUpperCase() || t("message");
   const id = (route.chatIdentifier || "").trim();
   return id ? `${id} · ${svcText}` : svcText;
 }
@@ -386,7 +833,7 @@ function addDraftFiles(fileList) {
   if (items.length === 0) return;
   for (const file of items) {
     if (state.draftFiles.length >= 12) {
-      addToast("单次最多附加 12 个文件");
+      addToast(t("maxFilesToast"));
       break;
     }
     const previewUrl = (file.type || "").startsWith("image/") ? URL.createObjectURL(file) : null;
@@ -450,7 +897,7 @@ async function checkSessionAndStart() {
   } catch {
     state.authChecked = true;
     state.authenticated = false;
-    state.loginError = "无法连接到服务器";
+    state.loginError = t("errServerUnreachable");
     renderAll();
   }
 }
@@ -623,14 +1070,14 @@ async function loadChats() {
   try {
     const res = await apiFetch("/api/chats?limit=150");
     if (!res.ok) {
-      if (res.status !== 401) addToast(await apiError(res, "加载会话失败"), "error");
+      if (res.status !== 401) addToast(await apiError(res, t("loadChatsError")), "error");
       return;
     }
     const body = await res.json();
     state.chats = body.data || [];
     updateDocumentTitle();
   } catch {
-    addToast("加载会话失败，请检查网络连接", "error");
+    addToast(t("loadChatsNetworkError"), "error");
   } finally {
     state.chatsLoading = false;
     renderFilterTabs();
@@ -686,7 +1133,7 @@ async function loadHistory(conv, beforeCursor = "") {
 
     const res = await apiFetch(`/api/messages/history?${params.toString()}`);
     if (!res.ok) {
-      if (res.status !== 401) addToast(await apiError(res, "加载历史消息失败"), "error");
+      if (res.status !== 401) addToast(await apiError(res, t("loadHistoryError")), "error");
       return;
     }
     const body = await res.json();
@@ -701,7 +1148,7 @@ async function loadHistory(conv, beforeCursor = "") {
       loading: false,
     });
   } catch {
-    addToast("加载历史消息失败", "error");
+    addToast(t("loadHistoryError"), "error");
     state.cursors.set(conv.key, { ...cur, loading: false });
   }
 
@@ -730,7 +1177,7 @@ async function locateMessageInConversation(conv, messageGuid) {
       params.set("limit", "50");
       const res = await apiFetch(`/api/messages/history?${params.toString()}`);
       if (!res.ok) {
-        addToast("未能定位到该消息", "error");
+        addToast(t("locateFailed"), "error");
         return;
       }
       const body = await res.json();
@@ -748,7 +1195,7 @@ async function locateMessageInConversation(conv, messageGuid) {
       }
       renderMessages();
     } catch {
-      addToast("定位消息失败", "error");
+      addToast(t("locateError"), "error");
       return;
     }
   }
@@ -764,7 +1211,7 @@ function highlightAndScrollToGuid(guid) {
   requestAnimationFrame(() => {
     const el = document.querySelector(`[data-guid="${CSS.escape(guid)}"] .bubble`);
     if (!el) {
-      addToast("未在当前视图中找到该消息");
+      addToast(t("locateNotVisible"));
       return;
     }
     el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -836,7 +1283,7 @@ async function loadDrawerMedia(kind = state.drawerKind, append = false) {
       state.drawerHasMore = Boolean(body.hasMore && body.nextCursor);
     }
   } catch {
-    addToast("加载媒体资料失败", "error");
+    addToast(t("loadMediaError"), "error");
   } finally {
     state.drawerLoading = false;
     renderDrawer();
@@ -906,7 +1353,9 @@ async function sendCurrentMessage() {
   if (files.length > 0) {
     const attTempGuid = randomTempGuid();
     const attLabel =
-      files.length === 1 ? `[附件] ${files[0].name}` : `[${files.length} 个附件]`;
+      files.length === 1
+        ? t("attSingleDraft", { name: files[0].name })
+        : t("attMultiDraft", { n: files.length });
     upsertMessage(convKey, {
       guid: attTempGuid,
       chatGuid: routeGuid,
@@ -938,7 +1387,7 @@ async function sendCurrentMessage() {
       });
       if (!res.ok) {
         updateOptimisticState(convKey, attTempGuid, "failed");
-        if (res.status !== 401) addToast(await apiError(res, "附件发送失败"), "error");
+        if (res.status !== 401) addToast(await apiError(res, t("sendAttError")), "error");
         return;
       }
       updateOptimisticState(convKey, attTempGuid, "unconfirmed");
@@ -946,7 +1395,7 @@ async function sendCurrentMessage() {
       setTimeout(() => removeOptimisticMessage(convKey, attTempGuid), 12000);
     } catch {
       updateOptimisticState(convKey, attTempGuid, "failed");
-      addToast("附件发送失败，请检查网络连接", "error");
+      addToast(t("sendAttNetworkError"), "error");
       return;
     }
   }
@@ -979,7 +1428,7 @@ async function sendCurrentMessage() {
         updateOptimisticState(convKey, tempGuid, "unconfirmed");
       } else if (!res.ok) {
         updateOptimisticState(convKey, tempGuid, "failed");
-        if (res.status !== 401) addToast(await apiError(res, "消息发送失败"), "error");
+        if (res.status !== 401) addToast(await apiError(res, t("sendMsgError")), "error");
       } else {
         try {
           const data = await res.json();
@@ -995,7 +1444,7 @@ async function sendCurrentMessage() {
       }
     } catch {
       updateOptimisticState(convKey, tempGuid, "failed");
-      addToast("发送失败，请检查网络连接", "error");
+      addToast(t("sendMsgNetworkError"), "error");
     }
   }
 }
@@ -1023,13 +1472,13 @@ async function doLogin(password) {
     }
     state.loginError =
       res.status === 401
-        ? "密码错误，请重试"
+        ? t("errWrongPassword")
         : res.status === 429
-          ? "错误次数过多，请稍后再试"
-          : await apiError(res, "登录失败");
+          ? t("errTooManyAttempts")
+          : await apiError(res, t("errLoginFailed"));
     state.loginShake = true;
   } catch {
-    state.loginError = "无法连接到服务器";
+    state.loginError = t("errServerUnreachable");
   } finally {
     state.loginBusy = false;
     if (!state.authenticated) renderAll();
@@ -1200,14 +1649,14 @@ function isSystemMessage(msg) {
 
 function systemMessageLabel(msg) {
   if (msg.groupTitle && msg.groupTitle.trim()) {
-    return `群名称已更改为「${msg.groupTitle.trim()}」`;
+    return t("sysGroupRenamedTo", { title: msg.groupTitle.trim() });
   }
   if (msg.itemType === 1) {
-    return msg.groupActionType === 1 ? "有成员退出了群聊" : "有成员加入了群聊";
+    return msg.groupActionType === 1 ? t("sysMemberLeft") : t("sysMemberJoined");
   }
-  if (msg.itemType === 2) return "群名称已更改";
-  if (msg.itemType === 3) return "群头像已更改";
-  return cleanText(msg.text) || "群组信息已更新";
+  if (msg.itemType === 2) return t("sysGroupRenamed");
+  if (msg.itemType === 3) return t("sysGroupPhotoChanged");
+  return cleanText(msg.text) || t("sysGroupUpdated");
 }
 
 function isJumboEmojiText(text) {
@@ -1227,17 +1676,17 @@ function isJumboEmojiText(text) {
 }
 
 function previewTextForMessage(msg) {
-  if (msg.isRetracted) return "消息已撤回";
+  if (msg.isRetracted) return t("retracted");
   if (isSystemMessage(msg)) return systemMessageLabel(msg);
-  const t = cleanText(msg.text);
-  if (t) return t;
+  const tText = cleanText(msg.text);
+  if (tText) return tText;
   if (Array.isArray(msg.attachments) && msg.attachments.length > 0) {
     const first = msg.attachments[0];
-    if (first.isSticker) return "[贴纸]";
-    if (first.isVoiceMessage) return "[语音消息]";
-    if (first.isPreviewableImage || (first.mimeType || "").startsWith("image/")) return "[图片]";
-    if ((first.mimeType || "").startsWith("video/")) return "[视频]";
-    return `[文件] ${first.transferName || ""}`.trim();
+    if (first.isSticker) return t("attSticker");
+    if (first.isVoiceMessage) return t("attVoice");
+    if (first.isPreviewableImage || (first.mimeType || "").startsWith("image/")) return t("attPhoto");
+    if ((first.mimeType || "").startsWith("video/")) return t("attVideo");
+    return `${t("attFilePrefix")} ${first.transferName || ""}`.trim();
   }
   return "";
 }
@@ -1299,11 +1748,11 @@ function buildRenderModel(rawMessages) {
       if (!reactionsByTarget.has(target)) reactionsByTarget.set(target, new Map());
       const map = reactionsByTarget.get(target);
       if (t >= 3000) map.delete(actor);
-      else map.set(actor, { emoji, sender: m.isFromMe ? "你" : resolveHandle(m.handle?.id || "") });
+      else map.set(actor, { emoji, sender: m.isFromMe ? t("you") : resolveHandle(m.handle?.id || "") });
       continue;
     }
     if (m.isDebugOnly) continue;
-    const text = m.isRetracted ? "消息已撤回" : cleanText(m.text);
+    const text = m.isRetracted ? t("retracted") : cleanText(m.text);
     const hasAtt = !m.isRetracted && Array.isArray(m.attachments) && m.attachments.length > 0;
     if (!text && !hasAtt && !m.isRetracted && !isSystemMessage(m)) continue;
     visible.push(m);
@@ -1375,6 +1824,12 @@ function handleIncomingMessage(msg, isUpdate = false) {
 }
 
 // ==================== FORMATTING & DOM UTILS ====================
+function dateLocaleTag() {
+  if (currentLang === "zh-Hans") return "zh-CN";
+  if (currentLang === "zh-Hant") return "zh-TW";
+  return "en-US";
+}
+
 function shortTime(ms) {
   if (!ms) return "";
   const d = new Date(ms);
@@ -1391,10 +1846,10 @@ function shortTime(ms) {
     d.getMonth() === yesterday.getMonth() &&
     d.getDate() === yesterday.getDate()
   ) {
-    return "昨天";
+    return t("yesterday");
   }
   const diffDays = Math.floor((now - d) / 86400000);
-  if (diffDays < 7 && diffDays >= 0) return d.toLocaleDateString("zh-CN", { weekday: "short" });
+  if (diffDays < 7 && diffDays >= 0) return d.toLocaleDateString(dateLocaleTag(), { weekday: "short" });
   if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}/${d.getDate()}`;
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
@@ -1408,7 +1863,7 @@ function dividerTime(ms) {
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
-  if (sameDay) return `今天 ${hhmm}`;
+  if (sameDay) return t("todayAt", { time: hhmm });
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   if (
@@ -1416,7 +1871,15 @@ function dividerTime(ms) {
     d.getMonth() === yesterday.getMonth() &&
     d.getDate() === yesterday.getDate()
   ) {
-    return `昨天 ${hhmm}`;
+    return t("yesterdayAt", { time: hhmm });
+  }
+  if (currentLang === "en") {
+    const datePart = d.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+    });
+    return `${datePart} ${hhmm}`;
   }
   if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日 ${hhmm}`;
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hhmm}`;
@@ -1565,13 +2028,16 @@ async function copyTextToClipboard(text) {
 // ==================== RENDERING ====================
 function renderAll() {
   if (!state.authChecked) {
-    root.innerHTML = `<div class="login-screen"><p class="login-sub">正在连接…</p></div>`;
+    root.innerHTML = `<div class="login-screen"><p class="login-sub">${escapeHtml(t("connecting"))}</p></div>`;
     return;
   }
   if (!state.authenticated) {
     root.innerHTML = `
       <div class="login-screen">
-        <button class="icon-btn login-theme-btn" type="button" data-theme-toggle></button>
+        <div class="login-top-actions">
+          <button class="icon-btn lang-btn" type="button" data-lang-toggle></button>
+          <button class="icon-btn" type="button" data-theme-toggle></button>
+        </div>
         <form class="login-card ${state.loginShake ? "shake" : ""}" id="login-form">
           <div class="login-emblem"><img src="/assets/logo.png" alt="micaGO" /></div>
           <h1 class="login-title">micaGO</h1>
@@ -1581,11 +2047,11 @@ function renderAll() {
               class="login-input"
               type="password"
               autocomplete="current-password"
-              placeholder="访问密码"
+              placeholder="${escapeHtml(t("accessPassword"))}"
               ${state.loginBusy ? "disabled" : ""}
               autofocus
             />
-            <button id="login-submit" class="login-submit-inline" type="submit" aria-label="解锁" disabled>
+            <button id="login-submit" class="login-submit-inline" type="submit" aria-label="${escapeHtml(t("unlock"))}" disabled>
               ${ICONS.arrowRight}
             </button>
           </div>
@@ -1597,6 +2063,10 @@ function renderAll() {
     const form = document.getElementById("login-form");
     const input = document.getElementById("login-password");
     const btn = document.getElementById("login-submit");
+    document.querySelectorAll("[data-lang-toggle]").forEach((el) => {
+      el.addEventListener("click", cycleLang);
+    });
+    updateLangButtons();
     document.querySelectorAll("[data-theme-toggle]").forEach((el) => {
       el.addEventListener("click", toggleTheme);
     });
@@ -1622,15 +2092,16 @@ function renderAll() {
               <span class="brand">micaGO</span>
             </div>
             <div class="topbar-actions">
+              <button class="icon-btn lang-btn" type="button" data-lang-toggle></button>
               <button class="icon-btn" type="button" data-theme-toggle></button>
-              <button id="btn-hide-sidebar" class="icon-btn" type="button" title="收起边栏" aria-label="收起边栏">${ICONS.panelClose}</button>
-              <button id="btn-logout" class="icon-btn" type="button" title="退出登录" aria-label="退出登录">${ICONS.logout}</button>
+              <button id="btn-hide-sidebar" class="icon-btn" type="button" title="${escapeHtml(t("collapseSidebar"))}" aria-label="${escapeHtml(t("collapseSidebar"))}">${ICONS.panelClose}</button>
+              <button id="btn-logout" class="icon-btn" type="button" title="${escapeHtml(t("logout"))}" aria-label="${escapeHtml(t("logout"))}">${ICONS.logout}</button>
             </div>
           </div>
           <div class="search-box">
             <span class="search-icon">${ICONS.search}</span>
-            <input id="chat-search" class="search-input" type="text" placeholder="搜索联系人" value="${escapeHtml(state.search)}" />
-            <button id="btn-clear-search" class="search-clear" type="button" aria-label="清除搜索" style="display:${state.search ? "inline-flex" : "none"}">${ICONS.x}</button>
+            <input id="chat-search" class="search-input" type="text" placeholder="${escapeHtml(t("searchContacts"))}" value="${escapeHtml(state.search)}" />
+            <button id="btn-clear-search" class="search-clear" type="button" aria-label="${escapeHtml(t("clearSearch"))}" style="display:${state.search ? "inline-flex" : "none"}">${ICONS.x}</button>
           </div>
           <div id="filter-tabs" class="filter-tabs"></div>
         </div>
@@ -1646,6 +2117,10 @@ function renderAll() {
   const searchInput = document.getElementById("chat-search");
   const clearSearchBtn = document.getElementById("btn-clear-search");
 
+  document.querySelectorAll("[data-lang-toggle]").forEach((el) => {
+    el.addEventListener("click", cycleLang);
+  });
+  updateLangButtons();
   document.querySelectorAll("[data-theme-toggle]").forEach((el) => {
     el.addEventListener("click", toggleTheme);
   });
@@ -1691,8 +2166,8 @@ function renderLiveIndicator() {
   const label = document.getElementById("live-label");
   const pill = document.getElementById("live-pill");
   if (dot) dot.classList.toggle("online", state.live);
-  if (label) label.textContent = state.live ? "实时" : "重连中";
-  if (pill) pill.title = state.live ? "实时同步已连接" : "正在重连…";
+  if (label) label.textContent = state.live ? t("live") : t("reconnecting");
+  if (pill) pill.title = state.live ? t("liveTooltip") : t("reconnectingTooltip");
 }
 
 function renderFilterTabs() {
@@ -1700,8 +2175,8 @@ function renderFilterTabs() {
   if (!mount) return;
   const unreadCount = getAllConversations().filter((c) => c.unread).length;
   mount.innerHTML = `
-    <button type="button" class="filter-tab ${state.chatFilter === "all" ? "active" : ""}" data-filter="all">全部</button>
-    <button type="button" class="filter-tab ${state.chatFilter === "unread" ? "active" : ""}" data-filter="unread">未读${unreadCount > 0 ? ` (${unreadCount})` : ""}</button>
+    <button type="button" class="filter-tab ${state.chatFilter === "all" ? "active" : ""}" data-filter="all">${escapeHtml(t("filterAll"))}</button>
+    <button type="button" class="filter-tab ${state.chatFilter === "unread" ? "active" : ""}" data-filter="unread">${escapeHtml(t("filterUnread"))}${unreadCount > 0 ? ` (${unreadCount})` : ""}</button>
   `;
   mount.querySelectorAll(".filter-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1717,16 +2192,16 @@ function renderChatList() {
   if (!nav) return;
   const list = visibleConversations();
   if (state.chatsLoading) {
-    nav.innerHTML = `<div class="list-empty">正在加载会话…</div>`;
+    nav.innerHTML = `<div class="list-empty">${escapeHtml(t("loadingChats"))}</div>`;
     return;
   }
   if (list.length === 0) {
     const emptyMsg = state.search
-      ? "没有匹配的联系人"
+      ? t("noMatchingContacts")
       : state.chatFilter === "unread"
-        ? "暂无未读会话"
-        : "暂无会话";
-    nav.innerHTML = `<div class="list-empty">${emptyMsg}</div>`;
+        ? t("noUnreadChats")
+        : t("noChats");
+    nav.innerHTML = `<div class="list-empty">${escapeHtml(emptyMsg)}</div>`;
     return;
   }
   nav.innerHTML = list
@@ -1734,7 +2209,7 @@ function renderChatList() {
       const selected = conv.key === state.selectedConvKey;
       const name = convDisplayName(conv);
       const preview = conv.lastPreview
-        ? `${conv.lastFromMe ? "你: " : ""}${conv.lastPreview}`
+        ? `${conv.lastFromMe ? t("youPrefix") : ""}${conv.lastPreview}`
         : "";
       return `
         <button class="chat-item ${selected ? "selected" : ""}" type="button" data-conv="${escapeHtml(conv.key)}">
@@ -1782,7 +2257,7 @@ function renderContextMenu() {
   mount.innerHTML = `
     <div class="context-menu" style="left:${x}px;top:${y}px;">
       <button id="ctx-toggle-read" class="context-menu-item" type="button">
-        ${unread ? "标为已读" : "标为未读"}
+        ${escapeHtml(unread ? t("markRead") : t("markUnread"))}
       </button>
     </div>
   `;
@@ -1803,11 +2278,11 @@ function renderMain() {
       <div class="empty-state">
         ${
           !state.sidebarOpen
-            ? `<button id="btn-show-sidebar-empty" class="icon-btn empty-toggle" type="button" title="显示边栏" aria-label="显示边栏">${ICONS.panelClose}</button>`
+            ? `<button id="btn-show-sidebar-empty" class="icon-btn empty-toggle" type="button" title="${escapeHtml(t("showSidebar"))}" aria-label="${escapeHtml(t("showSidebar"))}">${ICONS.panelClose}</button>`
             : ""
         }
         <div class="empty-badge"><img src="/assets/logo.png" alt="micaGO" /></div>
-        <p class="empty-title">选择一个会话</p>
+        <p class="empty-title">${escapeHtml(t("selectConversation"))}</p>
       </div>
     `;
     const btn = document.getElementById("btn-show-sidebar-empty");
@@ -1828,7 +2303,7 @@ function renderMain() {
       <div class="conv-column">
         <div class="messages-wrap">
           <div id="messages-scroll" class="messages"></div>
-          <button id="btn-scroll-bottom" class="scroll-bottom-btn hidden" type="button" title="回到底部" aria-label="回到底部">${ICONS.arrowDown}</button>
+          <button id="btn-scroll-bottom" class="scroll-bottom-btn hidden" type="button" title="${escapeHtml(t("scrollToBottom"))}" aria-label="${escapeHtml(t("scrollToBottom"))}">${ICONS.arrowDown}</button>
         </div>
         <div id="composer-mount"></div>
       </div>
@@ -1888,7 +2363,7 @@ function renderDropOverlay() {
   if (!mount) return;
   mount.innerHTML =
     state.dragDepth > 0
-      ? `<div class="drop-overlay">${ICONS.upload}<span>松开即可添加到发送栏</span></div>`
+      ? `<div class="drop-overlay">${ICONS.upload}<span>${escapeHtml(t("dropToAttach"))}</span></div>`
       : "";
 }
 
@@ -1903,18 +2378,18 @@ function renderMainHeader() {
 
   let subHtml = "";
   if (conv.isGroup) {
-    subHtml = `<p class="conv-sub"><span>${(conv.primary.participants || []).length} 位成员</span></p>`;
+    subHtml = `<p class="conv-sub"><span>${escapeHtml(t("membersCount", { n: (conv.primary.participants || []).length }))}</span></p>`;
   } else if (conv.routes.length > 1) {
-    subHtml = `<div class="conv-sub">${svcDot}<select id="route-select" class="header-route-select" aria-label="切换发送地址">${conv.routes
+    subHtml = `<div class="conv-sub">${svcDot}<select id="route-select" class="header-route-select" aria-label="${escapeHtml(t("switchRoute"))}">${conv.routes
       .map(
         (r) =>
           `<option value="${escapeHtml(r.guid)}" ${r.guid === route.guid ? "selected" : ""}>${escapeHtml(routeShortLabel(r))}</option>`,
       )
       .join("")}</select></div>`;
   } else {
-    const svcText = svc === "imessage" ? "iMessage" : svc === "sms" ? "短信" : "";
+    const svcText = svc === "imessage" ? "iMessage" : svc === "sms" ? t("sms") : "";
     if (svcText) {
-      subHtml = `<p class="conv-sub">${svcDot}<span>${svcText}</span></p>`;
+      subHtml = `<p class="conv-sub">${svcDot}<span>${escapeHtml(svcText)}</span></p>`;
     }
   }
 
@@ -1922,7 +2397,7 @@ function renderMainHeader() {
     <div class="conv-header-left">
       ${
         showBack
-          ? `<button id="btn-show-sidebar" class="icon-btn" type="button" title="返回会话列表" aria-label="返回会话列表">${
+          ? `<button id="btn-show-sidebar" class="icon-btn" type="button" title="${escapeHtml(t("backToChats"))}" aria-label="${escapeHtml(t("backToChats"))}">${
               isDesktop() ? ICONS.panelClose : ICONS.back
             }</button>`
           : ""
@@ -1934,9 +2409,9 @@ function renderMainHeader() {
       </div>
     </div>
     <div class="conv-header-right">
-      <button id="btn-chat-search" class="icon-btn ${state.chatSearchOpen ? "active" : ""}" type="button" title="搜索聊天记录" aria-label="搜索聊天记录">${ICONS.search}</button>
-      <button id="btn-chat-media" class="icon-btn ${state.drawerOpen ? "active" : ""}" type="button" title="媒体、文件与链接" aria-label="媒体、文件与链接">${ICONS.media}</button>
-      <button id="btn-mark-unread" class="icon-btn" type="button" title="标为未读" aria-label="标为未读">${ICONS.markUnread}</button>
+      <button id="btn-chat-search" class="icon-btn ${state.chatSearchOpen ? "active" : ""}" type="button" title="${escapeHtml(t("searchChat"))}" aria-label="${escapeHtml(t("searchChat"))}">${ICONS.search}</button>
+      <button id="btn-chat-media" class="icon-btn ${state.drawerOpen ? "active" : ""}" type="button" title="${escapeHtml(t("mediaFilesLinks"))}" aria-label="${escapeHtml(t("mediaFilesLinks"))}">${ICONS.media}</button>
+      <button id="btn-mark-unread" class="icon-btn" type="button" title="${escapeHtml(t("markUnread"))}" aria-label="${escapeHtml(t("markUnread"))}">${ICONS.markUnread}</button>
     </div>
   `;
 
@@ -1974,7 +2449,7 @@ function renderMainHeader() {
   });
   document.getElementById("btn-mark-unread").addEventListener("click", () => {
     void setConversationReadState(conv, true);
-    addToast("已标为未读");
+    addToast(t("markedUnreadToast"));
   });
 }
 
@@ -1991,20 +2466,20 @@ function renderChatSearchPanel() {
       <div class="chat-search-row">
         <div class="search-box">
           <span class="search-icon">${ICONS.search}</span>
-          <input id="in-chat-search-input" class="search-input" type="text" placeholder="搜索本会话消息或文件名…" value="${escapeHtml(state.chatSearchQuery)}" />
+          <input id="in-chat-search-input" class="search-input" type="text" placeholder="${escapeHtml(t("inChatSearchPlaceholder"))}" value="${escapeHtml(state.chatSearchQuery)}" />
         </div>
-        <button id="btn-close-chat-search" class="icon-btn" type="button" title="关闭搜索" aria-label="关闭搜索">${ICONS.x}</button>
+        <button id="btn-close-chat-search" class="icon-btn" type="button" title="${escapeHtml(t("closeSearch"))}" aria-label="${escapeHtml(t("closeSearch"))}">${ICONS.x}</button>
       </div>
       ${
         state.chatSearchLoading
-          ? `<div class="list-empty" style="padding:10px;">搜索中…</div>`
+          ? `<div class="list-empty" style="padding:10px;">${escapeHtml(t("searching"))}</div>`
           : state.chatSearchQuery.trim() && state.chatSearchResults.length === 0
-            ? `<div class="list-empty" style="padding:10px;">没有找到匹配的消息</div>`
+            ? `<div class="list-empty" style="padding:10px;">${escapeHtml(t("noSearchMatches"))}</div>`
             : state.chatSearchResults.length > 0
               ? `<div class="chat-search-results">${state.chatSearchResults
                   .map((m) => {
-                    const who = m.isFromMe ? "你" : resolveHandle(m.handle?.id || "");
-                    const body = previewTextForMessage(m) || "[消息]";
+                    const who = m.isFromMe ? t("you") : resolveHandle(m.handle?.id || "");
+                    const body = previewTextForMessage(m) || t("msgPlaceholder");
                     return `
                       <button class="search-hit" type="button" data-hit="${escapeHtml(m.guid)}">
                         <span class="search-hit-top"><span>${escapeHtml(who)}</span><span>${escapeHtml(shortTime(m.dateCreated))}</span></span>
@@ -2062,9 +2537,9 @@ function renderDrawer() {
   let contentHtml = "";
 
   if (state.drawerLoading && state.drawerItems.length === 0) {
-    contentHtml = `<div class="list-empty">加载中…</div>`;
+    contentHtml = `<div class="list-empty">${escapeHtml(t("loading"))}</div>`;
   } else if (state.drawerItems.length === 0) {
-    contentHtml = `<div class="list-empty">暂无内容</div>`;
+    contentHtml = `<div class="list-empty">${escapeHtml(t("noContent"))}</div>`;
   } else if (kind === "media") {
     const tiles = [];
     for (const msg of state.drawerItems) {
@@ -2088,16 +2563,16 @@ function renderDrawer() {
       }
     }
     if (tiles.length === 0) {
-      contentHtml = `<div class="list-empty">暂无图片或视频</div>`;
+      contentHtml = `<div class="list-empty">${escapeHtml(t("noMedia"))}</div>`;
     } else {
       contentHtml = `<div class="media-grid">${tiles
         .map(
-          (t, i) => `
-          <button class="media-tile" type="button" data-tile-idx="${i}" data-msg="${escapeHtml(t.msgGuid)}" data-vid="${t.isVid ? "1" : "0"}">
+          (tItem, i) => `
+          <button class="media-tile" type="button" data-tile-idx="${i}" data-msg="${escapeHtml(tItem.msgGuid)}" data-vid="${tItem.isVid ? "1" : "0"}">
             ${
-              t.isVid
-                ? `<span class="media-tile-badge">视频</span>`
-                : `<img src="${t.previewUrl}" alt="${escapeHtml(t.name)}" loading="lazy" />`
+              tItem.isVid
+                ? `<span class="media-tile-badge">${escapeHtml(t("videoBadge"))}</span>`
+                : `<img src="${tItem.previewUrl}" alt="${escapeHtml(tItem.name)}" loading="lazy" />`
             }
           </button>
         `,
@@ -2108,7 +2583,7 @@ function renderDrawer() {
     const rows = [];
     for (const msg of state.drawerItems) {
       for (const att of msg.attachments || []) {
-        const name = att.transferName || att.filename || "附件";
+        const name = att.transferName || att.filename || t("attachment");
         const downloadUrl = `/api/attachments/${encodeURIComponent(att.guid)}`;
         rows.push(`
           <div class="drawer-row-card">
@@ -2117,12 +2592,12 @@ function renderDrawer() {
               <span class="drawer-row-title">${escapeHtml(name)}</span>
               <span class="drawer-row-sub">${escapeHtml([formatBytes(att.totalBytes), shortTime(msg.dateCreated)].filter(Boolean).join(" · "))}</span>
             </a>
-            <button class="drawer-locate-btn" type="button" data-locate="${escapeHtml(msg.guid)}">定位</button>
+            <button class="drawer-locate-btn" type="button" data-locate="${escapeHtml(msg.guid)}">${escapeHtml(t("locate"))}</button>
           </div>
         `);
       }
     }
-    contentHtml = rows.length ? rows.join("") : `<div class="list-empty">暂无文件</div>`;
+    contentHtml = rows.length ? rows.join("") : `<div class="list-empty">${escapeHtml(t("noFiles"))}</div>`;
   } else {
     const rows = state.drawerItems
       .map((msg) => {
@@ -2135,17 +2610,17 @@ function renderDrawer() {
               <span class="drawer-row-title">${escapeHtml(url)}</span>
               <span class="drawer-row-sub">${escapeHtml(shortTime(msg.dateCreated))}</span>
             </a>
-            <button class="drawer-locate-btn" type="button" data-locate="${escapeHtml(msg.guid)}">定位</button>
+            <button class="drawer-locate-btn" type="button" data-locate="${escapeHtml(msg.guid)}">${escapeHtml(t("locate"))}</button>
           </div>
         `;
       })
       .filter(Boolean);
-    contentHtml = rows.length ? rows.join("") : `<div class="list-empty">暂无链接</div>`;
+    contentHtml = rows.length ? rows.join("") : `<div class="list-empty">${escapeHtml(t("noLinks"))}</div>`;
   }
 
   if (state.drawerHasMore) {
     contentHtml += `<button id="btn-drawer-more" class="load-older" type="button" ${state.drawerLoading ? "disabled" : ""}>${
-      state.drawerLoading ? "加载中…" : "加载更多"
+      escapeHtml(state.drawerLoading ? t("loading") : t("loadMore"))
     }</button>`;
   }
 
@@ -2153,11 +2628,11 @@ function renderDrawer() {
     <aside class="media-drawer">
       <div class="drawer-header">
         <div class="drawer-tabs">
-          <button type="button" class="filter-tab ${kind === "media" ? "active" : ""}" data-dkind="media">媒体</button>
-          <button type="button" class="filter-tab ${kind === "files" ? "active" : ""}" data-dkind="files">文件</button>
-          <button type="button" class="filter-tab ${kind === "links" ? "active" : ""}" data-dkind="links">链接</button>
+          <button type="button" class="filter-tab ${kind === "media" ? "active" : ""}" data-dkind="media">${escapeHtml(t("tabMedia"))}</button>
+          <button type="button" class="filter-tab ${kind === "files" ? "active" : ""}" data-dkind="files">${escapeHtml(t("tabFiles"))}</button>
+          <button type="button" class="filter-tab ${kind === "links" ? "active" : ""}" data-dkind="links">${escapeHtml(t("tabLinks"))}</button>
         </div>
-        <button id="btn-close-drawer" class="icon-btn" type="button" title="关闭" aria-label="关闭">${ICONS.x}</button>
+        <button id="btn-close-drawer" class="icon-btn" type="button" title="${escapeHtml(t("close"))}" aria-label="${escapeHtml(t("close"))}">${ICONS.x}</button>
       </div>
       <div class="drawer-content">${contentHtml}</div>
     </aside>
@@ -2221,7 +2696,7 @@ function renderDrawer() {
 
 function renderAttachmentHtml(att) {
   const mime = (att.mimeType || "").toLowerCase();
-  const name = att.transferName || att.filename || "附件";
+  const name = att.transferName || att.filename || t("attachment");
   const downloadUrl = `/api/attachments/${encodeURIComponent(att.guid)}`;
   const previewUrl = `/api/attachments/${encodeURIComponent(att.guid)}/preview`;
   const playableUrl = `/api/attachments/${encodeURIComponent(att.guid)}/playable`;
@@ -2246,7 +2721,7 @@ function renderAttachmentHtml(att) {
       <span class="att-file-badge">${escapeHtml(fileExtBadge(name))}</span>
       <span class="att-file-info">
         <span class="att-file-name">${escapeHtml(name)}</span>
-        <span class="att-file-size">${escapeHtml(size || "点击下载")}</span>
+        <span class="att-file-size">${escapeHtml(size || t("clickToDownload"))}</span>
       </span>
       ${ICONS.download}
     </a>
@@ -2264,14 +2739,14 @@ function renderMessages() {
   const { visible, reactionsByTarget, byGuid } = buildRenderModel(raw);
 
   if (cur.loading && visible.length === 0) {
-    box.innerHTML = `<div class="list-empty" style="margin:auto;">正在加载消息…</div>`;
+    box.innerHTML = `<div class="list-empty" style="margin:auto;">${escapeHtml(t("loadingMessages"))}</div>`;
     return;
   }
 
   let html = "";
   if (cur.hasMore) {
     html += `<button id="btn-load-older" class="load-older" type="button" ${cur.loading ? "disabled" : ""}>${
-      cur.loading ? "正在加载更早历史…" : "加载更早消息"
+      escapeHtml(cur.loading ? t("loadingOlder") : t("loadOlder"))
     }</button>`;
   }
 
@@ -2333,7 +2808,7 @@ function renderMessages() {
     const side = msg.isFromMe ? "out" : "in";
     const showSender = conv.isGroup && !msg.isFromMe && !samePrev;
     const senderName = showSender ? resolveHandle(msg.handle?.id || "") : "";
-    const text = msg.isRetracted ? "消息已撤回" : cleanText(msg.text);
+    const text = msg.isRetracted ? t("retracted") : cleanText(msg.text);
     const hasAtt = !msg.isRetracted && Array.isArray(msg.attachments) && msg.attachments.length > 0;
     const mediaOnly = isMediaOnlyMessage(msg, text);
     const jumboEmoji = !msg.isRetracted && !hasAtt && !msg.threadOriginatorGuid && isJumboEmojiText(text);
@@ -2341,11 +2816,11 @@ function renderMessages() {
 
     const quoteTarget = msg.threadOriginatorGuid ? byGuid.get(msg.threadOriginatorGuid) : null;
     const quotePreview = quoteTarget
-      ? cleanText(quoteTarget.text) || (quoteTarget.attachments?.length ? "[附件]" : "")
+      ? cleanText(quoteTarget.text) || (quoteTarget.attachments?.length ? t("attBracket") : "")
       : "";
     const quoteSender = quoteTarget
       ? quoteTarget.isFromMe
-        ? "你"
+        ? t("you")
         : resolveHandle(quoteTarget.handle?.id || "")
       : "";
 
@@ -2357,19 +2832,19 @@ function renderMessages() {
 
     const effectLabel =
       !msg.isRetracted && msg.expressiveSendStyleId
-        ? SEND_EFFECT_LABELS[msg.expressiveSendStyleId] || ""
+        ? effectLabelFor(msg.expressiveSendStyleId)
         : "";
 
     const footParts = [];
     if (msg._optimistic) {
-      if (msg._sendState === "failed") footParts.push("发送失败");
-      else if (msg._sendState === "unconfirmed") footParts.push("等待确认…");
-      else footParts.push("发送中…");
+      if (msg._sendState === "failed") footParts.push(t("statusFailed"));
+      else if (msg._sendState === "unconfirmed") footParts.push(t("statusUnconfirmed"));
+      else footParts.push(t("statusSending"));
     } else {
-      if (msg.isEdited && !msg.isRetracted) footParts.push("已编辑");
+      if (msg.isEdited && !msg.isRetracted) footParts.push(t("statusEdited"));
       if (idx === lastOwnIdx) {
-        if (msg.isRead || msg.dateRead) footParts.push("已读");
-        else if (msg.isDelivered || msg.dateDelivered) footParts.push("已送达");
+        if (msg.isRead || msg.dateRead) footParts.push(t("statusRead"));
+        else if (msg.isDelivered || msg.dateDelivered) footParts.push(t("statusDelivered"));
       }
     }
 
@@ -2427,7 +2902,7 @@ function renderMessages() {
           <div class="hover-actions">
             ${
               canCopy
-                ? `<button class="copy-mini-btn" type="button" data-copy-guid="${escapeHtml(msg.guid)}" title="复制文本" aria-label="复制文本">${ICONS.copy}</button>`
+                ? `<button class="copy-mini-btn" type="button" data-copy-guid="${escapeHtml(msg.guid)}" title="${escapeHtml(t("copyText"))}" aria-label="${escapeHtml(t("copyText"))}">${ICONS.copy}</button>`
                 : ""
             }
             ${ts ? `<span class="hover-time">${escapeHtml(clockTime(ts))}</span>` : ""}
@@ -2438,7 +2913,7 @@ function renderMessages() {
           footParts.length
             ? `<div class="msg-foot ${msg._sendState === "failed" ? "failed" : ""}">${escapeHtml(footParts.join(" · "))}${
                 msg._sendState === "failed"
-                  ? `<button class="msg-foot-action" type="button" data-dismiss-opt="${escapeHtml(msg.guid)}">移除</button>`
+                  ? `<button class="msg-foot-action" type="button" data-dismiss-opt="${escapeHtml(msg.guid)}">${escapeHtml(t("remove"))}</button>`
                   : ""
               }</div>`
             : ""
@@ -2448,7 +2923,7 @@ function renderMessages() {
   });
 
   if (visible.length === 0) {
-    html += `<div class="list-empty" style="margin:auto;">暂无消息</div>`;
+    html += `<div class="list-empty" style="margin:auto;">${escapeHtml(t("noMessages"))}</div>`;
   }
 
   box.innerHTML = html;
@@ -2468,12 +2943,12 @@ function renderMessages() {
   box.querySelectorAll(".copy-mini-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const m = byGuid.get(btn.dataset.copyGuid);
-      const t = m ? cleanText(m.text) : "";
-      if (!t) return;
-      if (await copyTextToClipboard(t)) {
-        addToast("已复制");
+      const tText = m ? cleanText(m.text) : "";
+      if (!tText) return;
+      if (await copyTextToClipboard(tText)) {
+        addToast(t("copied"));
       } else {
-        addToast("复制失败", "error");
+        addToast(t("copyFailed"), "error");
       }
     });
   });
@@ -2500,7 +2975,7 @@ function renderComposer() {
   if (!mount || !conv || !route) return;
 
   if (!route.canSendText && !route.canSendAttachments) {
-    mount.innerHTML = `<footer class="composer readonly">此路线当前仅可查看（未在 Mac 端启用 SMS 发送）</footer>`;
+    mount.innerHTML = `<footer class="composer readonly">${escapeHtml(t("readonlyRoute"))}</footer>`;
     return;
   }
 
@@ -2523,7 +2998,7 @@ function renderComposer() {
                   <span class="composer-file-name">${escapeHtml(item.file.name)}</span>
                   <span class="composer-file-size">${escapeHtml(formatBytes(item.file.size))}</span>
                 </div>
-                <button class="composer-att-remove" type="button" data-rm-draft="${item.id}" aria-label="移除附件">${ICONS.x}</button>
+                <button class="composer-att-remove" type="button" data-rm-draft="${item.id}" aria-label="${escapeHtml(t("removeAttachment"))}">${ICONS.x}</button>
               </div>
             `,
             )
@@ -2537,7 +3012,7 @@ function renderComposer() {
       <form id="composer-form" class="composer-pill">
         ${
           route.canSendAttachments
-            ? `<label class="attach-btn" title="添加附件" aria-label="添加附件">
+            ? `<label class="attach-btn" title="${escapeHtml(t("addAttachment"))}" aria-label="${escapeHtml(t("addAttachment"))}">
                 ${ICONS.plus}
                 <input id="composer-file" type="file" multiple hidden />
               </label>`
@@ -2547,10 +3022,10 @@ function renderComposer() {
           id="composer-textarea"
           class="composer-input"
           rows="1"
-          placeholder="${isSms ? "短信" : "iMessage"}"
+          placeholder="${escapeHtml(isSms ? t("sms") : "iMessage")}"
           ${state.sending ? "disabled" : ""}
         >${escapeHtml(state.draftText)}</textarea>
-        <button id="btn-send" class="send-btn ${isSms ? "sms" : ""}" type="submit" title="发送" aria-label="发送" ${
+        <button id="btn-send" class="send-btn ${isSms ? "sms" : ""}" type="submit" title="${escapeHtml(t("send"))}" aria-label="${escapeHtml(t("send"))}" ${
           canSend ? "" : "disabled"
         }>${ICONS.send}</button>
       </form>
@@ -2640,18 +3115,18 @@ function renderLightbox() {
     <div class="lightbox" id="lightbox-overlay">
       ${hasMultiple ? `<div class="lightbox-counter">${index + 1} / ${items.length}</div>` : ""}
       <div class="lightbox-toolbar">
-        <a class="lightbox-btn" href="${escapeHtml(item.downloadUrl)}" download="${escapeHtml(item.name)}" title="下载原图" aria-label="下载原图">${ICONS.download}</a>
-        <button class="lightbox-btn" id="lightbox-close" type="button" title="关闭" aria-label="关闭">${ICONS.closeLg}</button>
+        <a class="lightbox-btn" href="${escapeHtml(item.downloadUrl)}" download="${escapeHtml(item.name)}" title="${escapeHtml(t("downloadOriginal"))}" aria-label="${escapeHtml(t("downloadOriginal"))}">${ICONS.download}</a>
+        <button class="lightbox-btn" id="lightbox-close" type="button" title="${escapeHtml(t("close"))}" aria-label="${escapeHtml(t("close"))}">${ICONS.closeLg}</button>
       </div>
       ${
         hasMultiple && index > 0
-          ? `<button class="lightbox-nav prev" id="lightbox-prev" type="button" aria-label="上一张">${ICONS.chevronLeft}</button>`
+          ? `<button class="lightbox-nav prev" id="lightbox-prev" type="button" aria-label="${escapeHtml(t("prevImage"))}">${ICONS.chevronLeft}</button>`
           : ""
       }
       <img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.name)}" />
       ${
         hasMultiple && index < items.length - 1
-          ? `<button class="lightbox-nav next" id="lightbox-next" type="button" aria-label="下一张">${ICONS.chevronRight}</button>`
+          ? `<button class="lightbox-nav next" id="lightbox-next" type="button" aria-label="${escapeHtml(t("nextImage"))}">${ICONS.chevronRight}</button>`
           : ""
       }
     </div>
