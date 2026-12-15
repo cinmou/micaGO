@@ -6,7 +6,7 @@
     <title>micaGO — Your iMessages, everywhere.</title>
     <meta
       name="description"
-      content="Send and receive iMessages on Android, Windows and Linux through your own Mac. Keep your existing account and conversations."
+      content="Send and receive iMessages on Android, Windows, Linux, and the optional Web UI through your own Mac. Keep your existing account and conversations."
     />
     <link rel="icon" href="assets/Client.png" />
     <link rel="stylesheet" href="styles.css" />
@@ -21,7 +21,7 @@
         <a href="#how" data-i18n="nav.how">Setup</a>
         <a href="#downloads" data-i18n="nav.downloads">Downloads</a>
         <a href="#faq" data-i18n="nav.faq">FAQ</a>
-        <a href="https://github.com/cinmou/MicaGo/blob/main/docs/index.md" data-i18n="nav.docs" data-i18n-href="href.docs">Docs</a>
+        <a href="https://github.com/cinmou/micaGO/blob/main/docs/index.md" data-i18n="nav.docs" data-i18n-href="href.docs">Docs</a>
         <div class="lang-switch" role="group" aria-label="Language">
           <button type="button" data-lang="en" aria-pressed="true">EN</button>
           <button type="button" data-lang="zh-Hans" aria-pressed="false" lang="zh-Hans">简</button>
@@ -34,11 +34,11 @@
       <section class="hero section">
         <div class="hero-copy">
           <h1 data-i18n="hero.title"><span>Your iMessages,</span> <span>everywhere.</span></h1>
-          <p class="hero-subtitle" data-i18n="hero.subtitle">Send and receive iMessages on Android, Windows and Linux. Connect to your own Mac and keep your existing account and conversations.</p>
+          <p class="hero-subtitle" data-i18n="hero.subtitle">Send and receive iMessages on Android, Windows, Linux, and an optional built-in Web UI. Connect to your own Mac and keep your existing account and conversations.</p>
           <div class="hero-actions" aria-label="Download and documentation links">
             <a class="button button-primary" href="#downloads" data-i18n="hero.download">Get micaGO</a>
             <a class="button button-secondary" href="#how" data-i18n="hero.how">Setup guide</a>
-            <a class="button button-ghost" href="https://github.com/cinmou/MicaGo" data-i18n="hero.source">GitHub</a>
+            <a class="button button-ghost" href="https://github.com/cinmou/micaGO" data-i18n="hero.source">GitHub</a>
           </div>
         </div>
         <div class="hero-visual logo-hero" aria-label="micaGO client and micaGO Companion apps">
@@ -50,7 +50,7 @@
       <section class="showcase section" aria-labelledby="showcase-title">
         <div class="section-copy centered showcase-intro">
           <h2 id="showcase-title" data-i18n="showcase.title">The apps</h2>
-          <p data-i18n="showcase.intro">Chat on your phone, tablet or computer. Manage the server and paired devices in micaGO Companion.</p>
+          <p data-i18n="showcase.intro">Chat on your phone, tablet, desktop, or browser. Manage the server, remote access, and paired devices in micaGO Companion.</p>
         </div>
 
         <div class="showcase-group">
@@ -97,6 +97,20 @@
           </div>
         </div>
 
+        <div class="showcase-group" id="web-preview">
+          <div class="showcase-heading">
+            <span class="platform">Web UI</span>
+            <div>
+              <h3 data-i18n="showcase.web.title">Built-in Web UI</h3>
+              <p data-i18n="showcase.web.body">Optional browser client in light and dark mode, embedded in the Go backend.</p>
+            </div>
+          </div>
+          <div class="screenshot-grid screenshot-grid-landscape">
+            <img src="assets/web-chat.png" alt="micaGO Web UI light mode" width="2880" height="1920" loading="lazy" />
+            <img src="assets/web-chat-dark.png" alt="micaGO Web UI dark mode" width="2880" height="1920" loading="lazy" />
+          </div>
+        </div>
+
         <div class="showcase-group">
           <div class="showcase-heading">
             <span class="platform">macOS</span>
@@ -124,12 +138,16 @@
             <p data-i18n="features.read.body">Read or hide a message on one device, and your other devices update too. Chats marked unread or hidden also stay in sync.</p>
           </article>
           <article class="feature-card">
-            <h3 data-i18n="features.merge.title">Contact merging</h3>
-            <p data-i18n="features.merge.body">Combine conversations from the same person's phone numbers and email addresses. Keep the messages together and choose which account to send from.</p>
+            <h3 data-i18n="features.merge.title">Contacts and merging</h3>
+            <p data-i18n="features.merge.body">Optionally sync Mac contact names and thumbnail avatars one-way (filtered by Sync Control, with local contacts taking priority), and merge a person's phone numbers and emails into one thread.</p>
           </article>
           <article class="feature-card">
-            <h3 data-i18n="features.sync.title">Reconnect and sync</h3>
-            <p data-i18n="features.sync.body">micaGO catches up when your device reconnects. To connect away from home, configure remote access to your Mac.</p>
+            <h3 data-i18n="features.sync.title">Reconnect and remote access</h3>
+            <p data-i18n="features.sync.body">micaGO catches up automatically when you reconnect. Use built-in Tailscale Serve, Cloudflare Tunnel, or your own HTTPS proxy away from home.</p>
+          </article>
+          <article class="feature-card">
+            <h3 data-i18n="features.web.title">Built-in Web UI</h3>
+            <p data-i18n="features.web.body">Enable the optional browser client embedded in the Go backend to chat from any device with pairing-based web sessions—off by default until you turn it on.</p>
           </article>
         </div>
       </section>
@@ -140,8 +158,8 @@
         </div>
         <div class="privacy-list">
           <p data-i18n="privacy.1">Pair with your Mac using a QR code or connection JSON. Pairing codes expire after five minutes and can only be used once.</p>
-          <p data-i18n="privacy.2">Each device is authorized separately and can be removed from your Mac at any time. Connections are encrypted.</p>
-          <p data-i18n="privacy.3">Chat history stays on your Mac and is cached locally on your devices. Remote access and Firebase push are optional. If you enable push, notification previews pass through Google according to your preview settings.</p>
+          <p data-i18n="privacy.2">Each device and browser session is authorized separately and can be revoked from your Mac at any time. Connections are encrypted.</p>
+          <p data-i18n="privacy.3">Chat history stays on your Mac and is cached locally on your devices. Remote access, UnifiedPush (Web Push), and Firebase (FCM) push are all optional. If you enable FCM, notification previews pass through Google according to your preview settings.</p>
         </div>
       </section>
 
@@ -158,7 +176,7 @@
           <article>
             <span>2</span>
             <h3 data-i18n="how.2.title">Pair your device</h3>
-            <p data-i18n="how.2.body">Install micaGO on your other device, then scan the QR code or import connection JSON from micaGO Companion. Start on the same local network.</p>
+            <p data-i18n="how.2.body">Install micaGO on your other device (or enable the optional Web UI), then scan the QR code or import connection JSON from micaGO Companion. Start on the same local network.</p>
           </article>
           <article>
             <span>3</span>
@@ -181,7 +199,7 @@
             </div>
             <h3>micaGO Companion</h3>
             <p data-i18n="downloads.mac.body">Required. macOS 13 or later. Runs on the Mac you use for Messages.</p>
-            <a id="download-dmg" class="button button-buy" href="https://github.com/cinmou/MicaGo/releases/latest" data-i18n="downloads.mac.button">Download for Mac</a>
+            <a id="download-dmg" class="button button-buy" href="https://github.com/cinmou/micaGO/releases/latest" data-i18n="downloads.mac.button">Download for Mac</a>
             <details class="download-homebrew">
               <summary data-i18n="downloads.mac.homebrew">Install with Homebrew</summary>
               <pre><code>brew tap cinmou/micago https://github.com/cinmou/micaGO.git
@@ -195,8 +213,12 @@ brew install --cask cinmou/micago/micago</code></pre>
               <span class="platform">Android</span>
             </div>
             <h3 data-i18n="downloads.android.title">Android app</h3>
-            <p data-i18n="downloads.android.body">For phones and tablets on Android 7.0 or later.</p>
-            <a id="download-apk" class="button button-buy" href="https://github.com/cinmou/MicaGo/releases/latest" data-i18n="downloads.android.button">Download APK</a>
+            <p data-i18n="downloads.android.body">For phones and tablets on Android 7.0 or later. Uses arm64-v8a for modern devices.</p>
+            <a id="download-apk" class="button button-buy" href="https://github.com/cinmou/micaGO/releases/latest" data-i18n="downloads.android.button">Download APK (arm64)</a>
+            <details class="download-homebrew">
+              <summary data-i18n="downloads.android.legacy">Older 32-bit Android?</summary>
+              <p><a id="download-apk-armv7" href="https://github.com/cinmou/micaGO/releases/latest" data-i18n="downloads.android.armv7">Download armeabi-v7a APK</a></p>
+            </details>
           </article>
           <article class="download-card">
             <div class="download-card-header">
@@ -205,7 +227,7 @@ brew install --cask cinmou/micago/micago</code></pre>
             </div>
             <h3 data-i18n="downloads.windows.title">Windows app</h3>
             <p data-i18n="downloads.windows.body">For 64-bit Windows 10 (version 1809) or later. Windows 11 is recommended.</p>
-            <a id="download-windows" class="button button-buy" href="https://github.com/cinmou/MicaGo/releases/latest" data-i18n="downloads.windows.button">Download for Windows</a>
+            <a id="download-windows" class="button button-buy" href="https://github.com/cinmou/micaGO/releases/latest" data-i18n="downloads.windows.button">Download for Windows</a>
           </article>
           <article class="download-card">
             <div class="download-card-header">
@@ -213,13 +235,28 @@ brew install --cask cinmou/micago/micago</code></pre>
               <span class="platform">Linux</span>
             </div>
             <h3 data-i18n="downloads.linux.title">Linux app</h3>
-            <p data-i18n="downloads.linux.body">For 64-bit Linux desktops.</p>
-            <a id="download-linux" class="button button-buy" href="https://github.com/cinmou/MicaGo/releases/latest" data-i18n="downloads.linux.button">Download for Linux</a>
+            <p data-i18n="downloads.linux.body">For 64-bit Linux desktops (Debian/Ubuntu .deb, Fedora/openSUSE .rpm, or portable .tar.gz).</p>
+            <div class="download-actions">
+              <a id="download-linux-deb" class="button button-buy" href="https://github.com/cinmou/micaGO/releases/latest" data-i18n="downloads.linux.deb">Download .deb</a>
+              <a id="download-linux-rpm" class="button button-secondary" href="https://github.com/cinmou/micaGO/releases/latest" data-i18n="downloads.linux.rpm">Download .rpm</a>
+              <a id="download-linux" class="button button-ghost" href="https://github.com/cinmou/micaGO/releases/latest" data-i18n="downloads.linux.tar">.tar.gz</a>
+            </div>
+            <details class="download-homebrew">
+              <summary data-i18n="downloads.linux.pkg">Install commands</summary>
+              <pre><code># Debian / Ubuntu / Linux Mint
+sudo apt install ./micaGO-&lt;version&gt;-Linux-amd64.deb
+
+# Fedora / openSUSE
+sudo dnf install ./micaGO-&lt;version&gt;-Linux-x86_64.rpm
+
+# Arch Linux (bundled PKGBUILD)
+cd MicaGoFlutterClient/linux/packaging/aur &amp;&amp; makepkg -si</code></pre>
+            </details>
           </article>
         </div>
         <aside class="platform-note">
           <h3 data-i18n="note.title">Release notes and help</h3>
-          <p data-i18n="note.body">Android and Linux have been tested. Windows has a separate native client. micaGO is still in beta; feature support can depend on your Mac and setup. Downloads and release notes are on GitHub.</p>
+          <p data-i18n="note.body">Android, Linux, Windows, and the optional Web UI are all supported. micaGO is in 1.0 release-candidate testing; feature support can depend on your Mac and setup. All downloads, checksums, and release notes are on <a href="https://github.com/cinmou/micaGO/releases">GitHub Releases</a>.</p>
         </aside>
       </section>
 
@@ -230,39 +267,39 @@ brew install --cask cinmou/micago/micago</code></pre>
         <div class="faq-list">
           <details>
             <summary data-i18n="faq.1.q">What do I need to run micaGO?</summary>
-            <p data-i18n="faq.1.a">You need a Mac running <strong>macOS 13 or later</strong>, signed in to Messages. The Android client requires <strong>Android 7.0 / API 24 or later</strong>. The native Windows client is packaged for <strong>x64</strong>, with a configured minimum of <strong>Windows 10 1809</strong>; Windows 11 is recommended. The Linux download is an <strong>x64 desktop bundle</strong> built with Flutter and GTK 3. Android and Linux have been tested; Linux dependencies vary by distribution, so keep the included <code>lib/</code> folder with the executable.</p>
+            <p data-i18n="faq.1.a">You need a Mac running <strong>macOS 13 or later</strong>, signed in to Messages. The Android client requires <strong>Android 7.0 / API 24 or later</strong> (<code>arm64-v8a</code> for modern phones, <code>armeabi-v7a</code> for legacy 32-bit devices). The native Windows client is packaged for <strong>x64</strong>, with a configured minimum of <strong>Windows 10 1809</strong>; Windows 11 is recommended. Linux provides x64 <strong><code>.deb</code>, <code>.rpm</code>, and portable <code>.tar.gz</code></strong> packages built with Flutter and GTK 3 (glibc 2.38+, such as Ubuntu 24.04+, Debian 13+, Fedora 39+, or Arch).</p>
           </details>
           <details>
             <summary data-i18n="faq.2.q">Does my Mac have to stay on? What permissions does it need?</summary>
-            <p data-i18n="faq.2.a">The Mac must be awake, connected to the network, and running the relay. Sleep or shutdown pauses syncing and sending; micaGO Companion has an optional Keep Awake setting. Reading the Messages database needs Full Disk Access, and sending through Messages needs Automation permission. After the connection returns, clients catch up on messages that reached the Mac.</p>
+            <p data-i18n="faq.2.a">The Mac must be awake, connected to the network, and running the relay. Sleep or shutdown pauses syncing and sending; micaGO Companion has an optional Keep Awake setting. Reading the Messages database needs Full Disk Access, and sending through Messages needs Automation permission. Contacts permission is optional for one-way Mac contact sync. After the connection returns, clients catch up on messages that reached the Mac.</p>
           </details>
           <details>
             <summary data-i18n="faq.network.q">Which ports and protocols does it use?</summary>
-            <p data-i18n="faq.network.a">With the default configuration, devices connect to <code>https://&lt;Mac LAN IP&gt;:3001</code>; live updates use <code>wss://</code>. The local control API listens on <code>127.0.0.1:3000</code> and is reserved for micaGO Companion and local proxies. If you change the base port, the device TLS port is that port plus one. A public reverse proxy needs to forward the API and support WebSocket connections.</p>
+            <p data-i18n="faq.network.a">With the default configuration, devices connect to <code>https://&lt;Mac LAN IP&gt;:3001</code>; live updates use <code>wss://</code> (or SSE for the optional Web UI). The local control API listens on <code>127.0.0.1:3000</code> and is reserved for micaGO Companion and local proxies. If you change the base port, the device TLS port is that port plus one. A public reverse proxy needs to forward the API and support WebSocket connections.</p>
           </details>
           <details>
             <summary data-i18n="faq.security.q">How do pairing and connection security work?</summary>
-            <p data-i18n="faq.security.a">QR codes and connection JSON use pairing format <code>v4</code>: a single-use invitation that expires after <strong>5 minutes</strong>, plus the server certificate fingerprint. Creating a new invitation invalidates the previous one. LAN connections verify the certificate with a <strong>SHA-256 pin</strong>; public HTTPS uses system certificate trust. The direct server accepts <strong>TLS 1.2 or later</strong>. Each paired device receives its own randomly generated <strong>256-bit credential</strong>, stored as a SHA-256 hash on the server. Removing a device revokes its credential and closes its authenticated connections. This protects transport; it does not provide end-to-end encryption through a TLS-terminating proxy.</p>
+            <p data-i18n="faq.security.a">QR codes and connection JSON use pairing format <code>v4</code>: a single-use invitation that expires after <strong>5 minutes</strong>, plus the server certificate fingerprint. Creating a new invitation invalidates the previous one. LAN connections verify the certificate with a <strong>SHA-256 pin</strong>; public HTTPS uses system certificate trust. The direct server accepts <strong>TLS 1.2 or later</strong>. Each paired device receives its own randomly generated <strong>256-bit credential</strong>, stored as a SHA-256 hash on the server. Removing a device or web session revokes its credential and closes its authenticated connections. This protects transport; it does not provide end-to-end encryption through a TLS-terminating proxy.</p>
           </details>
           <details>
             <summary data-i18n="faq.data.q">Where are messages stored? Does Firebase get them?</summary>
-            <p data-i18n="faq.data.a">Messages stay in the Mac’s Messages database, with a relay copy in <code>relay.db</code> and local caches on clients. Firebase is optional and uses your own project. If you enable FCM, notification metadata passes through Google; sender names and message previews may also be included, depending on your preview setting. Optional public-address discovery stores the public URL in Firestore, rather than chat history or device credentials.</p>
+            <p data-i18n="faq.data.a">Messages stay in the Mac’s Messages database, with a relay copy in <code>relay.db</code> and local caches on clients. Push is completely optional: Android supports <strong>UnifiedPush</strong> (encrypted Web Push via a distributor such as ntfy, with no Google account required) or your own <strong>Firebase (FCM)</strong> project. If you enable FCM, notification metadata passes through Google; sender names and message previews may also be included, depending on your preview setting.</p>
           </details>
           <details>
             <summary data-i18n="faq.sync.q">How quickly do messages sync? What state is shared?</summary>
-            <p data-i18n="faq.sync.a">The relay checks the Mac’s Messages database every <strong>5 seconds by default</strong>; this interval is configurable. Clients receive WebSocket updates and fetch changes after reconnecting. Five seconds is the database polling interval, not a guaranteed delivery time. Read/unread state, hidden conversations and hidden messages sync between devices. Hiding a conversation suppresses its notifications while its history continues syncing; it does not delete the original messages from the Mac.</p>
+            <p data-i18n="faq.sync.a">The relay checks the Mac’s Messages database every <strong>5 seconds by default</strong>; this interval is configurable. Clients receive real-time updates and fetch changes after reconnecting. Read/unread state, hidden conversations, hidden messages, mute rules, and optional one-way Mac contact names and thumbnail avatars (filtered by Sync Control, with local contacts always taking priority) sync across devices. Hiding a conversation suppresses its notifications while its history continues syncing; it does not delete the original messages from the Mac.</p>
           </details>
           <details>
             <summary data-i18n="faq.notifications.q">Will notifications arrive while the app is in the background?</summary>
-            <p data-i18n="faq.notifications.a">Foreground syncing works without Firebase. Android offers optional FCM push and a keep-alive foreground service; both are off by default. Background delivery depends on notification permissions, battery restrictions and whether the system allows the app to run. The Windows client uses native local notifications while it is running. After reconnecting, clients catch up even if a notification did not arrive.</p>
+            <p data-i18n="faq.notifications.a">Foreground syncing works without any push provider. Android offers optional <strong>UnifiedPush (Web Push)</strong>, optional <strong>FCM</strong> push, smartwatch reply actions, and a keep-alive foreground service—all off by default. Background delivery depends on notification permissions, battery restrictions, and whether the system allows the app to run. Windows and Linux clients use native desktop notifications while running (with optional system tray support). After reconnecting, clients catch up even if a notification did not arrive.</p>
           </details>
           <details>
             <summary data-i18n="faq.6.q">Can I use it away from home?</summary>
-            <p data-i18n="faq.6.a">Yes, with a reachable public HTTPS address or a private network connection to your Mac. Remote access is configured separately; micaGO does not provide a hosted relay. Cloudflare Tunnel is one optional route, and a reverse proxy that terminates TLS can access the traffic it forwards. The Mac still needs to stay awake and online. See the <a href="https://github.com/cinmou/MicaGo/blob/main/docs/remote-access-cloudflare.md">remote access guide</a>.</p>
+            <p data-i18n="faq.6.a">Yes, with a reachable public HTTPS address or a private network connection to your Mac. micaGO Companion includes built-in <strong>Tailscale Serve</strong> support and optional <strong>Cloudflare Tunnel</strong> setup, or you can use your own reverse proxy; micaGO does not provide a hosted relay. A TLS-terminating proxy can access the traffic it forwards, and the Mac still needs to stay awake and online. See the <a href="https://github.com/cinmou/micaGO/blob/main/docs/remote-access-cloudflare.md">remote access guide</a> and <a href="https://github.com/cinmou/micaGO/blob/main/docs/web-ui-cli.md">Web UI &amp; CLI guide</a>.</p>
           </details>
           <details>
             <summary data-i18n="faq.7.q">Which Messages features are supported?</summary>
-            <p data-i18n="faq.7.a">micaGO supports individual and group chats, images, video, audio and reactions. SMS requires iPhone Text Message Forwarding to the Mac, plus SMS sending enabled in the relay. Advanced message actions depend on the macOS version and optional IMCore integration, which is off by default. micaGO is still in beta, and feature coverage varies between clients.</p>
+            <p data-i18n="faq.7.a">micaGO supports individual and group chats, images, video, audio, stickers, replies, and reactions, plus an optional embedded Web UI. SMS requires iPhone Text Message Forwarding to the Mac, plus SMS sending enabled in the relay. Advanced message actions depend on the macOS version and optional IMCore integration, which is off by default.</p>
           </details>
           <details>
             <summary data-i18n="faq.4.q">Is micaGO made by Apple?</summary>
@@ -275,7 +312,7 @@ brew install --cask cinmou/micago/micago</code></pre>
     <footer class="site-footer">
       <span>micaGO</span>
       <span>made with ♥️ for everyone</span>
-      <a href="https://github.com/cinmou/MicaGo">GitHub</a>
+      <a href="https://github.com/cinmou/micaGO">GitHub</a>
     </footer>
 
     <script>
@@ -285,165 +322,182 @@ brew install --cask cinmou/micago/micago</code></pre>
       // Traditional Chinese, any other zh uses Simplified).
       (function () {
         var STORAGE_KEY = "micago.site.lang";
-        var DOCS = "https://github.com/cinmou/MicaGo/blob/main/docs/";
         var L = {
           "zh-Hans": {
-            "meta.title": "micaGO — 在 Android、Windows 和 Linux 上收发 iMessage",
-            "meta.description": "在 Android、Windows 和 Linux 上收发 iMessage。连接你自己的 Mac，继续使用原来的账号和对话。",
+            "meta.title": "micaGO — 在 Android、Windows、Linux 和网页端收发 iMessage",
+            "meta.description": "在 Android、Windows、Linux 和可选网页端收发 iMessage。连接你自己的 Mac，继续使用原来的账号和对话。",
             "nav.how": "安装",
             "nav.downloads": "下载",
             "nav.faq": "常见问题",
             "nav.docs": "文档",
-            "href.docs": "https://github.com/cinmou/MicaGo/blob/main/docs/index.zh-Hans.md",
+            "href.docs": "https://github.com/cinmou/micaGO/blob/main/docs/index.zh-Hans.md",
             "hero.title": "<span>Your iMessages,</span> <span>everywhere.</span>",
-            "hero.subtitle": "在 Android、Windows 和 Linux 上收发 iMessage。连接你自己的 Mac，继续使用原来的账号和对话。",
+            "hero.subtitle": "在 Android、Windows、Linux 以及可选的内嵌网页端收发 iMessage。连接你自己的 Mac，继续使用原来的账号和对话。",
             "hero.download": "下载 micaGO",
             "hero.how": "安装指南",
             "hero.source": "GitHub",
             "features.title": "功能",
             "features.intro": "支持个人和群组聊天、图片、视频、语音消息和消息回应。开启 iPhone 的短信转发后，也能收发短信。",
             "showcase.title": "界面",
-            "showcase.intro": "在手机、平板或电脑上聊天，在 micaGO Companion 中管理服务端和配对设备。",
+            "showcase.intro": "在手机、平板、电脑或浏览器中聊天，在 micaGO Companion 中管理服务端、远程访问和配对设备。",
             "showcase.android.title": "手机",
             "showcase.android.body": "聊天列表、对话、设置。",
             "showcase.tablet.platform": "平板",
             "showcase.tablet.title": "平板",
             "showcase.tablet.body": "聊天列表会一直留在对话旁边。",
             "showcase.windows.title": "Windows 客户端",
+            "showcase.web.title": "内嵌网页端",
+            "showcase.web.body": "Go 后端内置可选浏览器客户端，支持浅色与深色模式。",
             "showcase.mac.title": "micaGO Companion",
             "showcase.mac.body": "服务端状态、配对和设置。",
             "how.title": "安装",
             "how.1.title": "设置 Mac",
             "how.1.body": "在已登录「信息」的 Mac 上安装 micaGO Companion，并允许完全磁盘访问。",
             "how.2.title": "配对设备",
-            "how.2.body": "在其他设备上安装 micaGO，扫描 micaGO Companion 的二维码或导入连接 JSON。首次配对建议使用同一网络。",
+            "how.2.body": "在其他设备上安装 micaGO（或按需开启内嵌网页端），扫描 micaGO Companion 的二维码或导入连接 JSON。首次配对建议使用同一网络。",
             "how.3.title": "开始聊天",
             "how.3.body": "对话会同步到 micaGO。保持 Mac 唤醒和联网，就能收发消息。",
             "privacy.title": "配对与安全",
             "privacy.1": "通过二维码或连接 JSON 配对 Mac。配对码五分钟后过期，每个码只能使用一次。",
-            "privacy.2": "每台设备单独授权，可以随时在 Mac 上移除；连接使用加密传输。",
-            "privacy.3": "聊天记录保存在你的 Mac 和客户端本地。远程访问和 Firebase 推送都可以自行选择是否开启。启用推送后，通知预览会按你的设置通过 Google 送达。",
+            "privacy.2": "每台设备和网页会话都单独授权，可以随时在 Mac 上撤销；连接使用加密传输。",
+            "privacy.3": "聊天记录保存在你的 Mac 和客户端本地。远程访问、UnifiedPush（Web Push）和 Firebase（FCM）推送均为可选功能。若启用 FCM，通知预览会按你的设置通过 Google 送达。",
             "downloads.title": "下载 micaGO",
             "downloads.intro": "先安装 micaGO Companion，再选择你要使用的客户端。",
             "downloads.mac.body": "必装。适用于 macOS 13 或更新版本，运行在你使用「信息」的 Mac 上。",
             "downloads.mac.button": "下载 Mac 版",
             "downloads.mac.homebrew": "通过 Homebrew 安装",
             "downloads.android.title": "安卓 App",
-            "downloads.android.body": "适用于 Android 7.0 或更新版本的手机、平板。",
-            "downloads.android.button": "下载 APK",
+            "downloads.android.body": "适用于 Android 7.0 或更新版本的手机、平板。现代设备推荐使用 arm64-v8a 包。",
+            "downloads.android.button": "下载 APK (arm64)",
+            "downloads.android.legacy": "旧款 32 位安卓设备？",
+            "downloads.android.armv7": "下载 armeabi-v7a APK",
             "downloads.windows.title": "Windows App",
             "downloads.windows.body": "适用于 64 位 Windows 10（1809 版）或更新版本，推荐 Windows 11。",
             "downloads.windows.button": "下载 Windows 版",
+            "downloads.linux.title": "Linux 客户端",
+            "downloads.linux.body": "适用于 64 位 Linux 桌面（提供 Debian/Ubuntu .deb、Fedora/openSUSE .rpm 与便携 .tar.gz）。",
+            "downloads.linux.deb": "下载 .deb",
+            "downloads.linux.rpm": "下载 .rpm",
+            "downloads.linux.tar": ".tar.gz",
+            "downloads.linux.pkg": "安装命令",
             "note.title": "版本与帮助",
-            "note.body": "Android 和 Linux 已测试可用，Windows 提供独立的原生客户端。micaGO 仍是测试版，部分功能会受 Mac 和配置影响。下载和版本说明见 GitHub。",
+            "note.body": "Android、Linux、Windows 与可选网页端均已支持。当前处于 1.0 RC 阶段，部分功能会受 Mac 环境与配置影响。全部下载、校验值与版本说明见 <a href=\"https://github.com/cinmou/micaGO/releases\">GitHub Releases</a>。",
             "faq.title": "常见问题",
             "features.read.title": "已读和隐藏同步",
             "features.read.body": "在一个设备上读过或隐藏的消息，其他设备也会更新。标为未读和隐藏会话的状态也会同步。",
-            "features.merge.title": "联系人合并",
-            "features.merge.body": "同一个人的号码和邮箱可以合并显示，聊天记录放在一起，发送账号由你选择。",
-            "features.sync.title": "重新连接与同步",
-            "features.sync.body": "设备重新连接后，micaGO 会补齐消息。不在同一网络时，可以通过自行配置的远程连接访问 Mac。",
-            "downloads.linux.title": "Linux 客户端",
-            "downloads.linux.body": "适用于 64 位 Linux 桌面。",
-            "downloads.linux.button": "下载 Linux 版",
+            "features.merge.title": "联系人同步与合并",
+            "features.merge.body": "可选单向同步 Mac 联系人姓名与缩略头像（遵循同步控制过滤，本机联系人优先），并将同一个人的号码与邮箱合并显示。",
+            "features.sync.title": "断线补齐与远程访问",
+            "features.sync.body": "设备重新连接后会自动补齐变化。不在同一网络时，可使用内置的 Tailscale Serve、Cloudflare Tunnel 或自建 HTTPS 代理访问 Mac。",
+            "features.web.title": "内嵌网页端",
+            "features.web.body": "Go 后端内置可选网页端，按需开启后即可在任意浏览器通过配对会话收发消息，默认关闭。",
             "faq.1.q": "运行 micaGO 需要什么？",
-            "faq.1.a": "服务端需要一台运行 <strong>macOS 13 或更高版本</strong>的 Mac，并在「信息」App 中登录账号。Android 客户端要求 <strong>Android 7.0 / API 24 或更高版本</strong>。Windows 原生客户端目前提供 <strong>x64</strong> 版本，配置的最低系统版本是 <strong>Windows 10 1809</strong>，推荐 Windows 11。Linux 提供基于 Flutter 和 GTK 3 的 <strong>x64 桌面程序包</strong>。Android 和 Linux 已经过测试；Linux 各发行版的依赖有所不同，解压后请保留程序旁的 <code>lib/</code> 文件夹。",
+            "faq.1.a": "服务端需要一台运行 <strong>macOS 13 或更高版本</strong>的 Mac，并在「信息」App 中登录账号。Android 客户端要求 <strong>Android 7.0 / API 24 或更高版本</strong>（现代手机选 <code>arm64-v8a</code>，老旧 32 位设备选 <code>armeabi-v7a</code>）。Windows 原生客户端提供 <strong>x64</strong> 安装包，最低要求 <strong>Windows 10 1809</strong>，推荐 Windows 11。Linux 提供基于 Flutter 和 GTK 3 的 x64 <strong><code>.deb</code>、<code>.rpm</code> 与便携 <code>.tar.gz</code></strong>（需 glibc 2.38+，如 Ubuntu 24.04+ / Debian 13+ / Fedora 39+ / Arch）。",
             "faq.2.q": "Mac 要一直开着吗？需要哪些权限？",
-            "faq.2.a": "Mac 需要保持唤醒、连接网络，并运行服务端。休眠或关机时，同步和发送会暂停；micaGO Companion 提供可选的「保持唤醒」设置。读取「信息」数据库需要完整磁盘访问权限，通过「信息」发送消息需要自动化权限。恢复连接后，客户端会补齐已经到达 Mac 的消息。",
+            "faq.2.a": "Mac 需要保持唤醒、连接网络，并运行服务端。休眠或关机时，同步和发送会暂停；micaGO Companion 提供可选的「保持唤醒」设置。读取「信息」数据库需要完整磁盘访问权限，通过「信息」发送消息需要自动化权限；通讯录权限仅在开启 Mac 联系人单向同步时可选授权。恢复连接后，客户端会补齐已经到达 Mac 的消息。",
             "faq.network.q": "连接用什么协议和端口？",
-            "faq.network.a": "默认配置下，设备连接 <code>https://&lt;Mac 局域网 IP&gt;:3001</code>，实时更新使用 <code>wss://</code>。本地控制接口监听 <code>127.0.0.1:3000</code>，供 micaGO Companion 和本机代理使用。修改基础端口后，设备的 TLS 端口为基础端口加一。使用公网反向代理时，需要转发 API，并支持 WebSocket 连接。",
+            "faq.network.a": "默认配置下，设备连接 <code>https://&lt;Mac 局域网 IP&gt;:3001</code>，实时更新使用 <code>wss://</code>（可选网页端使用 SSE）。本地控制接口监听 <code>127.0.0.1:3000</code>，供 micaGO Companion 和本机代理使用。修改基础端口后，设备的 TLS 端口为基础端口加一。使用公网反向代理时，需要转发 API，并支持 WebSocket 连接。",
             "faq.security.q": "配对和连接安全是怎么做的？",
-            "faq.security.a": "二维码和连接 JSON 使用 <code>v4</code> 配对格式，包含 <strong>5 分钟有效、只能使用一次</strong>的邀请和服务端证书指纹。生成新邀请后，旧邀请会失效。局域网连接通过 <strong>SHA-256 证书指纹</strong>校验证书，公网 HTTPS 使用系统证书信任。直连服务端支持 <strong>TLS 1.2 及以上版本</strong>。每台配对设备获得独立随机生成的 <strong>256 位凭据</strong>，服务端只保存其 SHA-256 哈希。移除设备会撤销凭据，并关闭其已认证的连接。这是传输加密；经过终止 TLS 的代理时，代理仍能接触转发的内容。",
+            "faq.security.a": "二维码和连接 JSON 使用 <code>v4</code> 配对格式，包含 <strong>5 分钟有效、只能使用一次</strong>的邀请和服务端证书指纹。生成新邀请后，旧邀请会失效。局域网连接通过 <strong>SHA-256 证书指纹</strong>校验证书，公网 HTTPS 使用系统证书信任。直连服务端支持 <strong>TLS 1.2 及以上版本</strong>。每台配对设备获得独立随机生成的 <strong>256 位凭据</strong>，服务端只保存其 SHA-256 哈希。移除设备或网页会话会撤销凭据，并关闭其已认证的连接。这是传输加密；经过终止 TLS 的代理时，代理仍能接触转发的内容。",
             "faq.data.q": "消息存在哪里？Firebase 会收到什么？",
-            "faq.data.a": "消息保留在 Mac 的「信息」数据库中，服务端在 <code>relay.db</code> 保存同步副本，客户端也有本地缓存。Firebase 可选，使用你自己的项目。开启 FCM 后，通知相关信息会经过 Google；根据预览设置，也可能包含发件人名称和消息预览。可选的公网地址发现功能会将公网 URL 写入 Firestore，不存聊天记录或设备凭据。",
+            "faq.data.a": "消息保留在 Mac 的「信息」数据库中，服务端在 <code>relay.db</code> 保存同步副本，客户端也有本地缓存。推送完全可选：Android 支持 <strong>UnifiedPush</strong>（基于 ntfy 等分发器的加密 Web Push，无需 Google 账号）或自建 <strong>Firebase（FCM）</strong> 项目。若开启 FCM，通知元数据会经过 Google；根据预览设置，也可能包含发件人名称和消息预览。",
             "faq.sync.q": "消息多久同步一次？哪些状态会同步？",
-            "faq.sync.a": "服务端默认每 <strong>5 秒</strong>检查一次 Mac 的「信息」数据库，间隔可以配置。客户端通过 WebSocket 接收更新，重新连接后会拉取缺失的变化。5 秒是数据库检查间隔，不代表消息一定在 5 秒内到达。已读、标为未读、隐藏对话和隐藏消息的状态都会跨设备同步。隐藏对话会关闭该对话的通知，历史消息仍会同步，也不会删除 Mac 上的原始消息。",
+            "faq.sync.a": "服务端默认每 <strong>5 秒</strong>检查一次 Mac 的「信息」数据库，间隔可以配置。客户端通过实时通道接收更新，重新连接后会拉取缺失的变化。已读/未读、隐藏对话、隐藏消息、静音规则以及可选的 Mac 联系人姓名与缩略头像单向同步（遵循同步控制过滤，本机联系人优先）都会跨设备同步。隐藏对话会关闭该对话的通知，历史消息仍会同步，也不会删除 Mac 上的原始消息。",
             "faq.notifications.q": "锁屏或切到后台后，还能收到通知吗？",
-            "faq.notifications.a": "前台同步不需要 Firebase。Android 提供可选的 FCM 推送和保持连接的前台服务，两项默认都关闭。后台通知取决于通知权限、电池限制，以及系统是否允许应用运行。Windows 客户端运行期间使用系统本地通知。即使通知未送达，客户端恢复连接后也会补齐消息。",
+            "faq.notifications.a": "前台同步不需要任何推送服务。Android 提供可选的 <strong>UnifiedPush（Web Push）</strong>、可选 <strong>FCM</strong> 推送、手表快捷回复及前台保活服务，默认全部关闭。后台送达取决于通知权限、电池限制以及系统是否允许应用运行。Windows 和 Linux 客户端运行期间使用原生桌面通知（可选常驻系统托盘）。即使通知未送达，客户端恢复连接后也会补齐消息。",
             "faq.6.q": "不在家时能用吗？",
-            "faq.6.a": "可以，需要能访问 Mac 的公网 HTTPS 地址，或通往 Mac 的私有网络连接。远程访问需要单独配置，micaGO 不提供托管中转服务。Cloudflare Tunnel 是一种可选方式；终止 TLS 的反向代理能够接触它转发的内容。Mac 仍需要保持唤醒和联网。参见<a href=\"https://github.com/cinmou/MicaGo/blob/main/docs/remote-access-cloudflare.md\">远程访问指南（英文）</a>。",
+            "faq.6.a": "可以，需要能访问 Mac 的公网 HTTPS 地址，或通往 Mac 的私有网络连接。micaGO Companion 内置 <strong>Tailscale Serve</strong> 支持和可选的 <strong>Cloudflare Tunnel</strong> 配置，也可以接自己的反向代理；micaGO 不提供托管中转服务。终止 TLS 的反向代理能够接触它转发的内容，且 Mac 仍需保持唤醒和联网。参见<a href=\"https://github.com/cinmou/micaGO/blob/main/docs/remote-access-cloudflare.md\">远程访问指南</a>与<a href=\"https://github.com/cinmou/micaGO/blob/main/docs/web-ui-cli.md\">网页端与 CLI 指南</a>。",
             "faq.7.q": "支持「信息」里的哪些功能？",
-            "faq.7.a": "支持个人和群组聊天、图片、视频、语音消息和消息回应。短信需要开启 iPhone 到 Mac 的短信转发，发送短信还需要在服务端开启短信发送。高级消息操作取决于 macOS 版本及可选的 IMCore 集成，IMCore 默认关闭。micaGO 仍是测试版，各客户端的功能覆盖有所不同。",
+            "faq.7.a": "支持个人和群组聊天、图片、视频、语音消息、贴纸、回复和消息回应，并提供可选的内嵌网页端。短信需要开启 iPhone 到 Mac 的短信转发，发送短信还需要在服务端开启短信发送。高级消息操作取决于 macOS 版本及可选的 IMCore 集成，IMCore 默认关闭。",
             "faq.4.q": "micaGO 是 Apple 做的吗？",
             "faq.4.a": "micaGO 是独立项目，与 Apple 无关联。它连接你自己的 Mac 上的「信息」App，你仍需要自己的 Apple 账号，并先让 Mac 上的「信息」正常收发消息。"
           },
           "zh-Hant": {
-            "meta.title": "micaGO — 在 Android、Windows 與 Linux 上收發 iMessage",
-            "meta.description": "在 Android、Windows 與 Linux 上收發 iMessage。連接你自己的 Mac，繼續使用原來的帳號與對話。",
+            "meta.title": "micaGO — 在 Android、Windows、Linux 與網頁端收發 iMessage",
+            "meta.description": "在 Android、Windows、Linux 與選用網頁端收發 iMessage。連接你自己的 Mac，繼續使用原來的帳號與對話。",
             "nav.how": "安裝",
             "nav.downloads": "下載",
             "nav.faq": "常見問題",
             "nav.docs": "文件",
-            "href.docs": "https://github.com/cinmou/MicaGo/blob/main/docs/index.zh-Hant.md",
+            "href.docs": "https://github.com/cinmou/micaGO/blob/main/docs/index.zh-Hant.md",
             "hero.title": "<span>Your iMessages,</span> <span>everywhere.</span>",
-            "hero.subtitle": "在 Android、Windows 與 Linux 上收發 iMessage。連接你自己的 Mac，繼續使用原來的帳號與對話。",
+            "hero.subtitle": "在 Android、Windows、Linux 以及選用的內嵌網頁端收發 iMessage。連接你自己的 Mac，繼續使用原來的帳號與對話。",
             "hero.download": "下載 micaGO",
             "hero.how": "安裝指南",
             "hero.source": "GitHub",
             "features.title": "功能",
             "features.intro": "支援個人與群組聊天、照片、影片、語音訊息與訊息回應。開啟 iPhone 的簡訊轉寄後，也能收發簡訊。",
             "showcase.title": "介面",
-            "showcase.intro": "在手機、平板或電腦上聊天，在 micaGO Companion 中管理伺服器與配對裝置。",
+            "showcase.intro": "在手機、平板、電腦或瀏覽器中聊天，在 micaGO Companion 中管理伺服器、遠端存取與配對裝置。",
             "showcase.android.title": "手機",
             "showcase.android.body": "聊天列表、對話、設定。",
             "showcase.tablet.platform": "平板",
             "showcase.tablet.title": "平板",
             "showcase.tablet.body": "聊天列表會一直留在對話旁邊。",
             "showcase.windows.title": "Windows 用戶端",
+            "showcase.web.title": "內嵌網頁端",
+            "showcase.web.body": "Go 後端內建選用瀏覽器用戶端，支援淺色與深色模式。",
             "showcase.mac.title": "micaGO Companion",
             "showcase.mac.body": "伺服器狀態、配對與設定。",
             "how.title": "安裝",
             "how.1.title": "設定 Mac",
             "how.1.body": "在已登入「訊息」的 Mac 上安裝 micaGO Companion，並允許完整磁碟取用。",
             "how.2.title": "配對裝置",
-            "how.2.body": "在其他裝置上安裝 micaGO，掃描 micaGO Companion 的 QR Code 或匯入連線 JSON。首次配對建議使用同一網路。",
+            "how.2.body": "在其他裝置上安裝 micaGO（或依需求開啟內嵌網頁端），掃描 micaGO Companion 的 QR Code 或匯入連線 JSON。首次配對建議使用同一網路。",
             "how.3.title": "開始聊天",
             "how.3.body": "對話會同步到 micaGO。保持 Mac 喚醒與連網，就能收發訊息。",
             "privacy.title": "配對與安全",
             "privacy.1": "透過 QR Code 或連線 JSON 配對 Mac。配對碼五分鐘後過期，每個碼只能使用一次。",
-            "privacy.2": "每台裝置單獨授權，可以隨時在 Mac 上移除；連線使用加密傳輸。",
-            "privacy.3": "聊天記錄保存在你的 Mac 與用戶端本機。遠端存取與 Firebase 推播都可以自行選擇是否開啟。啟用推播後，通知預覽會依你的設定透過 Google 送達。",
+            "privacy.2": "每台裝置與網頁工作階段都單獨授權，可以隨時在 Mac 上撤銷；連線使用加密傳輸。",
+            "privacy.3": "聊天記錄保存在你的 Mac 與用戶端本機。遠端存取、UnifiedPush（Web Push）與 Firebase（FCM）推播皆為選用功能。若啟用 FCM，通知預覽會依你的設定透過 Google 送達。",
             "downloads.title": "下載 micaGO",
             "downloads.intro": "先安裝 micaGO Companion，再選擇你要使用的用戶端。",
             "downloads.mac.body": "必裝。適用於 macOS 13 或更新版本，執行於你使用「訊息」的 Mac 上。",
             "downloads.mac.button": "下載 Mac 版",
             "downloads.mac.homebrew": "透過 Homebrew 安裝",
             "downloads.android.title": "Android App",
-            "downloads.android.body": "適用於 Android 7.0 或更新版本的手機、平板。",
-            "downloads.android.button": "下載 APK",
+            "downloads.android.body": "適用於 Android 7.0 或更新版本的手機、平板。現代裝置建議使用 arm64-v8a 版本。",
+            "downloads.android.button": "下載 APK (arm64)",
+            "downloads.android.legacy": "舊款 32 位元 Android 裝置？",
+            "downloads.android.armv7": "下載 armeabi-v7a APK",
             "downloads.windows.title": "Windows App",
             "downloads.windows.body": "適用於 64 位元 Windows 10（1809 版）或更新版本，建議使用 Windows 11。",
             "downloads.windows.button": "下載 Windows 版",
+            "downloads.linux.title": "Linux 用戶端",
+            "downloads.linux.body": "適用於 64 位元 Linux 桌面（提供 Debian/Ubuntu .deb、Fedora/openSUSE .rpm 與可攜式 .tar.gz）。",
+            "downloads.linux.deb": "下載 .deb",
+            "downloads.linux.rpm": "下載 .rpm",
+            "downloads.linux.tar": ".tar.gz",
+            "downloads.linux.pkg": "安裝指令",
             "note.title": "版本與說明",
-            "note.body": "Android 與 Linux 已測試可用，Windows 提供獨立的原生用戶端。micaGO 仍是測試版，部分功能會受 Mac 與設定影響。下載與版本說明請見 GitHub。",
+            "note.body": "Android、Linux、Windows 與選用網頁端均已支援。目前處於 1.0 RC 階段，部分功能會受 Mac 環境與設定影響。全部下載、校驗值與版本說明請見 <a href=\"https://github.com/cinmou/micaGO/releases\">GitHub Releases</a>。",
             "faq.title": "常見問題",
             "features.read.title": "已讀與隱藏同步",
             "features.read.body": "在一個裝置上讀過或隱藏的訊息，其他裝置也會更新。標為未讀與隱藏對話的狀態也會同步。",
-            "features.merge.title": "聯絡人合併",
-            "features.merge.body": "同一個人的號碼與電子郵件可以合併顯示，聊天記錄放在一起，傳送帳號由你選擇。",
-            "features.sync.title": "重新連線與同步",
-            "features.sync.body": "裝置重新連線後，micaGO 會補齊訊息。不在同一網路時，可以透過自行設定的遠端連線存取 Mac。",
-            "downloads.linux.title": "Linux 用戶端",
-            "downloads.linux.body": "適用於 64 位元 Linux 桌面。",
-            "downloads.linux.button": "下載 Linux 版",
+            "features.merge.title": "聯絡人同步與合併",
+            "features.merge.body": "可選單向同步 Mac 聯絡人姓名與縮圖頭像（遵循同步控制過濾，本機聯絡人優先），並將同一個人的號碼與電子郵件合併顯示。",
+            "features.sync.title": "斷線補齊與遠端存取",
+            "features.sync.body": "裝置重新連線後會自動補齊變更。不在同一網路時，可使用內建的 Tailscale Serve、Cloudflare Tunnel 或自建 HTTPS 代理存取 Mac。",
+            "features.web.title": "內嵌網頁端",
+            "features.web.body": "Go 後端內建選用網頁端，依需求開啟後即可在任意瀏覽器透過配對工作階段收發訊息，預設關閉。",
             "faq.1.q": "執行 micaGO 需要什麼？",
-            "faq.1.a": "伺服器需要一台執行 <strong>macOS 13 或更新版本</strong>的 Mac，並在「訊息」App 中登入帳號。Android 用戶端要求 <strong>Android 7.0 / API 24 或更新版本</strong>。Windows 原生用戶端目前提供 <strong>x64</strong> 版本，設定的最低系統版本是 <strong>Windows 10 1809</strong>，建議使用 Windows 11。Linux 提供以 Flutter 與 GTK 3 建置的 <strong>x64 桌面程式包</strong>。Android 與 Linux 已經過測試；Linux 各發行版的相依套件有所不同，解壓縮後請保留程式旁的 <code>lib/</code> 資料夾。",
+            "faq.1.a": "伺服器需要一台執行 <strong>macOS 13 或更新版本</strong>的 Mac，並在「訊息」App 中登入帳號。Android 用戶端要求 <strong>Android 7.0 / API 24 或更新版本</strong>（現代手機選 <code>arm64-v8a</code>，老舊 32 位元裝置選 <code>armeabi-v7a</code>）。Windows 原生用戶端提供 <strong>x64</strong> 安裝檔，最低需求 <strong>Windows 10 1809</strong>，建議使用 Windows 11。Linux 提供以 Flutter 與 GTK 3 建置的 x64 <strong><code>.deb</code>、<code>.rpm</code> 與可攜式 <code>.tar.gz</code></strong>（需 glibc 2.38+，如 Ubuntu 24.04+ / Debian 13+ / Fedora 39+ / Arch）。",
             "faq.2.q": "Mac 要一直開著嗎？需要哪些權限？",
-            "faq.2.a": "Mac 需要保持喚醒、連接網路，並執行伺服器。睡眠或關機時，同步與傳送會暫停；micaGO Companion 提供選用的「保持喚醒」設定。讀取「訊息」資料庫需要完整磁碟存取權限，透過「訊息」傳送訊息需要自動化權限。恢復連線後，用戶端會補齊已經到達 Mac 的訊息。",
+            "faq.2.a": "Mac 需要保持喚醒、連接網路，並執行伺服器。睡眠或關機時，同步與傳送會暫停；micaGO Companion 提供選用的「保持喚醒」設定。讀取「訊息」資料庫需要完整磁碟存取權限，透過「訊息」傳送訊息需要自動化權限；聯絡人權限僅在開啟 Mac 聯絡人單向同步時選用授權。恢復連線後，用戶端會補齊已經到達 Mac 的訊息。",
             "faq.network.q": "連線使用什麼協定和連接埠？",
-            "faq.network.a": "預設設定下，裝置連接 <code>https://&lt;Mac 區域網路 IP&gt;:3001</code>，即時更新使用 <code>wss://</code>。本機控制介面監聽 <code>127.0.0.1:3000</code>，供 micaGO Companion 與本機代理使用。修改基礎連接埠後，裝置的 TLS 連接埠為基礎連接埠加一。使用公開反向代理時，需要轉送 API，並支援 WebSocket 連線。",
+            "faq.network.a": "預設設定下，裝置連接 <code>https://&lt;Mac 區域網路 IP&gt;:3001</code>，即時更新使用 <code>wss://</code>（選用網頁端使用 SSE）。本機控制介面監聽 <code>127.0.0.1:3000</code>，供 micaGO Companion 與本機代理使用。修改基礎連接埠後，裝置的 TLS 連接埠為基礎連接埠加一。使用公開反向代理時，需要轉送 API，並支援 WebSocket 連線。",
             "faq.security.q": "配對與連線安全怎麼運作？",
-            "faq.security.a": "QR Code 與連線 JSON 使用 <code>v4</code> 配對格式，包含 <strong>5 分鐘有效、只能使用一次</strong>的邀請與伺服器憑證指紋。產生新邀請後，舊邀請會失效。區域網路連線透過 <strong>SHA-256 憑證指紋</strong>驗證憑證，公開 HTTPS 使用系統憑證信任。直連伺服器支援 <strong>TLS 1.2 及更新版本</strong>。每台配對裝置取得獨立隨機產生的 <strong>256 位元憑據</strong>，伺服器只儲存其 SHA-256 雜湊。移除裝置會撤銷憑據，並關閉其已驗證的連線。這是傳輸加密；經過終止 TLS 的代理時，代理仍能接觸轉送的內容。",
+            "faq.security.a": "QR Code 與連線 JSON 使用 <code>v4</code> 配對格式，包含 <strong>5 分鐘有效、只能使用一次</strong>的邀請與伺服器憑證指紋。產生新邀請後，舊邀請會失效。區域網路連線透過 <strong>SHA-256 憑證指紋</strong>驗證憑證，公開 HTTPS 使用系統憑證信任。直連伺服器支援 <strong>TLS 1.2 及更新版本</strong>。每台配對裝置取得獨立隨機產生的 <strong>256 位元憑據</strong>，伺服器只儲存其 SHA-256 雜湊。移除裝置或網頁工作階段會撤銷憑據，並關閉其已驗證的連線。這是傳輸加密；經過終止 TLS 的代理時，代理仍能接觸轉送的內容。",
             "faq.data.q": "訊息存在哪裡？Firebase 會收到什麼？",
-            "faq.data.a": "訊息保留在 Mac 的「訊息」資料庫中，伺服器在 <code>relay.db</code> 儲存同步副本，用戶端也有本機快取。Firebase 為選用功能，使用你自己的專案。開啟 FCM 後，通知相關資訊會經過 Google；依預覽設定，也可能包含寄件者名稱與訊息預覽。選用的公開位址探索功能會將公開 URL 寫入 Firestore，不儲存聊天記錄或裝置憑據。",
+            "faq.data.a": "訊息保留在 Mac 的「訊息」資料庫中，伺服器在 <code>relay.db</code> 儲存同步副本，用戶端也有本機快取。推播完全可選：Android 支援 <strong>UnifiedPush</strong>（透過 ntfy 等分發器的加密 Web Push，無需 Google 帳號）或自建 <strong>Firebase（FCM）</strong> 專案。若開啟 FCM，通知中繼資料會經過 Google；依預覽設定，也可能包含寄件者名稱與訊息預覽。",
             "faq.sync.q": "訊息多久同步一次？哪些狀態會同步？",
-            "faq.sync.a": "伺服器預設每 <strong>5 秒</strong>檢查一次 Mac 的「訊息」資料庫，間隔可以設定。用戶端透過 WebSocket 接收更新，重新連線後會取得缺少的變更。5 秒是資料庫檢查間隔，不代表訊息一定在 5 秒內到達。已讀、標為未讀、隱藏對話與隱藏訊息的狀態都會跨裝置同步。隱藏對話會關閉該對話的通知，歷史訊息仍會同步，也不會刪除 Mac 上的原始訊息。",
+            "faq.sync.a": "伺服器預設每 <strong>5 秒</strong>檢查一次 Mac 的「訊息」資料庫，間隔可以設定。用戶端透過即時通道接收更新，重新連線後會取得缺少的變更。已讀／未讀、隱藏對話、隱藏訊息、靜音規則，以及選用的 Mac 聯絡人姓名與縮圖頭像單向同步（遵循同步控制過濾，本機聯絡人優先）都會跨裝置同步。隱藏對話會關閉該對話的通知，歷史訊息仍會同步，也不會刪除 Mac 上的原始訊息。",
             "faq.notifications.q": "鎖定螢幕或切到背景後，還能收到通知嗎？",
-            "faq.notifications.a": "前景同步不需要 Firebase。Android 提供選用的 FCM 推播與維持連線的前景服務，兩項預設都關閉。背景通知取決於通知權限、電池限制，以及系統是否允許應用程式執行。Windows 用戶端執行期間使用系統本機通知。即使通知未送達，用戶端恢復連線後也會補齊訊息。",
+            "faq.notifications.a": "前景同步不需要任何推播服務。Android 提供選用的 <strong>UnifiedPush（Web Push）</strong>、選用 <strong>FCM</strong> 推播、手錶快速回覆與前景保活服務，預設全部關閉。背景送達取決於通知權限、電池限制以及系統是否允許應用程式執行。Windows 與 Linux 用戶端執行期間使用原生桌面通知（可選常駐系統匣）。即使通知未送達，用戶端恢復連線後也會補齊訊息。",
             "faq.6.q": "不在家時能用嗎？",
-            "faq.6.a": "可以，需要能存取 Mac 的公開 HTTPS 位址，或通往 Mac 的私人網路連線。遠端存取需要另外設定，micaGO 不提供代管中繼服務。Cloudflare Tunnel 是一種選用方式；終止 TLS 的反向代理能接觸它轉送的內容。Mac 仍需要保持喚醒與連網。參見<a href=\"https://github.com/cinmou/MicaGo/blob/main/docs/remote-access-cloudflare.md\">遠端存取指南（英文）</a>。",
+            "faq.6.a": "可以，需要能存取 Mac 的公開 HTTPS 位址，或通往 Mac 的私人網路連線。micaGO Companion 內建 <strong>Tailscale Serve</strong> 支援與選用的 <strong>Cloudflare Tunnel</strong> 設定，也可以接自己的反向代理；micaGO 不提供代管中繼服務。終止 TLS 的反向代理能接觸它轉送的內容，且 Mac 仍需保持喚醒與連網。參見<a href=\"https://github.com/cinmou/micaGO/blob/main/docs/remote-access-cloudflare.md\">遠端存取指南</a>與<a href=\"https://github.com/cinmou/micaGO/blob/main/docs/web-ui-cli.md\">網頁端與 CLI 指南</a>。",
             "faq.7.q": "支援「訊息」裡的哪些功能？",
-            "faq.7.a": "支援個人與群組聊天、圖片、影片、語音訊息與訊息回應。簡訊需要開啟 iPhone 到 Mac 的簡訊轉送，傳送簡訊還需要在伺服器開啟簡訊傳送。進階訊息操作取決於 macOS 版本與選用的 IMCore 整合，IMCore 預設關閉。micaGO 仍是測試版，各用戶端的功能涵蓋範圍有所不同。",
+            "faq.7.a": "支援個人與群組聊天、照片、影片、語音訊息、貼圖、回覆與訊息回應，並提供選用的內嵌網頁端。簡訊需要開啟 iPhone 到 Mac 的簡訊轉寄，傳送簡訊還需要在伺服器開啟簡訊傳送。進階訊息操作取決於 macOS 版本與選用的 IMCore 整合，IMCore 預設關閉。",
             "faq.4.q": "micaGO 是 Apple 做的嗎？",
             "faq.4.a": "micaGO 是獨立專案，與 Apple 無關聯。它連接你自己的 Mac 上的「訊息」App，你仍需要自己的 Apple 帳號，並先讓 Mac 上的「訊息」正常收發訊息。"
           }
@@ -516,7 +570,7 @@ brew install --cask cinmou/micago/micago</code></pre>
       // can't be hardcoded; ask the GitHub API instead. On any failure (offline,
       // rate limit, asset missing) the buttons keep their releases-page href.
       (function () {
-        fetch("https://api.github.com/repos/cinmou/MicaGo/releases/latest")
+        fetch("https://api.github.com/repos/cinmou/micaGO/releases/latest")
           .then(function (res) { return res.ok ? res.json() : null; })
           .then(function (release) {
             if (!release || !Array.isArray(release.assets)) return;
@@ -530,7 +584,14 @@ brew install --cask cinmou/micago/micago</code></pre>
               if (asset && el) el.href = asset.browser_download_url;
             }
             wire("download-dmg", find(function (n) { return n.endsWith(".dmg"); }));
-            wire("download-apk", find(function (n) { return n.endsWith(".apk"); }));
+            wire(
+              "download-apk",
+              find(function (n) { return n.indexOf("arm64-v8a") !== -1 && n.endsWith(".apk"); }) ||
+                find(function (n) { return n.endsWith(".apk"); })
+            );
+            wire("download-apk-armv7", find(function (n) { return n.indexOf("armeabi-v7a") !== -1 && n.endsWith(".apk"); }));
+            wire("download-linux-deb", find(function (n) { return n.indexOf("linux") !== -1 && n.endsWith(".deb"); }));
+            wire("download-linux-rpm", find(function (n) { return n.indexOf("linux") !== -1 && n.endsWith(".rpm"); }));
             wire("download-linux", find(function (n) { return n.indexOf("linux") !== -1 && n.endsWith(".tar.gz"); }));
             wire(
               "download-windows",

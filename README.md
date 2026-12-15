@@ -49,6 +49,13 @@ micaGO connects Android, Linux, Windows, and optional Web UI clients to Messages
   <a href="docs/assets/windows-appearance.png"><img src="docs/assets/windows-appearance.png" alt="Windows appearance settings" width="260" /></a>
 </p>
 
+### Web UI
+
+<p align="center">
+  <a href="docs/assets/web-chat.png"><img src="docs/assets/web-chat.png" alt="Web UI light mode" width="380" /></a>
+  <a href="docs/assets/web-chat-dark.png"><img src="docs/assets/web-chat-dark.png" alt="Web UI dark mode" width="380" /></a>
+</p>
+
 ### micaGO Companion for Mac
 
 <p align="center">

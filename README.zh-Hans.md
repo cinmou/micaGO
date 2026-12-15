@@ -49,6 +49,13 @@ micaGO 把 Android、Linux、Windows 和可选网页端连接到 Mac Messages。
   <a href="docs/assets/windows-appearance.png"><img src="docs/assets/windows-appearance.png" alt="Windows 客户端外观设置" width="260" /></a>
 </p>
 
+### 内嵌网页端
+
+<p align="center">
+  <a href="docs/assets/web-chat.png"><img src="docs/assets/web-chat.png" alt="网页端浅色模式" width="380" /></a>
+  <a href="docs/assets/web-chat-dark.png"><img src="docs/assets/web-chat-dark.png" alt="网页端深色模式" width="380" /></a>
+</p>
+
 ### micaGO Companion
 
 <p align="center">

@@ -510,6 +510,12 @@ h3 {
   min-height: 72px;
 }
 
+.download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .download-homebrew {
   margin-top: 16px;
 }
