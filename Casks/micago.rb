@@ -1,6 +1,6 @@
 cask "micago" do
-  version "0.96.0"
-  sha256 "f1a4505d155a6d7ff855283bdc98916fb7d51e114122842d7731aae01bb102ac"
+  version "0.99.9"
+  sha256 "ae553b65ef7428ed1b0fdb1d40dce71b42db0e0e44ef34a1faa49635fb6578db"
 
   url "https://github.com/cinmou/micaGO/releases/download/v#{version}/micaGO-#{version}-Mac.dmg"
   name "micaGO Companion"
