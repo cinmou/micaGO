@@ -95,6 +95,8 @@ public sealed partial class ShellPage : Page
         NavigationCacheMode=Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += ShellPage_Loaded;
         ShellRoot.SizeChanged += ShellRoot_SizeChanged;
+        // Suppress WinUI's automatic page-level "Ctrl+F" tooltip on empty areas.
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         var searchShortcut = new KeyboardAccelerator { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
         searchShortcut.Invoked += async (_, args) =>
         {
