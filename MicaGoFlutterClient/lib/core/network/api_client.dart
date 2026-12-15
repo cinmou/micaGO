@@ -461,12 +461,14 @@ class ApiClient {
     String? service,
     bool? withArchived,
     int? limit,
+    int? offset,
     bool debug = false,
   }) async {
     final query = <String, String>{};
     if (service != null) query['service'] = service;
     if (withArchived != null) query['withArchived'] = '$withArchived';
     if (limit != null) query['limit'] = '$limit';
+    if (offset != null && offset > 0) query['offset'] = '$offset';
     if (debug) query['debug'] = 'true';
     final res = await _request('GET', _uri('/api/chats', query));
 
@@ -482,6 +484,41 @@ class ApiClient {
         .whereType<Map<String, dynamic>>()
         .map(ChatSummary.fromJson)
         .toList(growable: false);
+  }
+
+  /// Paginates `GET /api/chats` using [pageSize] (capped at the server's 500
+  /// max) until all chats are retrieved, so hidden chats, SMS threads, and
+  /// multi-route contacts never push older visible conversations past the
+  /// server's default 100-chat page limit.
+  Future<List<ChatSummary>> getAllChats({
+    String? service,
+    bool? withArchived,
+    bool debug = false,
+    int pageSize = 500,
+    int maxPages = 20,
+  }) async {
+    final effectivePageSize = pageSize.clamp(1, 500);
+    final all = <ChatSummary>[];
+    final seen = <String>{};
+    var offset = 0;
+    for (var page = 0; page < maxPages; page++) {
+      final batch = await getChats(
+        service: service,
+        withArchived: withArchived,
+        limit: effectivePageSize,
+        offset: offset,
+        debug: debug,
+      );
+      if (batch.isEmpty) break;
+      for (final chat in batch) {
+        if (seen.add(chat.guid)) {
+          all.add(chat);
+        }
+      }
+      if (batch.length < effectivePageSize) break;
+      offset += batch.length;
+    }
+    return List.unmodifiable(all);
   }
 
   /// `GET /api/messages/delta?since=<cursor>` — cursor catch-up (C21). Returns

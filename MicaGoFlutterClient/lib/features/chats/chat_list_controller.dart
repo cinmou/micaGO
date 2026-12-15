@@ -62,6 +62,7 @@ class ChatListController extends ChangeNotifier {
 
   /// When true, also request debug-only/noise-only chats from the server.
   bool includeDebug = false;
+  int _loadGeneration = 0;
 
   void startRealtime() {
     _wsSub ??= app.ws.events.listen(_onWsEvent);
@@ -114,21 +115,26 @@ class ChatListController extends ChangeNotifier {
       notifyListeners();
     }
 
+    final generation = ++_loadGeneration;
     try {
-      final result = await api.getChats(debug: includeDebug);
+      final result = await api.getAllChats(debug: includeDebug);
+      if (_disposed || generation != _loadGeneration) return;
       await app.cache.upsertChats(result);
       // C54: apply any restored pin/hide flags to chats as they sync in.
       await app.cache.applyPendingChatFlags();
+      if (_disposed || generation != _loadGeneration) return;
       // Display from the cache, restricted to the chats the server still returns.
       // The cache derives the unread dot (watermark) and pin order, so a full
       // reload, delta, resume, or pull-to-refresh all yield the same correct
       // unread state — independent of FCM / WS / notifications (C43).
       final live = {for (final c in result) c.guid};
       final cached = await app.cache.listChats(includeDebug: includeDebug);
+      if (_disposed || generation != _loadGeneration) return;
       chats = cached.where((c) => live.contains(c.guid)).toList();
       state = chats.isEmpty ? ChatListState.empty : ChatListState.loaded;
       error = null;
     } on ApiException catch (e) {
+      if (_disposed || generation != _loadGeneration) return;
       final cached = await app.cache.listChats(includeDebug: includeDebug);
       if (cached.isNotEmpty) {
         chats = cached;

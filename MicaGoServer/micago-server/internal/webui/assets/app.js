@@ -1068,13 +1068,30 @@ async function loadChats() {
   state.chatsLoading = state.chats.length === 0;
   renderChatList();
   try {
-    const res = await apiFetch("/api/chats?limit=150");
-    if (!res.ok) {
-      if (res.status !== 401) addToast(await apiError(res, t("loadChatsError")), "error");
-      return;
+    const pageSize = 500;
+    const maxPages = 20;
+    const all = [];
+    const seen = new Set();
+    let offset = 0;
+    for (let page = 0; page < maxPages; page++) {
+      const url = offset > 0 ? `/api/chats?limit=${pageSize}&offset=${offset}` : `/api/chats?limit=${pageSize}`;
+      const res = await apiFetch(url);
+      if (!res.ok) {
+        if (res.status !== 401) addToast(await apiError(res, t("loadChatsError")), "error");
+        return;
+      }
+      const body = await res.json();
+      const batch = body.data || [];
+      for (const chat of batch) {
+        if (chat?.guid && !seen.has(chat.guid)) {
+          seen.add(chat.guid);
+          all.push(chat);
+        }
+      }
+      if (batch.length < pageSize) break;
+      offset += batch.length;
     }
-    const body = await res.json();
-    state.chats = body.data || [];
+    state.chats = all;
     updateDocumentTitle();
   } catch {
     addToast(t("loadChatsNetworkError"), "error");

@@ -156,14 +156,42 @@ public sealed class MicaGoApi : IMicaGoApi
 
     public async Task<IReadOnlyList<ChatSummary>> GetChatsAsync(CancellationToken cancellationToken = default)
     {
-        using var document = await GetJsonAsync("api/chats?limit=250", cancellationToken);
-        if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+        const int pageSize = 500;
+        const int maxPages = 20;
+        var all = new List<ChatSummary>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var offset = 0;
+
+        for (var page = 0; page < maxPages; page++)
         {
-            throw new MicaGoApiException("The server returned an invalid chat list.");
+            var url = offset > 0
+                ? $"api/chats?limit={pageSize}&offset={offset}"
+                : $"api/chats?limit={pageSize}";
+            using var document = await GetJsonAsync(url, cancellationToken);
+            if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            {
+                throw new MicaGoApiException("The server returned an invalid chat list.");
+            }
+
+            var batchCount = 0;
+            foreach (var item in data.EnumerateArray().WhereObject())
+            {
+                batchCount++;
+                var chat = MapChat(item);
+                if (chat.Id.Length > 0 && seen.Add(chat.Id))
+                {
+                    all.Add(chat);
+                }
+            }
+
+            if (batchCount < pageSize)
+            {
+                break;
+            }
+            offset += batchCount;
         }
 
-        return data.EnumerateArray().WhereObject().Select(MapChat)
-            .Where(chat => chat.Id.Length > 0)
+        return all
             .OrderByDescending(chat => chat.IsPinned)
             .ThenByDescending(chat => chat.UpdatedAt)
             .ToArray();
