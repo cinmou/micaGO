@@ -600,7 +600,11 @@ static void LocalCachePaginationDetailsAndSearch()
     }
     finally
     {
-        if (File.Exists(tempDb)) File.Delete(tempDb);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
+        {
+            if (File.Exists(tempDb + suffix)) File.Delete(tempDb + suffix);
+        }
     }
 }
 

@@ -37,6 +37,11 @@ public sealed class MediaCache
         EnsureAllowed();
         var path = CachePath(attachmentId, preview, playable);
         var file = new FileInfo(path);
+        if (!file.Exists && preview && !playable)
+        {
+            path = CachePath(attachmentId, preview: false, playable: false);
+            file = new FileInfo(path);
+        }
         if (!file.Exists) return null;
         if (file.LastWriteTimeUtc < DateTime.UtcNow.AddMinutes(-1))
         {
