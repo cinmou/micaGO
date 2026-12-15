@@ -130,6 +130,7 @@ class SecureStore {
     }
     await _software.probe().timeout(_secureTimeout);
     await _fallback.setBool(_softwareBackendKey, true);
+    await _fallback.setBool(_fallbackMarkerKey, true);
     _prepared = true;
   }
 
@@ -366,7 +367,8 @@ class SecureStore {
   }
 
   Future<bool> _fallbackEnabled() async =>
-      (await _fallback.getBool(_fallbackMarkerKey)) ?? false;
+      ((await _fallback.getBool(_fallbackMarkerKey)) ?? false) ||
+      await compatibilityStorageEnabled();
 
   Future<void> _enableFallback(Object error) async {
     if (kDebugMode) {

@@ -1175,7 +1175,9 @@ class MicaGlassSectionCard extends StatelessWidget {
 /// Floating Apple iOS 27 [GlassAppBar] using [GlassAppBarSurfaceStyle.automatic]
 /// so it stays completely transparent at rest and smoothly reveals the native
 /// iOS 27 scroll-under Gaussian blur + 1px hairline border when content scrolls
-/// beneath the bar inside [MicaGlassScaffold].
+/// beneath the bar inside [MicaGlassScaffold]. Set [alwaysShowSurface] to true
+/// to keep the top blur/scrim permanently visible (for example on chat threads
+/// where an embedded composer text field also emits vertical scroll metrics).
 PreferredSizeWidget buildMicaGlassAppBar({
   Key? key,
   Widget? leading,
@@ -1183,6 +1185,7 @@ PreferredSizeWidget buildMicaGlassAppBar({
   List<Widget>? actions,
   bool centerTitle = true,
   double toolbarHeight = _kMicaGlassToolbarHeight,
+  bool alwaysShowSurface = false,
 }) {
   return GlassAppBar(
     key: key,
@@ -1193,6 +1196,7 @@ PreferredSizeWidget buildMicaGlassAppBar({
     toolbarHeight: toolbarHeight,
     padding: const EdgeInsets.symmetric(horizontal: 12),
     surfaceStyle: GlassAppBarSurfaceStyle.automatic,
+    automaticSurfaceVisibility: !alwaysShowSurface,
   );
 }
 

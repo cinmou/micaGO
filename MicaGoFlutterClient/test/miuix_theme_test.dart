@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:mica_go/app/theme.dart';
 import 'package:mica_go/core/app_controller.dart';
 import 'package:mica_go/core/l10n/app_localizations.dart';
+import 'package:mica_go/core/models/connection_profile.dart';
 import 'package:mica_go/core/storage/local_cache_store.dart';
 import 'package:mica_go/core/storage/secure_store.dart';
 import 'package:mica_go/core/theme_controller.dart';
@@ -22,9 +23,11 @@ import 'package:mica_go/features/settings/settings_screen.dart';
 
 class _TestStore implements SecureStore {
   final values = <String, String>{};
+  final bool compatibilityMode;
+  _TestStore({this.compatibilityMode = false});
 
   @override
-  Future<bool> compatibilityStorageEnabled() async => false;
+  Future<bool> compatibilityStorageEnabled() async => compatibilityMode;
 
   @override
   Future<String?> readValue(String key) async => values[key];
@@ -68,9 +71,17 @@ class _TestCache extends LocalCacheStore {
 
 class _TestApp extends AppController {
   final _TestCache _cache;
-  _TestApp({List<MessageModel> messages = const []})
-    : _cache = _TestCache(threadMessages: messages),
-      super(store: _TestStore());
+  final ConnectionProfile? _profile;
+  _TestApp({
+    List<MessageModel> messages = const [],
+    bool compatibilityMode = false,
+    ConnectionProfile? profile,
+  }) : _cache = _TestCache(threadMessages: messages),
+       _profile = profile,
+       super(store: _TestStore(compatibilityMode: compatibilityMode));
+
+  @override
+  ConnectionProfile? get profile => _profile ?? super.profile;
 
   @override
   LocalCacheStore get cache => _cache;
@@ -313,4 +324,45 @@ void main() {
     expect(find.byType(MicaMiuixIconButton), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Miuix settings separates credential compatibility card from card above it',
+    (tester) async {
+      final app = _TestApp(
+        compatibilityMode: true,
+        profile: ConnectionProfile(
+          baseUrl: 'https://relay.example',
+          token: 'secret',
+          deviceId: 'dev-1',
+        ),
+      );
+      final theme = ThemeController(store: app.store);
+      await theme.setMiuixEnabled(true);
+      final contacts = ContactsService(store: app.store);
+      final display = MessageDisplayController(store: app.store);
+      addTearDown(app.dispose);
+      addTearDown(theme.dispose);
+      addTearDown(contacts.dispose);
+      addTearDown(display.dispose);
+
+      await tester.pumpWidget(
+        _wrapProviders(
+          app: app,
+          theme: theme,
+          contacts: contacts,
+          display: display,
+          home: const SettingsScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final compatWrapper = find.byKey(
+        const ValueKey('credential-compatibility-card'),
+      );
+      expect(compatWrapper, findsOneWidget);
+      final padding = tester.widget<Padding>(compatWrapper);
+      expect((padding.padding as EdgeInsets).top, greaterThanOrEqualTo(12));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -132,6 +132,26 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "micago/unified_push_compat")
+            .setMethodCallHandler { call, result ->
+                try {
+                    val instance = call.argument<String>("instance")?.takeIf { it.isNotBlank() } ?: "micago"
+                    when (call.method) {
+                        "register" -> {
+                            val vapid = call.argument<String>("vapid")
+                            MicaGoPushKeyManager.register(applicationContext, instance, vapid)
+                            result.success(true)
+                        }
+                        "unregister" -> {
+                            MicaGoPushKeyManager.unregister(applicationContext, instance)
+                            result.success(true)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("unified_push_failed", error.message ?: "UnifiedPush operation failed", null)
+                }
+            }
         shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, shareChannelName)
         shareChannel?.setMethodCallHandler { call, result ->
             when (call.method) {

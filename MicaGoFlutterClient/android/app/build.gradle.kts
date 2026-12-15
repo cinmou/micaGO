@@ -116,6 +116,9 @@ configurations.configureEach {
 dependencies {
     // C22: required by flutter_local_notifications for Java 8+ API desugaring.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Already bundled at runtime by micago_credential_storage / flutter_secure_storage;
+    // exposed at compile time so UnifiedPushCompat can call WebPushHybridDecrypt.
+    compileOnly("com.google.crypto.tink:tink-android:1.23.0")
     // UnifiedPush fallback for users without another distributor: registers
     // with Google Play services' native WebPush endpoint using the server's
     // VAPID key. No Google SDK blobs and no Firebase project.

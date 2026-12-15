@@ -490,4 +490,77 @@ void main() {
       expect(sendHigh, greaterThan(sendLow + 0.3));
     },
   );
+
+  testWidgets(
+    'liquid glass MessageThreadScreen keeps top GlassAppBar surface permanently visible',
+    (tester) async {
+      const recorder = MethodChannel('com.llfbandit.record/messages');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        recorder,
+        (_) async => null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          recorder,
+          null,
+        ),
+      );
+
+      final app = _TestApp(
+        messages: const [
+          MessageModel(
+            guid: 'm-1',
+            chatGuid: 'chat-1',
+            text: 'Top bar stays visible while typing',
+            isFromMe: true,
+            dateCreated: 1700000001000,
+          ),
+        ],
+      );
+      final theme = ThemeController(store: app.store);
+      await theme.setLiquidGlassEnabled(true);
+      final contacts = ContactsService(store: app.store);
+      final display = MessageDisplayController(store: app.store);
+      addTearDown(app.dispose);
+      addTearDown(theme.dispose);
+      addTearDown(contacts.dispose);
+      addTearDown(display.dispose);
+
+      await tester.pumpWidget(
+        _wrapProviders(
+          app: app,
+          theme: theme,
+          contacts: contacts,
+          display: display,
+          home: const MessageThreadScreen(
+            merged: MergedChat(
+              key: 'chat-1',
+              routes: [
+                ChatSummary(
+                  guid: 'chat-1',
+                  displayName: 'Alice',
+                  effectiveService: 'imessage',
+                  canSendTextRaw: true,
+                  canSendAttachmentsRaw: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final bar = tester.widget<GlassAppBar>(find.byType(GlassAppBar));
+      expect(bar.automaticSurfaceVisibility, isFalse);
+
+      // Typing into the composer must keep the bar configured as always visible.
+      await tester.enterText(find.byType(TextField).first, 'Hello\nworld');
+      await tester.pumpAndSettle();
+      final barAfterTyping = tester.widget<GlassAppBar>(
+        find.byType(GlassAppBar),
+      );
+      expect(barAfterTyping.automaticSurfaceVisibility, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

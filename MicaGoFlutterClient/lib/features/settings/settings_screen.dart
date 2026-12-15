@@ -149,24 +149,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FutureBuilder<bool>(
           future: _compatibilityStatus,
           builder: (context, snapshot) => snapshot.data == true
-              ? Card(
-                  child: miuix
-                      ? MicaMiuixInfoRow(
-                          leading: _leadingIcon(Icons.security_outlined),
-                          title: strings.t('settings.credentialCompatibility'),
-                          summary: strings.t(
-                            'settings.credentialCompatibilityDetail',
+              ? Padding(
+                  key: const ValueKey('credential-compatibility-card'),
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Card(
+                    child: miuix
+                        ? MicaMiuixInfoRow(
+                            leading: _leadingIcon(Icons.security_outlined),
+                            title: strings.t('settings.credentialCompatibility'),
+                            summary: strings.t(
+                              'settings.credentialCompatibilityDetail',
+                            ),
+                          )
+                        : ListTile(
+                            leading: _leadingIcon(Icons.security_outlined),
+                            title: Text(
+                              strings.t('settings.credentialCompatibility'),
+                            ),
+                            subtitle: Text(
+                              strings.t('settings.credentialCompatibilityDetail'),
+                            ),
                           ),
-                        )
-                      : ListTile(
-                          leading: _leadingIcon(Icons.security_outlined),
-                          title: Text(
-                            strings.t('settings.credentialCompatibility'),
-                          ),
-                          subtitle: Text(
-                            strings.t('settings.credentialCompatibilityDetail'),
-                          ),
-                        ),
+                  ),
                 )
               : const SizedBox.shrink(),
         ),
@@ -543,14 +547,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           FutureBuilder<bool>(
             future: _compatibilityStatus,
             builder: (context, snapshot) => snapshot.data == true
-                ? Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.security_outlined),
-                      title: Text(
-                        strings.t('settings.credentialCompatibility'),
-                      ),
-                      subtitle: Text(
-                        strings.t('settings.credentialCompatibilityDetail'),
+                ? Padding(
+                    key: const ValueKey('credential-compatibility-card'),
+                    padding: const EdgeInsets.only(top: 16),
+                    child: Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.security_outlined),
+                        title: Text(
+                          strings.t('settings.credentialCompatibility'),
+                        ),
+                        subtitle: Text(
+                          strings.t('settings.credentialCompatibilityDetail'),
+                        ),
                       ),
                     ),
                   )

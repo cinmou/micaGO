@@ -1514,6 +1514,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                 appBar:
                     selectionBar ??
                     buildMicaGlassAppBar(
+                      alwaysShowSurface: true,
                       leading: _ThreadBackButton(
                         hasOtherUnread: _hasOtherUnreadChats,
                         glass: true,
@@ -2659,6 +2660,7 @@ class _MessageSelectionBar extends StatelessWidget
       return buildMicaGlassAppBar(
         key: const ValueKey('message-selection-appbar'),
         centerTitle: false,
+        alwaysShowSurface: true,
         leading: MicaGlassNavButton(
           tooltip: strings.t('settings.cancel'),
           icon: const Icon(CupertinoIcons.xmark),

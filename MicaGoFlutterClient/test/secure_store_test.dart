@@ -19,6 +19,7 @@ class _SlowSecurePlatform extends TestFlutterSecureStoragePlatform {
   bool corruptReads = false;
   PlatformException? platformError;
   int writes = 0;
+  int reads = 0;
   final aesData = <String, String>{};
   bool _aes(Map<String, String> options) =>
       options['storageNamespace'] == 'micago_credentials_aes_v1';
@@ -27,6 +28,7 @@ class _SlowSecurePlatform extends TestFlutterSecureStoragePlatform {
     required String key,
     required Map<String, String> options,
   }) async {
+    reads++;
     if (platformError != null) throw platformError!;
     if (corruptReads) return null;
     return (_aes(options) ? aesData : data)[key];
@@ -334,4 +336,50 @@ void main() {
     expect(secure.data, isEmpty);
     expect(await prefs.getKeys(), isEmpty);
   });
+
+  test(
+    'software credential mode bypasses broken Keystore for push preferences and background loads',
+    () async {
+      // Simulate an already-paired device upgraded from an older version where
+      // only the software backend flag was persisted (no fallback marker yet).
+      await prefs.setBool('micago.credential_software_backend.v1', true);
+      software.value = jsonEncode(profile.toJson());
+      secure.platformError = PlatformException(
+        code: 'KEYSTORE_BROKEN',
+        message: 'AndroidKeyStore failed',
+      );
+      secure.reads = 0;
+      secure.writes = 0;
+
+      final backgroundStore = SecureStore(fallback: prefs, software: software);
+      await backgroundStore.writeValue(
+        'micago.push.transport.v1',
+        'up:com.micago.message.mica_go',
+      );
+      await backgroundStore.writeValue(
+        'micago.fcm_options.v1',
+        '{"projectId":"demo"}',
+      );
+      await backgroundStore.writeValue(
+        'micago.unifiedpush.token.v1',
+        '{"endpoint":"https://fcm.googleapis.com/wp/abc"}',
+      );
+
+      expect(
+        await backgroundStore.readValue('micago.push.transport.v1'),
+        'up:com.micago.message.mica_go',
+      );
+      expect(
+        await backgroundStore.readValue('micago.fcm_options.v1'),
+        '{"projectId":"demo"}',
+      );
+      expect(
+        await backgroundStore.readValue('micago.unifiedpush.token.v1'),
+        '{"endpoint":"https://fcm.googleapis.com/wp/abc"}',
+      );
+      expect((await backgroundStore.loadProfile())?.deviceId, profile.deviceId);
+      expect(secure.reads, 0);
+      expect(secure.writes, 0);
+    },
+  );
 }

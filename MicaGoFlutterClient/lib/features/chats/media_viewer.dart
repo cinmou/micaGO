@@ -68,17 +68,32 @@ class MediaGalleryViewer extends StatefulWidget {
   State<MediaGalleryViewer> createState() => _MediaGalleryViewerState();
 }
 
-class _MediaGalleryViewerState extends State<MediaGalleryViewer> {
+class _MediaGalleryViewerState extends State<MediaGalleryViewer>
+    with SingleTickerProviderStateMixin {
   late final PageController _page = PageController(
     initialPage: widget.initialIndex,
   );
+  late final AnimationController _dragResetAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+  );
+  Animation<double>? _dragResetTween;
+  final Set<int> _activePointers = <int>{};
   late int _index = widget.initialIndex;
   bool _imageZoomed = false;
+  bool _chromeVisible = true;
   double _dragOffsetY = 0;
+
+  bool get _multiTouch => _activePointers.length >= 2;
 
   @override
   void initState() {
     super.initState();
+    _dragResetAnim.addListener(() {
+      if (_dragResetTween != null && mounted) {
+        setState(() => _dragOffsetY = _dragResetTween!.value);
+      }
+    });
     _prewarmAdjacent(_index);
   }
 
@@ -96,8 +111,21 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer> {
 
   @override
   void dispose() {
+    _dragResetAnim.dispose();
     _page.dispose();
     super.dispose();
+  }
+
+  void _animateDragReset() {
+    if (_dragOffsetY == 0) return;
+    _dragResetTween = Tween<double>(begin: _dragOffsetY, end: 0).animate(
+      CurvedAnimation(parent: _dragResetAnim, curve: Curves.easeOutCubic),
+    );
+    _dragResetAnim.forward(from: 0);
+  }
+
+  void _toggleChrome() {
+    setState(() => _chromeVisible = !_chromeVisible);
   }
 
   void _navigate(int delta) {
@@ -118,233 +146,289 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer> {
     final dragFraction = (_dragOffsetY.abs() / 260).clamp(0.0, 1.0);
     final bgOpacity = (1.0 - dragFraction * 0.72).clamp(0.25, 1.0);
     final scale = (1.0 - dragFraction * 0.16).clamp(0.84, 1.0);
+    final allowVerticalDrag = !_imageZoomed && !_multiTouch;
+    final showChrome = _chromeVisible && _dragOffsetY == 0;
     final content = Scaffold(
       backgroundColor: Colors.black.withValues(alpha: bgOpacity),
-      body: GestureDetector(
+      body: Listener(
         behavior: HitTestBehavior.translucent,
-        onVerticalDragUpdate: _imageZoomed
-            ? null
-            : (details) {
-                setState(() {
-                  _dragOffsetY = (_dragOffsetY + details.delta.dy).clamp(
-                    -260.0,
-                    360.0,
-                  );
-                });
-              },
-        onVerticalDragEnd: _imageZoomed
-            ? null
-            : (details) {
-                final velocity = details.primaryVelocity ?? 0;
-                if (_dragOffsetY.abs() > 120 || velocity.abs() > 650) {
-                  Navigator.of(context).pop();
-                } else {
-                  setState(() => _dragOffsetY = 0);
-                }
-              },
-        onVerticalDragCancel: () {
-          if (_dragOffsetY != 0) setState(() => _dragOffsetY = 0);
+        onPointerDown: (event) {
+          final wasMulti = _multiTouch;
+          _activePointers.add(event.pointer);
+          if (!wasMulti && _multiTouch) {
+            if (_dragOffsetY != 0) _animateDragReset();
+            setState(() {});
+          }
         },
-        child: Stack(
-          children: [
-            Transform.translate(
-              offset: Offset(0, _dragOffsetY),
-              child: Transform.scale(
-                scale: scale,
-                child: PageView.builder(
-                  controller: _page,
-                  physics: _imageZoomed || _dragOffsetY != 0
-                      ? const NeverScrollableScrollPhysics()
-                      : const PageScrollPhysics(
-                          parent: ClampingScrollPhysics(),
-                        ),
-                  itemCount: widget.images.length,
-                  onPageChanged: (i) {
-                    setState(() {
-                      _index = i;
-                      _imageZoomed = false;
-                    });
-                    _prewarmAdjacent(i);
-                  },
-                  itemBuilder: (context, i) => _ZoomableImage(
-                    api: widget.api,
-                    attachment: widget.images[i],
-                    heroTag: i == widget.initialIndex ? widget.heroTag : null,
-                    onZoomChanged: (zoomed) {
-                      if (_imageZoomed == zoomed || !mounted) return;
-                      setState(() => _imageZoomed = zoomed);
+        onPointerUp: (event) {
+          final wasMulti = _multiTouch;
+          _activePointers.remove(event.pointer);
+          if (wasMulti && !_multiTouch && mounted) setState(() {});
+        },
+        onPointerCancel: (event) {
+          final wasMulti = _multiTouch;
+          _activePointers.remove(event.pointer);
+          if (wasMulti && !_multiTouch && mounted) setState(() {});
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onVerticalDragStart: allowVerticalDrag
+              ? (_) => _dragResetAnim.stop()
+              : null,
+          onVerticalDragUpdate: allowVerticalDrag
+              ? (details) {
+                  if (_multiTouch) return;
+                  setState(() {
+                    _dragOffsetY = (_dragOffsetY + details.delta.dy).clamp(
+                      -260.0,
+                      360.0,
+                    );
+                  });
+                }
+              : null,
+          onVerticalDragEnd: allowVerticalDrag
+              ? (details) {
+                  final velocity = details.primaryVelocity ?? 0;
+                  if (_dragOffsetY.abs() > 120 || velocity.abs() > 650) {
+                    Navigator.of(context).pop();
+                  } else {
+                    _animateDragReset();
+                  }
+                }
+              : null,
+          onVerticalDragCancel: _animateDragReset,
+          child: Stack(
+            children: [
+              Transform.translate(
+                offset: Offset(0, _dragOffsetY),
+                child: Transform.scale(
+                  scale: scale,
+                  child: PageView.builder(
+                    controller: _page,
+                    physics: _imageZoomed || _multiTouch || _dragOffsetY != 0
+                        ? const NeverScrollableScrollPhysics()
+                        : const PageScrollPhysics(
+                            parent: ClampingScrollPhysics(),
+                          ),
+                    itemCount: widget.images.length,
+                    onPageChanged: (i) {
+                      setState(() {
+                        _index = i;
+                        _imageZoomed = false;
+                      });
+                      _prewarmAdjacent(i);
                     },
+                    itemBuilder: (context, i) => _ZoomableImage(
+                      api: widget.api,
+                      attachment: widget.images[i],
+                      heroTag: i == widget.initialIndex ? widget.heroTag : null,
+                      onToggleChrome: _toggleChrome,
+                      onZoomChanged: (zoomed) {
+                        if (_imageZoomed == zoomed || !mounted) return;
+                        setState(() => _imageZoomed = zoomed);
+                      },
+                    ),
                   ),
                 ),
               ),
-            ),
-          if (isLinuxDesktop && multi)
-            Positioned.fill(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton.filledTonal(
-                      tooltip: MaterialLocalizations.of(
-                        context,
-                      ).previousPageTooltip,
-                      onPressed: _index > 0 ? () => _navigate(-1) : null,
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    IconButton.filledTonal(
-                      tooltip: MaterialLocalizations.of(
-                        context,
-                      ).nextPageTooltip,
-                      onPressed: _index < widget.images.length - 1
-                          ? () => _navigate(1)
-                          : null,
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          // Top bar: close + counter, over a subtle gradient for legibility.
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: glass
-                ? GlassTheme(
-                    data: buildMicaGlassThemeData(
-                      brightness: Brightness.dark,
-                      opacity: maybeGlassOpacity(context, listen: true),
-                      quality: maybeGlassQuality(context, listen: true),
-                    ),
-                    child: SafeArea(
-                      bottom: false,
+              if (isLinuxDesktop && multi)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: !showChrome,
+                    child: AnimatedOpacity(
+                      opacity: showChrome ? 1 : 0,
+                      duration: const Duration(milliseconds: 180),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            MicaGlassCircleButton(
-                              size: 42,
-                              iconColor: Colors.white,
-                              onPressed: () => Navigator.of(context).pop(),
-                              icon: const Icon(CupertinoIcons.xmark, size: 20),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                widget.images[_index].displayName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w500,
-                                  shadows: [
-                                    Shadow(
-                                      color: Colors.black54,
-                                      blurRadius: 6,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if (multi) ...[
-                              const SizedBox(width: 8),
-                              MicaGlassPill(
-                                minHeight: 36,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 4,
-                                ),
-                                child: Text(
-                                  '${_index + 1} / ${widget.images.length}',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(width: 8),
-                            MicaGlassCircleButton(
-                              size: 42,
-                              iconColor: Colors.white,
+                            IconButton.filledTonal(
                               tooltip: MaterialLocalizations.of(
                                 context,
-                              ).showMenuTooltip,
-                              icon: const Icon(
-                                CupertinoIcons.ellipsis,
-                                size: 20,
-                              ),
-                              onPressed: () => showAttachmentActions(
+                              ).previousPageTooltip,
+                              onPressed: _index > 0
+                                  ? () => _navigate(-1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_left),
+                            ),
+                            IconButton.filledTonal(
+                              tooltip: MaterialLocalizations.of(
                                 context,
-                                api: widget.api,
-                                attachment: widget.images[_index],
-                              ),
+                              ).nextPageTooltip,
+                              onPressed: _index < widget.images.length - 1
+                                  ? () => _navigate(1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_right),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  )
-                : Container(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.black54, Colors.transparent],
-                      ),
-                    ),
-                    child: SafeArea(
-                      bottom: false,
-                      child: Row(
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white),
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                          // C24: show the current file's name in the viewer.
-                          Expanded(
-                            child: Text(
-                              widget.images[_index].displayName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                          ),
-                          if (isLinuxDesktop)
-                            IconButton(
-                              tooltip: MaterialLocalizations.of(
-                                context,
-                              ).showMenuTooltip,
-                              icon: const Icon(
-                                Icons.more_horiz,
-                                color: Colors.white,
-                              ),
-                              onPressed: () => showAttachmentActions(
-                                context,
-                                api: widget.api,
-                                attachment: widget.images[_index],
-                              ),
-                            ),
-                          if (multi)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 16),
-                              child: Text(
-                                '${_index + 1} / ${widget.images.length}',
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
                   ),
+                ),
+              // Top bar: close + counter + actions, fades smoothly on single-tap.
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  ignoring: !showChrome,
+                  child: AnimatedOpacity(
+                    key: const ValueKey('media-viewer-chrome'),
+                    opacity: showChrome ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: glass
+                        ? GlassTheme(
+                            data: buildMicaGlassThemeData(
+                              brightness: Brightness.dark,
+                              opacity: maybeGlassOpacity(context, listen: true),
+                              quality: maybeGlassQuality(context, listen: true),
+                            ),
+                            child: SafeArea(
+                              bottom: false,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    MicaGlassCircleButton(
+                                      size: 42,
+                                      iconColor: Colors.white,
+                                      onPressed: () =>
+                                          Navigator.of(context).pop(),
+                                      icon: const Icon(
+                                        CupertinoIcons.xmark,
+                                        size: 20,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        widget.images[_index].displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w500,
+                                          shadows: [
+                                            Shadow(
+                                              color: Colors.black54,
+                                              blurRadius: 6,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    if (multi) ...[
+                                      const SizedBox(width: 8),
+                                      MicaGlassPill(
+                                        minHeight: 36,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 4,
+                                        ),
+                                        child: Text(
+                                          '${_index + 1} / ${widget.images.length}',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(width: 8),
+                                    MicaGlassCircleButton(
+                                      size: 42,
+                                      iconColor: Colors.white,
+                                      tooltip: MaterialLocalizations.of(
+                                        context,
+                                      ).showMenuTooltip,
+                                      icon: const Icon(
+                                        CupertinoIcons.ellipsis,
+                                        size: 20,
+                                      ),
+                                      onPressed: () => showAttachmentActions(
+                                        context,
+                                        api: widget.api,
+                                        attachment: widget.images[_index],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          )
+                        : Container(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.black54, Colors.transparent],
+                              ),
+                            ),
+                            child: SafeArea(
+                              bottom: false,
+                              child: Row(
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(
+                                      Icons.close,
+                                      color: Colors.white,
+                                    ),
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(),
+                                  ),
+                                  // C24: show the current file's name in the viewer.
+                                  Expanded(
+                                    child: Text(
+                                      widget.images[_index].displayName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  if (multi)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      child: Text(
+                                        '${_index + 1} / ${widget.images.length}',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  IconButton(
+                                    tooltip: MaterialLocalizations.of(
+                                      context,
+                                    ).showMenuTooltip,
+                                    icon: const Icon(
+                                      Icons.more_horiz,
+                                      color: Colors.white,
+                                    ),
+                                    onPressed: () => showAttachmentActions(
+                                      context,
+                                      api: widget.api,
+                                      attachment: widget.images[_index],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
       ),
     );
     if (!isLinuxDesktop) return content;
@@ -367,11 +451,13 @@ class _ZoomableImage extends StatefulWidget {
   final AttachmentModel attachment;
   final Object? heroTag;
   final ValueChanged<bool>? onZoomChanged;
+  final VoidCallback? onToggleChrome;
   const _ZoomableImage({
     required this.api,
     required this.attachment,
     this.heroTag,
     this.onZoomChanged,
+    this.onToggleChrome,
   });
 
   @override
@@ -388,6 +474,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
   );
   Animation<Matrix4>? _zoomAnim;
   TapDownDetails? _doubleTapDetails;
+  Size _viewportSize = Size.zero;
   bool _reportedZoomed = false;
 
   @override
@@ -411,35 +498,57 @@ class _ZoomableImageState extends State<_ZoomableImage>
     final zoomed = _tc.value.getMaxScaleOnAxis() > 1.02;
     if (zoomed == _reportedZoomed) return;
     _reportedZoomed = zoomed;
+    if (mounted) setState(() {});
     widget.onZoomChanged?.call(zoomed);
   }
 
   Future<Uint8List> _load() =>
       MediaCache.instance.attachmentDisplay(widget.api, widget.attachment);
 
+  Matrix4 _clampedTransform(double scale, double tx, double ty) {
+    if (scale <= 1.01) return Matrix4.identity();
+    var clampedTx = tx;
+    var clampedTy = ty;
+    if (_viewportSize.width > 0 && _viewportSize.height > 0) {
+      final minTx = -_viewportSize.width * (scale - 1);
+      final minTy = -_viewportSize.height * (scale - 1);
+      clampedTx = tx.clamp(minTx, 0.0);
+      clampedTy = ty.clamp(minTy, 0.0);
+    }
+    return Matrix4.identity()
+      ..setEntry(0, 0, scale)
+      ..setEntry(1, 1, scale)
+      ..setEntry(0, 3, clampedTx)
+      ..setEntry(1, 3, clampedTy);
+  }
+
+  void _animateTo(Matrix4 target) {
+    _zoomAnim = Matrix4Tween(
+      begin: _tc.value,
+      end: target,
+    ).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
+    _anim.forward(from: 0);
+  }
+
   // Double-tap toggles between fit and a 2.5x zoom centered on the tap point,
-  // animated — the mature gallery behavior.
+  // clamped to the viewport bounds so tapping near edges never reveals voids.
   void _handleDoubleTap() {
-    final zoomedIn = _tc.value.getMaxScaleOnAxis() > 1.01;
+    final zoomedIn = _tc.value.getMaxScaleOnAxis() > 1.02;
     final Matrix4 target;
     if (zoomedIn) {
       target = Matrix4.identity();
     } else {
-      final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+      final pos =
+          _doubleTapDetails?.localPosition ??
+          Offset(_viewportSize.width / 2, _viewportSize.height / 2);
       const scale = 2.5;
-      // Scale on the diagonal + translate in the last column (avoids the
-      // deprecated Matrix4.translate/scale helpers).
-      target = Matrix4.identity()
-        ..setEntry(0, 0, scale)
-        ..setEntry(1, 1, scale)
-        ..setEntry(0, 3, -pos.dx * (scale - 1))
-        ..setEntry(1, 3, -pos.dy * (scale - 1));
+      target = _clampedTransform(
+        scale,
+        -pos.dx * (scale - 1),
+        -pos.dy * (scale - 1),
+      );
     }
-    _zoomAnim = Matrix4Tween(
-      begin: _tc.value,
-      end: target,
-    ).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOut));
-    _anim.forward(from: 0);
+    _animateTo(target);
   }
 
   void _handlePointerScroll(PointerScrollEvent event) {
@@ -457,11 +566,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
     final cur = _tc.value;
     final nextTx = focal.dx - (focal.dx - cur.entry(0, 3)) * ratio;
     final nextTy = focal.dy - (focal.dy - cur.entry(1, 3)) * ratio;
-    _tc.value = Matrix4.identity()
-      ..setEntry(0, 0, nextScale)
-      ..setEntry(1, 1, nextScale)
-      ..setEntry(0, 3, nextTx)
-      ..setEntry(1, 3, nextTy);
+    _tc.value = _clampedTransform(nextScale, nextTx, nextTy);
   }
 
   @override
@@ -507,45 +612,63 @@ class _ZoomableImageState extends State<_ZoomableImage>
         if (widget.heroTag != null) {
           imageWidget = Hero(tag: widget.heroTag!, child: imageWidget);
         }
-        return Listener(
-          onPointerSignal: (signal) {
-            if (signal is PointerScrollEvent) _handlePointerScroll(signal);
-          },
-          child: Stack(
-            children: [
-              GestureDetector(
-                onDoubleTapDown: (d) => _doubleTapDetails = d,
-                onDoubleTap: _handleDoubleTap,
-                onLongPress: () => showAttachmentActions(
-                  context,
-                  api: widget.api,
-                  attachment: widget.attachment,
-                ),
-                child: InteractiveViewer(
-                  transformationController: _tc,
-                  minScale: 1,
-                  maxScale: 6,
-                  child: Center(child: imageWidget),
-                ),
-              ),
-              if (loadingHd)
-                const Positioned(
-                  right: 16,
-                  bottom: 20,
-                  child: SafeArea(
-                    top: false,
-                    child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white70,
-                      ),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            _viewportSize = constraints.biggest;
+            return Listener(
+              onPointerSignal: (signal) {
+                if (signal is PointerScrollEvent) _handlePointerScroll(signal);
+              },
+              child: Stack(
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: widget.onToggleChrome,
+                    onDoubleTapDown: (d) => _doubleTapDetails = d,
+                    onDoubleTap: _handleDoubleTap,
+                    onLongPress: () => showAttachmentActions(
+                      context,
+                      api: widget.api,
+                      attachment: widget.attachment,
+                    ),
+                    child: InteractiveViewer(
+                      transformationController: _tc,
+                      panEnabled: _reportedZoomed,
+                      scaleEnabled: true,
+                      minScale: 1.0,
+                      maxScale: 6.0,
+                      onInteractionStart: (_) {
+                        if (_anim.isAnimating) _anim.stop();
+                      },
+                      onInteractionEnd: (_) {
+                        if (_tc.value.getMaxScaleOnAxis() <= 1.02 &&
+                            _tc.value != Matrix4.identity()) {
+                          _animateTo(Matrix4.identity());
+                        }
+                      },
+                      child: SizedBox.expand(child: Center(child: imageWidget)),
                     ),
                   ),
-                ),
-            ],
-          ),
+                  if (loadingHd)
+                    const Positioned(
+                      right: 16,
+                      bottom: 20,
+                      child: SafeArea(
+                        top: false,
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
         );
       },
     );
@@ -614,9 +737,19 @@ class FullscreenVideo extends StatefulWidget {
     return Navigator.of(context).push(
       PageRouteBuilder(
         opaque: false,
-        barrierColor: Colors.black,
+        barrierColor: Colors.transparent,
+        transitionDuration: const Duration(milliseconds: 220),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
         pageBuilder: (_, _, _) =>
             FullscreenVideo(api: api, attachment: attachment),
+        transitionsBuilder: (_, animation, _, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return FadeTransition(opacity: curved, child: child);
+        },
       ),
     );
   }
@@ -626,19 +759,38 @@ class FullscreenVideo extends StatefulWidget {
 }
 
 class _FullscreenVideoState extends State<FullscreenVideo>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   VideoPlayerController? _controller;
   File? _playableFile;
   bool _failed = false;
   bool _controlsVisible = true;
   Timer? _hideTimer;
   int _generation = 0;
+  double _dragOffsetY = 0;
+  late final AnimationController _dragResetAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+  );
+  Animation<double>? _dragResetTween;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _dragResetAnim.addListener(() {
+      if (_dragResetTween != null && mounted) {
+        setState(() => _dragOffsetY = _dragResetTween!.value);
+      }
+    });
     _init();
+  }
+
+  void _animateDragReset() {
+    if (_dragOffsetY == 0) return;
+    _dragResetTween = Tween<double>(begin: _dragOffsetY, end: 0).animate(
+      CurvedAnimation(parent: _dragResetAnim, curve: Curves.easeOutCubic),
+    );
+    _dragResetAnim.forward(from: 0);
   }
 
   Future<void> _init() async {
@@ -701,6 +853,7 @@ class _FullscreenVideoState extends State<FullscreenVideo>
     _generation++;
     WidgetsBinding.instance.removeObserver(this);
     _hideTimer?.cancel();
+    _dragResetAnim.dispose();
     final player = _controller;
     final file = _playableFile;
     unawaited(() async {
@@ -752,35 +905,63 @@ class _FullscreenVideoState extends State<FullscreenVideo>
   Widget build(BuildContext context) {
     final controller = _controller;
     final glass = maybeIsGlassTheme(context, listen: true);
+    final dragFraction = (_dragOffsetY.abs() / 260).clamp(0.0, 1.0);
+    final bgOpacity = (1.0 - dragFraction * 0.72).clamp(0.25, 1.0);
+    final scale = (1.0 - dragFraction * 0.16).clamp(0.84, 1.0);
     final scaffold = Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: Colors.black.withValues(alpha: bgOpacity),
       body: GestureDetector(
         onTap: _failed ? null : _toggleControls,
+        onDoubleTap: _failed || controller == null ? null : _togglePlay,
+        onVerticalDragStart: (_) => _dragResetAnim.stop(),
+        onVerticalDragUpdate: (details) {
+          setState(() {
+            _dragOffsetY = (_dragOffsetY + details.delta.dy).clamp(
+              -260.0,
+              360.0,
+            );
+          });
+        },
+        onVerticalDragEnd: (details) {
+          final velocity = details.primaryVelocity ?? 0;
+          if (_dragOffsetY.abs() > 120 || velocity.abs() > 650) {
+            Navigator.of(context).pop();
+          } else {
+            _animateDragReset();
+          }
+        },
+        onVerticalDragCancel: _animateDragReset,
         behavior: HitTestBehavior.opaque,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Center(
-              child: _failed
-                  ? _ErrorBody(
-                      name: widget.attachment.displayName,
-                      onRetry: _init,
-                    )
-                  : controller == null
-                  ? const CircularProgressIndicator(color: Colors.white)
-                  : RepaintBoundary(
-                      child: AspectRatio(
-                        aspectRatio: controller.value.aspectRatio,
-                        child: VideoPlayer(controller),
-                      ),
-                    ),
+            Transform.translate(
+              offset: Offset(0, _dragOffsetY),
+              child: Transform.scale(
+                scale: scale,
+                child: Center(
+                  child: _failed
+                      ? _ErrorBody(
+                          name: widget.attachment.displayName,
+                          onRetry: _init,
+                        )
+                      : controller == null
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : RepaintBoundary(
+                          child: AspectRatio(
+                            aspectRatio: controller.value.aspectRatio,
+                            child: VideoPlayer(controller),
+                          ),
+                        ),
+                ),
+              ),
             ),
-            if (controller != null)
+            if (controller != null && _dragOffsetY == 0)
               ValueListenableBuilder<VideoPlayerValue>(
                 valueListenable: controller,
                 builder: (context, value, _) => _controls(context, controller),
               )
-            else
+            else if (controller == null && _dragOffsetY == 0)
               SafeArea(
                 child: Align(
                   alignment: Alignment.topLeft,
@@ -990,6 +1171,23 @@ class _FullscreenVideoState extends State<FullscreenVideo>
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          MicaGlassCircleButton(
+                            size: 42,
+                            iconColor: Colors.white,
+                            tooltip: MaterialLocalizations.of(
+                              context,
+                            ).showMenuTooltip,
+                            icon: const Icon(
+                              CupertinoIcons.ellipsis,
+                              size: 20,
+                            ),
+                            onPressed: () => showAttachmentActions(
+                              context,
+                              api: widget.api,
+                              attachment: widget.attachment,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -1016,6 +1214,20 @@ class _FullscreenVideoState extends State<FullscreenVideo>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: MaterialLocalizations.of(
+                              context,
+                            ).showMenuTooltip,
+                            icon: const Icon(
+                              Icons.more_horiz,
+                              color: Colors.white,
+                            ),
+                            onPressed: () => showAttachmentActions(
+                              context,
+                              api: widget.api,
+                              attachment: widget.attachment,
                             ),
                           ),
                         ],

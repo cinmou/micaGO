@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:unifiedpush/unifiedpush.dart';
 
 /// UnifiedPush (Web Push) transport for Android.
@@ -164,6 +165,10 @@ Future<List<String>> unifiedPushDistributors() async {
   }
 }
 
+const MethodChannel _unifiedPushCompatChannel = MethodChannel(
+  'micago/unified_push_compat',
+);
+
 /// Registers only with the distributor explicitly selected by the user.
 Future<bool> registerUnifiedPush({
   required String vapidPublicKey,
@@ -173,10 +178,17 @@ Future<bool> registerUnifiedPush({
   try {
     if (distributor.isEmpty) return false;
     await UnifiedPush.saveDistributor(distributor);
-    await UnifiedPush.register(
-      instance: unifiedPushInstance,
-      vapid: vapidPublicKey,
-    );
+    try {
+      await _unifiedPushCompatChannel.invokeMethod<bool>('register', {
+        'instance': unifiedPushInstance,
+        'vapid': vapidPublicKey,
+      });
+    } on MissingPluginException {
+      await UnifiedPush.register(
+        instance: unifiedPushInstance,
+        vapid: vapidPublicKey,
+      );
+    }
     return true;
   } catch (e) {
     debugPrint('UnifiedPush: register failed ($e)');
@@ -187,6 +199,12 @@ Future<bool> registerUnifiedPush({
 Future<void> unregisterUnifiedPush() async {
   if (!unifiedPushSupported) return;
   try {
-    await UnifiedPush.unregister(unifiedPushInstance);
+    try {
+      await _unifiedPushCompatChannel.invokeMethod<bool>('unregister', {
+        'instance': unifiedPushInstance,
+      });
+    } on MissingPluginException {
+      await UnifiedPush.unregister(unifiedPushInstance);
+    }
   } catch (_) {}
 }
