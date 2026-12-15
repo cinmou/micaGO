@@ -29,4 +29,12 @@ for path, pattern in sources.items():
 project = "MicaGoServer/micago-mac-companion/MicaGoCompanion.xcodeproj/project.pbxproj"
 if values(project, r"CURRENT_PROJECT_VERSION = ([^;]+);") != {build}:
     raise SystemExit(f"{project}: build number must match {build}")
+build_sources = {
+    "MicaGoFlutterClient/lib/core/network/device_identity.dart": r"kAppBuildNumber = (\d+);",
+    "MicaGoWindowsClient/Directory.Build.props": r"<MicaGoBuildNumber>(\d+)</MicaGoBuildNumber>",
+}
+for path, pattern in build_sources.items():
+    actual = values(path, pattern)
+    if actual != {build}:
+        raise SystemExit(f"{path}: expected build {build}, got {sorted(actual)}")
 print(f"Versions agree: {version}+{build}")

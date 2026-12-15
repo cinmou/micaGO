@@ -298,7 +298,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Text(
               strings
                   .t('settings.versionFooter')
-                  .replaceAll('{version}', kAppVersion),
+                  .replaceAll('{version}', kAppVersionDisplay),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -2970,7 +2970,7 @@ class _AboutBodyState extends State<_AboutBody> {
               _AboutInfoTile(
                 icon: Icons.auto_awesome_rounded,
                 title: strings.t('settings.version'),
-                value: 'Muscovite v$kAppVersion',
+                value: 'Muscovite v$kAppVersionDisplay',
                 onTap: _handleVersionTap,
               ),
               const Divider(height: 1),
