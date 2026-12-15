@@ -20,7 +20,7 @@ source=(
   "LICENSE-${pkgver}::https://raw.githubusercontent.com/cinmou/micaGO/v${pkgver}/LICENSE"
 )
 sha256sums=(
-  '4eb000e504708a54ae9679fafeec8221b311d2ecb7b4a853598eaf8d4c3663f4'
+  'd357f1fa6acd39b91f20dc8a5e7fef6b25ab009eee88d159b87ad4005bf28855'
   '1839f718a355c257c82d47b5d915e4b9e79f3625ec089a56c9bdd407473ca527'
 )
 
