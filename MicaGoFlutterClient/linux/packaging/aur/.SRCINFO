@@ -1,0 +1,20 @@
+pkgbase = micago-bin
+	pkgdesc = A self-hosted iMessage bridge client for Linux
+	pkgver = 0.99.9
+	pkgrel = 1
+	url = https://github.com/cinmou/micaGO
+	arch = x86_64
+	license = MIT
+	depends = gtk3
+	depends = libsecret
+	depends = libayatana-appindicator
+	depends = xz
+	provides = micago
+	conflicts = micago
+	options = !strip
+	source = micaGO-0.99.9-Linux.tar.gz::https://github.com/cinmou/micaGO/releases/download/v0.99.9/micaGO-0.99.9-Linux.tar.gz
+	source = LICENSE-0.99.9::https://raw.githubusercontent.com/cinmou/micaGO/v0.99.9/LICENSE
+	sha256sums = 758e388adc69b1c5edaf764f1be66d96f28f5969d58b19276f0499bcf7c7526f
+	sha256sums = 1839f718a355c257c82d47b5d915e4b9e79f3625ec089a56c9bdd407473ca527
+
+pkgname = micago-bin

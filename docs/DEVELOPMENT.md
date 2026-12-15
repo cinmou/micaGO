@@ -81,7 +81,7 @@ Sparkle 是唯一更新引擎。发布前用签名旧版到新版做更新检查
 
 ## Android、Linux 与 Windows 发布
 
-Android release 构建使用有效的 release keystore；密钥由发布环境提供。发布包按 ABI 拆分输出 `app-arm64-v8a-release.apk` 与 `app-armeabi-v7a-release.apk`（`flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --split-debug-info=build/app/outputs/symbols`），跳过 `x86_64` 并剔除桌面专用 `libsqlite3.so`。Linux 在 Linux 环境构建并打包产物，不用 macOS 的构建结果代替。
+Android release 构建使用有效的 release keystore；密钥由发布环境提供。发布包按 ABI 拆分输出 `app-arm64-v8a-release.apk` 与 `app-armeabi-v7a-release.apk`（`flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --split-debug-info=build/app/outputs/symbols`），跳过 `x86_64` 并剔除桌面专用 `libsqlite3.so`。Linux 在 `ubuntu-24.04` 环境构建（需 glibc 2.38+），同时打包便携 `micaGO-<version>-Linux.tar.gz`，并使用 `nfpm` 配合 [nfpm.yaml](../MicaGoFlutterClient/linux/packaging/nfpm.yaml) 生成 `micaGO-<version>-Linux-amd64.deb` 与 `micaGO-<version>-Linux-x86_64.rpm`，不用 macOS 的构建结果代替。Arch Linux 的 `micago-bin` 配方位于 [PKGBUILD](../MicaGoFlutterClient/linux/packaging/aur/PKGBUILD)，公开 Release 发布后可运行 `MicaGoFlutterClient/linux/packaging/aur/update-pkgbuild.sh <version>` 自动更新版本号与 `SHA256SUMS` 校验值并生成 `.SRCINFO`，再推送到 AUR 仓库。
 
 Windows ZIP 使用已有脚本，安装器包装同一份 ZIP 内容：
 
@@ -104,7 +104,7 @@ Mac 包在本地签名公证，上传同一轮生成的 DMG 和 `appcast.xml` �
 
 Mac 正式 Release 公开后，更新 [Homebrew cask](../Casks/micago.rb) 的版本和公开 DMG 的 SHA-256，再用 `brew fetch --cask cinmou/micago/micago` 检查下载和校验。先按安装文档添加 tap 和信任该 cask。tap 直接使用本仓库的默认分支。
 
-Release 标题沿用 `micaGO v<version> Muscovite`，Git 标签使用 `v<version>`。附件统一使用 `micaGO-<version>-<平台>.<扩展名>`（Android 按 ABI 为 `micaGO-<version>-Android-arm64-v8a.apk` 与 `micaGO-<version>-Android-armeabi-v7a.apk`，客户端更新器会按设备 ABI 自动选择），平台名为 Mac、Android、Windows 或 Linux。Release note 用英文，按上版的平台结构描述实际变化，重点写用户可见功能、修复和限制。不要照搬历史 beta 文案或把自动检查写成实机验收。
+Release 标题沿用 `micaGO v<version> Muscovite`，Git 标签使用 `v<version>`。附件统一使用 `micaGO-<version>-<平台>.<扩展名>`（Android 按 ABI 为 `micaGO-<version>-Android-arm64-v8a.apk` 与 `micaGO-<version>-Android-armeabi-v7a.apk`，客户端更新器会按设备 ABI 自动选择；Linux 同时提供 `micaGO-<version>-Linux.tar.gz`、`micaGO-<version>-Linux-amd64.deb` 与 `micaGO-<version>-Linux-x86_64.rpm`），平台名为 Mac、Android、Windows 或 Linux。Release note 用英文，按上版的平台结构描述实际变化，重点写用户可见功能、修复和限制。不要照搬历史 beta 文案或把自动检查写成实机验收。
 
 ## 维护文档
 

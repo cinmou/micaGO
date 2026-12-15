@@ -87,6 +87,24 @@ brew trust --cask cinmou/micago/micago
 brew install --cask cinmou/micago/micago
 ```
 
+Install the Linux x64 client from [Releases](https://github.com/cinmou/micaGO/releases) (Debian/Ubuntu `.deb`, Fedora/openSUSE `.rpm`, or portable `.tar.gz`):
+
+```sh
+# Debian / Ubuntu / Linux Mint
+sudo apt install ./micaGO-<version>-Linux-amd64.deb
+
+# Fedora
+sudo dnf install ./micaGO-<version>-Linux-x86_64.rpm
+
+# openSUSE
+sudo zypper install ./micaGO-<version>-Linux-x86_64.rpm
+
+# Arch Linux (build/install with the bundled PKGBUILD recipe)
+cd MicaGoFlutterClient/linux/packaging/aur && makepkg -si
+```
+
+> `.deb` and `.rpm` packages install `/opt/micago`, `/usr/bin/micaGO`, desktop launcher entries, and `hicolor` icons automatically (packaged in CI starting from releases built after this configuration; the portable `micaGO-<version>-Linux.tar.gz` remains available for any distro).
+
 Download the matching Mac and client packages, launch Companion from Applications, grant access, start the server and create an invitation. Scan or paste the JSON on the client. Detailed steps: [Getting Started](docs/getting-started.md).
 
 For code changes, start with [architecture](docs/ARCHITECTURE.md), [build/test/release instructions](docs/DEVELOPMENT.md), then the relevant feature or platform document. Engineering references are maintained in Chinese with code and API identifiers unchanged.

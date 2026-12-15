@@ -18,10 +18,14 @@ Android 和 Linux 使用 Flutter 客户端；Windows 使用独立原生 WinUI �
 2. 升级时安装器会提示退出正在运行的 micaGO（包括托盘驻留状态）。
 3. **常用功能**：支持托盘常驻、Mac 联系人与头像单向同步 + 可选本地 `.vcf` 导入（本地导入优先）、应用内检查与校验更新，以及常用快捷键（`Ctrl+F` 搜索侧栏、`Ctrl+Shift+F` 会话内搜索、`F6` 切换区域）。
 
-### Linux（x64）
+### Linux（x64，需 glibc 2.38 及以上，如 Ubuntu 24.04+ / Debian 13+ / Fedora 39+ / Arch）
 
-1. 下载 `micaGO-<版本>-Linux.tar.gz` 并解压到固定目录，在目录内运行 `./micaGO`。
-2. 包内附带 `share/applications/` 的 `.desktop` 模板与 `data/icons/hicolor/` 图标，可按需复制到 `~/.local/share/applications/` 和 `~/.local/share/icons/hicolor/` 并把 `Exec` 指向实际可执行路径，以便从桌面启动器打开。
+1. **包管理器安装（推荐）**：从 [Releases](https://github.com/cinmou/micaGO/releases) 下载对应发行版安装包：
+   - **Debian / Ubuntu / Linux Mint**：`sudo apt install ./micaGO-<版本>-Linux-amd64.deb`
+   - **Fedora / openSUSE**：`sudo dnf install ./micaGO-<版本>-Linux-x86_64.rpm`（openSUSE 用 `sudo zypper install`）
+   - **Arch Linux**：使用仓库内的 [PKGBUILD](../MicaGoFlutterClient/linux/packaging/aur/PKGBUILD) 执行 `makepkg -si`（待作者推送至 AUR 后可通过 `micago-bin` 安装）
+   - 系统安装包会把程序装在 `/opt/micago/`，自动创建 `/usr/bin/micaGO` 与 `/usr/bin/micago` 软链，并注册桌面启动器与 `hicolor` 图标；运行时依赖 `gtk3`、`libsecret`、`libayatana-appindicator3` 与 `liblzma`。
+2. **便携压缩包**：仍提供 `micaGO-<版本>-Linux.tar.gz`，解压到固定目录后在目录内运行 `./micaGO`；包内附带 `share/applications/` 的 `.desktop` 模板与 `data/icons/hicolor/` 图标，可按需手动复制到 `~/.local/share/`。
 3. 关闭窗口常驻系统托盘为可选开关，需要桌面环境支持 AppIndicator / Ayatana（如 `libayatana-appindicator3`）；缺失托盘服务时关闭主窗口会直接退出。
 4. Linux 不提供摄像头扫码，配对请直接粘贴连接 JSON；除 Mac 联系人单向同步外，也支持本地导入 UTF-8 `.vcf` 名片。
 

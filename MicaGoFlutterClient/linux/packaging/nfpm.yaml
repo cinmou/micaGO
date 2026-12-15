@@ -1,0 +1,52 @@
+name: micago
+arch: amd64
+platform: linux
+version: "${VERSION}"
+section: net
+priority: optional
+maintainer: "Cinmou <canmobing@gmail.com>"
+description: |
+  micaGO — A self-hosted iMessage bridge client for Linux.
+  Connects your Linux desktop to Messages on your Mac.
+homepage: "https://github.com/cinmou/micaGO"
+license: MIT
+
+contents:
+  - src: MicaGoFlutterClient/build/linux/x64/release/bundle
+    dst: /opt/micago
+    type: tree
+  - src: /opt/micago/micaGO
+    dst: /usr/bin/micaGO
+    type: symlink
+  - src: /opt/micago/micaGO
+    dst: /usr/bin/micago
+    type: symlink
+  - src: MicaGoFlutterClient/linux/com.micago.message.mica_go.desktop
+    dst: /usr/share/applications/com.micago.message.mica_go.desktop
+    file_info:
+      mode: 0644
+  - src: MicaGoFlutterClient/linux/icons/hicolor
+    dst: /usr/share/icons/hicolor
+    type: tree
+  - src: LICENSE
+    dst: /usr/share/licenses/micago/LICENSE
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: MicaGoFlutterClient/linux/packaging/scripts/postinstall.sh
+  postremove: MicaGoFlutterClient/linux/packaging/scripts/postremove.sh
+
+overrides:
+  deb:
+    depends:
+      - "libgtk-3-0t64 | libgtk-3-0"
+      - libsecret-1-0
+      - libayatana-appindicator3-1
+      - liblzma5
+  rpm:
+    depends:
+      - "libgtk-3.so.0()(64bit)"
+      - "libsecret-1.so.0()(64bit)"
+      - "libayatana-appindicator3.so.1()(64bit)"
+      - "liblzma.so.5()(64bit)"

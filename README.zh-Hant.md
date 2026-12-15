@@ -87,6 +87,24 @@ brew trust --cask cinmou/micago/micago
 brew install --cask cinmou/micago/micago
 ```
 
+在 Linux（x64）上可從 [Releases](https://github.com/cinmou/micaGO/releases) 下載對應系統安裝包（`.deb`／`.rpm`／可攜式 `.tar.gz`）：
+
+```sh
+# Debian / Ubuntu / Linux Mint
+sudo apt install ./micaGO-<version>-Linux-amd64.deb
+
+# Fedora
+sudo dnf install ./micaGO-<version>-Linux-x86_64.rpm
+
+# openSUSE
+sudo zypper install ./micaGO-<version>-Linux-x86_64.rpm
+
+# Arch Linux（使用儲存庫內建的 PKGBUILD 本機打包安裝）
+cd MicaGoFlutterClient/linux/packaging/aur && makepkg -si
+```
+
+> `.deb` 與 `.rpm` 會自動安裝至 `/opt/micago`、建立 `/usr/bin/micaGO` 指令並註冊桌面啟動器與圖示（隨後續 CI 發版產物提供；各發行版仍可繼續使用可攜版 `micaGO-<version>-Linux.tar.gz`）。
+
 下載 Mac 與對應用戶端，把 Companion 放進應用程式，授權並啟動後端，再產生邀請供用戶端掃碼或貼上 JSON。[快速上手](docs/getting-started.zh-Hant.md)有完整步驟。
 
 開發從[架構](docs/ARCHITECTURE.md)、[建置測試發布](docs/DEVELOPMENT.md)進入，再依任務閱讀功能與平台說明，不必先讀全部文件。

@@ -1,0 +1,44 @@
+# Maintainer: Cinmou <canmobing@gmail.com>
+pkgname=micago-bin
+pkgver=0.99.9
+pkgrel=1
+pkgdesc="A self-hosted iMessage bridge client for Linux"
+arch=('x86_64')
+url="https://github.com/cinmou/micaGO"
+license=('MIT')
+depends=(
+  'gtk3'
+  'libsecret'
+  'libayatana-appindicator'
+  'xz'
+)
+provides=('micago')
+conflicts=('micago')
+options=('!strip')
+source=(
+  "micaGO-${pkgver}-Linux.tar.gz::https://github.com/cinmou/micaGO/releases/download/v${pkgver}/micaGO-${pkgver}-Linux.tar.gz"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/cinmou/micaGO/v${pkgver}/LICENSE"
+)
+sha256sums=(
+  '758e388adc69b1c5edaf764f1be66d96f28f5969d58b19276f0499bcf7c7526f'
+  '1839f718a355c257c82d47b5d915e4b9e79f3625ec089a56c9bdd407473ca527'
+)
+
+package() {
+  install -dm755 "${pkgdir}/opt/micago"
+  cp -a "${srcdir}/micaGO/." "${pkgdir}/opt/micago/"
+
+  install -dm755 "${pkgdir}/usr/bin"
+  ln -s /opt/micago/micaGO "${pkgdir}/usr/bin/micaGO"
+  ln -s /opt/micago/micaGO "${pkgdir}/usr/bin/micago"
+
+  install -Dm644 \
+    "${srcdir}/micaGO/share/applications/com.micago.message.mica_go.desktop" \
+    "${pkgdir}/usr/share/applications/com.micago.message.mica_go.desktop"
+
+  install -dm755 "${pkgdir}/usr/share/icons"
+  cp -a "${srcdir}/micaGO/data/icons/hicolor" "${pkgdir}/usr/share/icons/"
+
+  install -Dm644 "${srcdir}/LICENSE-${pkgver}" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
