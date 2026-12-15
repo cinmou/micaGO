@@ -1743,6 +1743,21 @@ textarea {
   line-height: 1.15;
 }
 
+.bubble.jumbo-emoji.jumbo-1 {
+  font-size: 56px;
+  line-height: 1.12;
+}
+
+.bubble.jumbo-emoji.jumbo-2 {
+  font-size: 46px;
+  line-height: 1.15;
+}
+
+.bubble.jumbo-emoji.jumbo-3 {
+  font-size: 38px;
+  line-height: 1.15;
+}
+
 .att-sticker {
   display: block;
   max-width: 156px;

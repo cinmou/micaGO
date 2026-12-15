@@ -1676,20 +1676,72 @@ function systemMessageLabel(msg) {
   return cleanText(msg.text) || t("sysGroupUpdated");
 }
 
-function isJumboEmojiText(text) {
-  if (!text) return false;
+const RE_REGIONAL_PAIR = /^[\u{1F1E6}-\u{1F1FF}]{2}$/u;
+const RE_LONE_REGIONAL = /^[\u{1F1E6}-\u{1F1FF}]$/u;
+const RE_KEYCAP_EMOJI = /^[0-9#*]\uFE0F?\u20E3$/u;
+const RE_EMOJI_PICTOGRAPHIC = /\p{Extended_Pictographic}/gu;
+const RE_EMOJI_GLUE = /[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200D\uFE0F\u20E3\u{E0020}-\u{E007F}]/gu;
+const RE_LEADING_EMOJI_EXTEND = /^[\u{1F3FB}-\u{1F3FF}\u200D\uFE0F\u20E3\u{E0020}-\u{E007F}]/u;
+const EMOJI_GRAPHEME_SEGMENTER =
+  typeof Intl !== "undefined" && Intl.Segmenter
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+
+function splitEmojiClusters(text) {
+  const raw = EMOJI_GRAPHEME_SEGMENTER
+    ? Array.from(EMOJI_GRAPHEME_SEGMENTER.segment(text), (s) => s.segment)
+    : Array.from(text);
+  // Normalize across ICU versions: keep ZWJ sequences, skin tones, variation
+  // selectors, keycap marks, subdivision tags, and regional-indicator pairs as
+  // single visual emoji clusters (matching Flutter's emoji_text.dart).
+  const merged = [];
+  let sawSpace = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const part = raw[i];
+    if (!part.trim()) {
+      sawSpace = true;
+      continue;
+    }
+    if (!sawSpace && merged.length > 0) {
+      const prev = merged[merged.length - 1];
+      if (prev.endsWith("\u200D") || RE_LEADING_EMOJI_EXTEND.test(part)) {
+        merged[merged.length - 1] = prev + part;
+        continue;
+      }
+      if (RE_LONE_REGIONAL.test(prev) && RE_LONE_REGIONAL.test(part)) {
+        merged[merged.length - 1] = prev + part;
+        continue;
+      }
+    }
+    sawSpace = false;
+    merged.push(part);
+  }
+  return merged;
+}
+
+function isEmojiCluster(cluster) {
+  if (!cluster || cluster.includes("\uFE0E")) return false;
+  if (RE_REGIONAL_PAIR.test(cluster)) return true;
+  if (RE_KEYCAP_EMOJI.test(cluster)) return true;
+  if (!/\p{Extended_Pictographic}/u.test(cluster)) return false;
+  const stripped = cluster
+    .replace(RE_EMOJI_PICTOGRAPHIC, "")
+    .replace(RE_EMOJI_GLUE, "")
+    .replace(/\s+/g, "");
+  return stripped.length === 0;
+}
+
+function jumboEmojiCount(text) {
+  if (!text) return 0;
   const trimmed = text.trim();
-  if (!trimmed || trimmed.length > 24) return false;
-  // Reject ASCII letters, digits, CJK characters, and ordinary punctuation
-  if (/[A-Za-z0-9\u4e00-\u9fff\p{P}]/u.test(trimmed)) return false;
-  const segments =
-    typeof Intl !== "undefined" && Intl.Segmenter
-      ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed))
-          .map((s) => s.segment.trim())
-          .filter(Boolean)
-      : Array.from(trimmed).filter((ch) => ch.trim());
-  if (segments.length < 1 || segments.length > 3) return false;
-  return segments.every((seg) => /\p{Extended_Pictographic}/u.test(seg));
+  if (!trimmed || trimmed.length > 128) return 0;
+  const clusters = splitEmojiClusters(trimmed);
+  if (clusters.length < 1 || clusters.length > 3) return 0;
+  return clusters.every(isEmojiCluster) ? clusters.length : 0;
+}
+
+function isJumboEmojiText(text) {
+  return jumboEmojiCount(text) > 0;
 }
 
 function previewTextForMessage(msg) {
@@ -2828,7 +2880,8 @@ function renderMessages() {
     const text = msg.isRetracted ? t("retracted") : cleanText(msg.text);
     const hasAtt = !msg.isRetracted && Array.isArray(msg.attachments) && msg.attachments.length > 0;
     const mediaOnly = isMediaOnlyMessage(msg, text);
-    const jumboEmoji = !msg.isRetracted && !hasAtt && !msg.threadOriginatorGuid && isJumboEmojiText(text);
+    const jumboCount = !msg.isRetracted && !hasAtt && !msg.threadOriginatorGuid ? jumboEmojiCount(text) : 0;
+    const jumboEmoji = jumboCount > 0;
     const hasTail = !sameNext && !msg.isRetracted && !jumboEmoji;
 
     const quoteTarget = msg.threadOriginatorGuid ? byGuid.get(msg.threadOriginatorGuid) : null;
@@ -2880,7 +2933,7 @@ function renderMessages() {
       "bubble",
       isSms ? "sms" : "",
       mediaOnly ? "media-only" : "",
-      jumboEmoji ? "jumbo-emoji" : "",
+      jumboEmoji ? `jumbo-emoji jumbo-${jumboCount}` : "",
       msg.isRetracted ? "retracted" : "",
       msg._optimistic && msg._sendState !== "failed" ? "optimistic" : "",
       msg._sendState === "failed" ? "send-failed" : "",
