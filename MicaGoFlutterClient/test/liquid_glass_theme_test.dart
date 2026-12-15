@@ -46,7 +46,11 @@ class _TestStore implements SecureStore {
 
 class _TestCache extends LocalCacheStore {
   final List<MessageModel> threadMessages;
-  _TestCache({this.threadMessages = const []});
+  final List<ChatSummary> hiddenChatItems;
+  _TestCache({
+    this.threadMessages = const [],
+    this.hiddenChatItems = const [],
+  });
 
   @override
   Future<String?> readMetadata(String key) async => null;
@@ -61,6 +65,9 @@ class _TestCache extends LocalCacheStore {
   }) async => [];
 
   @override
+  Future<List<ChatSummary>> hiddenChats() async => hiddenChatItems;
+
+  @override
   Future<List<MessageModel>> listMessages(
     String chatGuid, {
     int? limit = 200,
@@ -69,9 +76,14 @@ class _TestCache extends LocalCacheStore {
 
 class _TestApp extends AppController {
   final _TestCache _cache;
-  _TestApp({List<MessageModel> messages = const []})
-    : _cache = _TestCache(threadMessages: messages),
-      super(store: _TestStore());
+  _TestApp({
+    List<MessageModel> messages = const [],
+    List<ChatSummary> hiddenChatItems = const [],
+  }) : _cache = _TestCache(
+         threadMessages: messages,
+         hiddenChatItems: hiddenChatItems,
+       ),
+       super(store: _TestStore());
 
   @override
   LocalCacheStore get cache => _cache;
@@ -560,6 +572,49 @@ void main() {
         find.byType(GlassAppBar),
       );
       expect(barAfterTyping.automaticSurfaceVisibility, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'liquid glass HiddenChatsPage leaves clearance below floating GlassAppBar',
+    (tester) async {
+      final app = _TestApp(
+        hiddenChatItems: const [
+          ChatSummary(
+            guid: 'chat-hidden-1',
+            displayName: 'Hidden Alice',
+            effectiveService: 'imessage',
+          ),
+        ],
+      );
+      final theme = ThemeController(store: app.store);
+      await theme.setLiquidGlassEnabled(true);
+      final contacts = ContactsService(store: app.store);
+      final display = MessageDisplayController(store: app.store);
+      addTearDown(app.dispose);
+      addTearDown(theme.dispose);
+      addTearDown(contacts.dispose);
+      addTearDown(display.dispose);
+
+      await tester.pumpWidget(
+        _wrapProviders(
+          app: app,
+          theme: theme,
+          contacts: contacts,
+          display: display,
+          home: HiddenChatsPage(app: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hidden Alice'), findsOneWidget);
+      final listView = tester.widget<ListView>(find.byType(ListView));
+      final padding = listView.padding! as EdgeInsets;
+      // Must include the floating GlassAppBar toolbar height (52px) plus extra
+      // spacing (8px), not fall back to statusBar + 8 when context sits above
+      // MicaGlassScaffold.
+      expect(padding.top, greaterThanOrEqualTo(60.0));
       expect(tester.takeException(), isNull);
     },
   );

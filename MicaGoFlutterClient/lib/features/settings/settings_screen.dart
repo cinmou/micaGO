@@ -2029,25 +2029,46 @@ class _HiddenItemsPageState<T> extends State<_HiddenItemsPage<T>> {
   @override
   Widget build(BuildContext context) {
     final strings = MicaLocalizations.of(context);
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    Widget actionButton({
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback? onPressed,
+    }) {
+      if (glass) {
+        return MicaGlassNavButton(
+          tooltip: tooltip,
+          icon: Icon(icon),
+          onPressed: onPressed,
+        );
+      }
+      return IconButton(
+        tooltip: tooltip,
+        icon: Icon(icon),
+        onPressed: onPressed,
+      );
+    }
+
     return _SettingsSubPage(
       title: widget.title,
       actions: [
         if (!_loading && _items.isNotEmpty)
           if (_selectMode) ...[
-            IconButton(
+            actionButton(
               tooltip: strings.t('settings.selectAll'),
-              icon: const Icon(Icons.select_all),
+              icon: Icons.select_all,
               onPressed: _busy ? null : _toggleSelectAll,
             ),
-            IconButton(
+            if (glass) const SizedBox(width: 6),
+            actionButton(
               tooltip: strings.t('settings.cancel'),
-              icon: const Icon(Icons.close),
+              icon: Icons.close,
               onPressed: _busy ? null : _exitSelectMode,
             ),
           ] else
-            IconButton(
+            actionButton(
               tooltip: strings.t('settings.select'),
-              icon: const Icon(Icons.checklist),
+              icon: Icons.checklist,
               onPressed: () => setState(() => _selectMode = true),
             ),
       ],
@@ -2076,23 +2097,27 @@ class _HiddenItemsPageState<T> extends State<_HiddenItemsPage<T>> {
             )
           : Column(
               children: [
-                Expanded(child: _list(strings)),
+                Expanded(
+                  child: Builder(
+                    builder: (bodyContext) => _list(bodyContext, strings),
+                  ),
+                ),
                 if (_selectMode) _restoreBar(strings),
               ],
             ),
     );
   }
 
-  Widget _list(MicaLocalizations strings) {
-    final topPad = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true)
-        ? micaGlassTopClearance(context, extra: 8)
+  Widget _list(BuildContext bodyContext, MicaLocalizations strings) {
+    final topPad = !isLinuxDesktop && maybeIsGlassTheme(bodyContext, listen: true)
+        ? micaGlassTopClearance(bodyContext, extra: 8)
         : 16.0;
     return ListView(
       padding: EdgeInsets.fromLTRB(
         16,
         topPad,
         16,
-        16 + MediaQuery.paddingOf(context).bottom,
+        16 + MediaQuery.paddingOf(bodyContext).bottom,
       ),
       children: [
         Text(
