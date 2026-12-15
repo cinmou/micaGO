@@ -5,8 +5,10 @@
 安装从[快速上手](getting-started.zh-Hans.md)开始。Android 和 Linux 使用 Flutter 客户端，Windows 使用独立原生客户端；它们都连接自己的 Mac。
 
 - [客户端连接](android-client-connection.md)：扫码、粘贴 JSON、线路和常见连接错误。
+- [网页端与极简 CLI 运行](web-ui-cli.md)：单二进制启用网页端、CLI 管理命令及纯 IP / 内网穿透访问。
 - [外网连接](remote-access-cloudflare.md)：可选的 Cloudflare Tunnel。
-- [Firebase 推送](setup/firebase/README.md)：自己的项目、配置文件和通知预览。
+- [通知与推送](features/notifications.md)：实时通知、UnifiedPush 与桌面端通知说明。
+- [Firebase 推送](setup/firebase/README.md)：自建 Firebase 项目、配置文件和通知预览。
 - [推送故障排查](setup/firebase/troubleshooting.md)。
 - [手动检查](manual-test-flow.md)：实际收发、多端已读和后台通知。
 

@@ -20,7 +20,8 @@ public sealed record ConnectionEndpoint(
     string BaseUrl,
     string WebSocketUrl,
     int Priority = 1,
-    string? TlsFingerprint = null);
+    string? TlsFingerprint = null,
+    bool? Vpn = null);
 
 public sealed record PairingPayload(
     int Version,

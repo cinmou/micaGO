@@ -10,10 +10,9 @@ struct NotificationsPage: View {
 
     var body: some View {
         Group {
-            UnifiedPushCard()
             ProviderStatusCard()
+            UnifiedPushCard()
             FirebaseSetupCard()
-            PushPrivacyCard()
         }
         .task { await model.refresh() }
     }
@@ -22,29 +21,113 @@ struct NotificationsPage: View {
 private struct ProviderStatusCard: View {
     @EnvironmentObject var model: AppModel
 
+    private var pushDevices: [DeviceInfo] {
+        model.devices.filter {
+            $0.pushEnabled && $0.pushProvider != "none" && !$0.pushProvider.isEmpty
+        }
+    }
+
     var body: some View {
-        SectionCard(title: "Provider Status") {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text(L10n.tr("notif.status.title"))
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if model.testPushBusy {
+                    ProgressView().controlSize(.small)
+                }
+                Button {
+                    Task { await model.testAllPushDevices() }
+                } label: {
+                    Label(L10n.tr("notif.status.sendTest"), systemImage: "paperplane")
+                }
+                .controlSize(.small)
+                .disabled(model.testPushBusy || !model.reachable || pushDevices.isEmpty)
+            }
+
             if let n = model.status?.notifications {
-                LabeledRow(label: "State", value: stateLabel(n))
-                LabeledRow(label: "Enabled", value: n.enabled ? L10n.localized( "yes") : L10n.localized( "no"))
-                LabeledRow(label: "Provider", value: n.provider)
-                LabeledRow(label: "Client config", value: (n.fcmClientConfigured ?? false) ? L10n.localized( "configured") : L10n.localized( "not set"))
-                LabeledRow(label: "Service account", value: (n.fcmServiceAccountConfigured ?? false) ? L10n.localized( "configured") : L10n.localized( "not set"))
-                LabeledRow(label: "Implemented", value: n.implemented.joined(separator: ", "))
-                LabeledRow(label: "Firestore URL sync", value: model.firestoreSyncActive ? L10n.localized( "enabled") : L10n.localized( "disabled"))
+                let webPushReady = !(n.unifiedPushVapidPublicKey ?? "").isEmpty
+
+                HStack {
+                    Text(L10n.tr("notif.status.service")).foregroundStyle(.secondary)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(n.enabled ? Color.green : Color.secondary)
+                            .frame(width: 7, height: 7)
+                        Text(n.enabled ? L10n.tr("notif.status.enabled") : L10n.tr("notif.status.disabled"))
+                    }
+                }
+                LabeledRow(
+                    label: L10n.tr("notif.status.devices"),
+                    value: String(format: L10n.tr("notif.status.deviceCount"), pushDevices.count)
+                )
+                HStack {
+                    Text(L10n.tr("notif.status.webPush")).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(webPushReady ? L10n.tr("notif.status.ready") : L10n.tr("notif.status.unavailable"))
+                        .foregroundStyle(webPushReady ? Color.primary : Color.orange)
+                }
+                LabeledRow(
+                    label: L10n.tr("notif.status.firebase"),
+                    value: firebaseStateLabel(n)
+                )
+                if model.firestoreSyncActive {
+                    LabeledRow(
+                        label: L10n.tr("notif.firebase.firestoreSync"),
+                        value: L10n.tr("notif.status.enabled")
+                    )
+                }
+
+                if !pushDevices.isEmpty {
+                    Divider()
+                    ForEach(pushDevices) { device in
+                        HStack(spacing: 8) {
+                            Image(systemName: "iphone.gen3.radiowaves.left.and.right").foregroundStyle(.secondary)
+                            Text(device.name).font(.callout)
+                            Spacer()
+                            Text(routeLabel(device)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                if let result = model.testPushResult {
+                    Divider()
+                    Text(result).font(.caption)
+                        .foregroundStyle(result.contains("sent") ? .green : .orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("Start the server to read notification status.").foregroundStyle(.secondary)
             }
         }
     }
 
-    private func stateLabel(_ n: NotificationStatus) -> String {
-        if !n.enabled { return L10n.localized( "disabled") }
-        if n.provider == "fcm" {
-            let ready = n.implemented.contains("fcm") && n.fcmClientConfigured == true && n.fcmServiceAccountConfigured == true
-            return ready ? L10n.localized("configured (fcm)") : L10n.localized("config invalid (fcm)")
+    private func firebaseStateLabel(_ n: NotificationStatus) -> String {
+        let clientOk = n.fcmClientConfigured ?? false
+        let saOk = n.fcmServiceAccountConfigured ?? false
+        if clientOk && saOk {
+            return L10n.tr("notif.status.configured")
         }
-        return L10n.localized( "active (\(n.provider))")
+        if clientOk || saOk || n.provider == "fcm" {
+            return L10n.tr("notif.status.incomplete")
+        }
+        return L10n.tr("notif.status.notConfigured")
+    }
+
+    private func routeLabel(_ device: DeviceInfo) -> String {
+        switch device.pushProvider {
+        case "unifiedpush":
+            if let host = device.pushEndpointHost, !host.isEmpty {
+                if host == "fcm.googleapis.com" {
+                    return "Google Play Web Push"
+                }
+                return L10n.localized("via \(host)")
+            }
+            return "UnifiedPush"
+        case "fcm": return L10n.tr("devices.push.selfHostedFcm")
+        default: return device.pushProvider
+        }
     }
 }
 
@@ -54,18 +137,15 @@ private struct UnifiedPushCard: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        SectionCard(title: "Push Notifications (UnifiedPush)") {
+        SectionCard(title: L10n.tr("notif.unifiedPush.title")) {
             Toggle("Notifications enabled", isOn: $model.notifEnabled)
 
             Picker("Notification preview", selection: $model.notifPreview) {
                 Text("Sender & message").tag("sender_and_text")
                 Text("Sender only").tag("sender")
-                Text("None (silent wake)").tag("none")
+                Text(L10n.tr("notif.preview.none")).tag("none")
             }
             .pickerStyle(.menu)
-            Text("UnifiedPush messages are end-to-end encrypted to each phone. The push service (ntfy, Google, …) only relays ciphertext and sees timing and size. Legacy Firebase pushes are not encrypted this way.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             if let key = model.status?.notifications.unifiedPushVapidPublicKey, !key.isEmpty {
                 HStack(spacing: 8) {
@@ -81,33 +161,14 @@ private struct UnifiedPushCard: View {
                         NSPasteboard.general.setString(key, forType: .string)
                     }
                 }
-                Text("Generated on this Mac; the private key never leaves it. Choose ntfy or FCM (Google Play) in micaGO on each phone to enable this path. Private push hosts require an explicit Mac administrator configuration.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("UnifiedPush is unavailable: the running backend has no VAPID key. Update the backend.")
                     .font(.caption).foregroundStyle(.orange)
             }
 
-            let pushDevices = model.devices.filter { $0.pushEnabled && $0.pushProvider != "none" && !$0.pushProvider.isEmpty }
-            if pushDevices.isEmpty {
-                Text("No phones registered for push yet.").font(.caption).foregroundStyle(.secondary)
-            } else {
-                ForEach(pushDevices) { device in
-                    HStack(spacing: 8) {
-                        Image(systemName: "iphone.gen3.radiowaves.left.and.right").foregroundStyle(.secondary)
-                        Text(device.name).font(.callout)
-                        Spacer()
-                        Text(routeLabel(device)).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-
             HStack(spacing: 12) {
                 Button("Save") { Task { await model.saveNotificationsConfig() } }
                     .disabled(model.notifBusy)
-                Button("Send test notification") { Task { await model.testAllPushDevices() } }
-                    .disabled(model.notifBusy || pushDevices.isEmpty)
                 if model.notifBusy { ProgressView().controlSize(.small) }
             }
             if let result = model.notifResult {
@@ -117,28 +178,13 @@ private struct UnifiedPushCard: View {
             }
         }
     }
-
-    private func routeLabel(_ device: DeviceInfo) -> String {
-        switch device.pushProvider {
-        case "unifiedpush":
-            if let host = device.pushEndpointHost, !host.isEmpty {
-                return L10n.localized("via \(host)")
-            }
-            return "UnifiedPush"
-        case "fcm": return L10n.localized("Firebase")
-        default: return device.pushProvider
-        }
-    }
 }
 
 private struct FirebaseSetupCard: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        SectionCard(title: "Firebase Self-Host (optional)") {
-            Text("Use your own Firebase project, or choose a UnifiedPush distributor on each phone.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        SectionCard(title: L10n.tr("notif.firebase.title")) {
             Toggle("Enable FCM delivery", isOn: $model.fcmEnabled)
                 .onChange(of: model.fcmEnabled) { enabled in
                     if enabled { model.notifEnabled = true }
@@ -151,9 +197,6 @@ private struct FirebaseSetupCard: View {
                 button: "Choose google-services.json…",
                 action: { chooseJSONFile(into: $model.googleServicesPath) }
             )
-            Text("The Android app uses this file to set up Firebase.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             firebaseFileRow(
                 icon: "key.horizontal.fill",
@@ -162,24 +205,21 @@ private struct FirebaseSetupCard: View {
                 button: "Choose service-account JSON…",
                 action: { chooseJSONFile(into: $model.serviceAccountPath) }
             )
-            Text("This file stays on the Mac. The server uses it to send pushes.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
-            TextField("Firebase project ID (optional)", text: $model.fcmProjectID)
+            TextField(L10n.tr("notif.firebase.projectId"), text: $model.fcmProjectID)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(.callout, design: .monospaced))
 
-            Toggle("Sync public URL to Firestore (optional)", isOn: $model.firestoreURLSync)
-            Text("Only the public server URL is written there. Messages, tokens, contacts, and attachments are never stored.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Toggle(L10n.tr("notif.firebase.firestoreSync"), isOn: $model.firestoreURLSync)
 
             HStack(spacing: 12) {
                 Button("Save") { Task { await model.saveNotificationsConfig() } }
                     .disabled(model.notifBusy)
                 Button("Clear Firebase config", role: .destructive) { Task { await model.clearNotificationsConfig() } }
                     .disabled(model.notifBusy)
+                Spacer()
+                Link("Firebase Console", destination: URL(string: "https://console.firebase.google.com")!)
+                    .font(.caption)
             }
         }
     }
@@ -225,28 +265,6 @@ private struct FirebaseSetupCard: View {
         panel.allowedContentTypes = [.json]
         if panel.runModal() == .OK, let url = panel.url {
             selection.wrappedValue = url.path
-        }
-    }
-
-}
-
-private struct PushPrivacyCard: View {
-    var body: some View {
-        SectionCard(title: "Push Privacy") {
-            Text("""
-            • micaGO has no cloud server. Android push uses UnifiedPush: each phone picks a distributor (your own ntfy, FCM via Google Play, …).
-            • UnifiedPush payloads are encrypted to the phone (RFC 8291). The push service sees only ciphertext, timing and size — not the sender or text.
-            • Windows clients get notifications over WebSocket while they run. Huawei/HarmonyOS push isn't supported yet, and iOS push isn't planned.
-            • Legacy Firebase pushes are not end-to-end encrypted: depending on your preview setting they can include the sender and message text.
-            • Optional Firestore sync stores only the public server URL. Chat history and attachments still sync over your micaGO connection.
-            """)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Link("Firebase Console", destination: URL(string: "https://console.firebase.google.com")!)
-            Link("Firebase setup guide", destination: URL(string: "https://github.com/cinmou/MicaGo/blob/main/docs/setup/firebase/README.md")!)
-                .font(.caption2)
         }
     }
 }

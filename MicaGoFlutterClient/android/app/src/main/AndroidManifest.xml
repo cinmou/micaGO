@@ -23,6 +23,8 @@
         android:maxSdkVersion="32"/>
     <!-- C22: show FCM-driven message notifications on Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Optional in-app update installer (invoked only when the user confirms an update). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- C29: optional "Keep MicaGo running" foreground service that holds the
          WebSocket open in the background. Off by default; only started when the
          user enables it in advanced settings. dataSync = keep a sync connection. -->
@@ -116,6 +118,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.update_fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_file_paths" />
+        </provider>
         <receiver android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" android:exported="false" />
         <!-- C29: optional keep-alive foreground service (off by default). -->
         <service

@@ -10,11 +10,11 @@
 
 *A self-hosted iMessage bridge.*
 
-[![Documentation](https://img.shields.io/badge/Documentation-0064E0?style=for-the-badge)](https://github.com/cinmou/micaGo/blob/main/docs/index.md)
+[![Documentation](https://img.shields.io/badge/Documentation-0064E0?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/index.md)
 [![Website](https://img.shields.io/badge/Website-007AFF?style=for-the-badge)](https://micago.cinmou.uk)
-[![Getting started](https://img.shields.io/badge/Getting_started-0A1317?style=for-the-badge)](https://github.com/cinmou/micaGo/blob/main/docs/getting-started.md)
+[![Getting started](https://img.shields.io/badge/Getting_started-0A1317?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/getting-started.md)
 [![Security model](https://img.shields.io/badge/Security_model-31A24C?style=for-the-badge)](#security)
-[![Remote access](https://img.shields.io/badge/Remote_access-5D6C7B?style=for-the-badge)](https://github.com/cinmou/micaGo/blob/main/docs/remote-access-cloudflare.md)
+[![Remote access](https://img.shields.io/badge/Remote_access-5D6C7B?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/remote-access-cloudflare.md)
 [![Releases](https://img.shields.io/badge/Releases-B89B5E?style=for-the-badge)](https://github.com/cinmou/micaGO/releases)
 
 </div>
@@ -23,7 +23,7 @@
 
 ## Overview
 
-micaGO connects Android, Linux and Windows clients to Messages on your Mac. A Go backend reads Messages, and the native micaGO Companion app manages pairing and server settings. Windows uses an independent WinUI app.
+micaGO connects Android, Linux, Windows, and optional Web UI clients to Messages on your Mac. A Go backend reads Messages (and embeds the optional Web UI), the native micaGO Companion app manages pairing, tunnels and server settings, and Windows uses an independent WinUI app.
 
 ## Screenshots
 
@@ -67,9 +67,9 @@ Use the same Wi-Fi for initial setup. Public HTTPS access is optional and requir
 
 ## What it does
 
-Read and send texts, attachments and voice messages; browse history, replies, reactions, stickers and media. Clients maintain local caches and catch up after reconnecting. Hidden conversations/messages and read state have separate synchronization rules.
+Read and send texts, attachments and voice messages; browse history, replies, reactions, stickers and media; search conversations and check for app updates in-app. Clients maintain local caches and catch up after reconnecting. Hidden conversations/messages, mute rules, read state, and optional one-way Mac contact names/thumbnails (filtered by Sync Control, with local contacts taking priority) stay in sync across devices.
 
-Optional Android FCM push uses your own Firebase project. Keep-alive and IMCore message actions are also optional and off by default; OS permissions and capability checks apply.
+Optional Android push supports UnifiedPush (Web Push) or your own Firebase (FCM) project. Optional Web UI, Tailscale Serve / Cloudflare Tunnel remote access, keep-alive, and IMCore message actions are off by default; OS permissions and capability checks apply.
 
 ## Security
 

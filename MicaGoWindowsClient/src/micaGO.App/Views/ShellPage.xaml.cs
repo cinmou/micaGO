@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Microsoft.UI.Xaml;
@@ -14,9 +16,12 @@ using Microsoft.UI.Xaml.Navigation;
 using MicaGo.App.Services;
 using MicaGo.App.ViewModels;
 using MicaGo.Core.Models;
+using MicaGo.Infrastructure.Connection;
 using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using Windows.System;
@@ -46,11 +51,19 @@ public sealed partial class ShellPage : Page
     private readonly VoiceRecorderService _voiceRecorder = new();
     private readonly DispatcherTimer _voiceTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private DateTimeOffset _voiceStartedAt;
+    private string? _recordedVoicePath;
+    private MediaPlayer? _voicePreviewPlayer;
+    private bool _voicePreviewPlaying;
+    private readonly ObservableCollection<StagedAttachmentItem> _stagedAttachments = [];
+    private CancellationTokenSource? _globalSearchCts;
     private bool _selectMode;
+    private bool _chatSelectMode;
+    private bool _imeCandidateOpen;
     private bool _shutDown;
     private bool _windowActive = true;
     private bool _shellReady;
     internal bool IsShellReady => _shellReady && _viewModel is not null && !_shutDown;
+    public event EventHandler? DiagnosticsChanged;
 
     internal void SetWindowActive(bool active)
     {
@@ -65,7 +78,7 @@ public sealed partial class ShellPage : Page
     private readonly Controls.SidebarSelectionAnimation _chatSelectionAnimation;
     private readonly Controls.SidebarSelectionAnimation _settingsSelectionAnimation;
     private readonly DispatcherTimer _hideUndoTimer = new() { Interval = TimeSpan.FromSeconds(5) };
-    private ChatSummary? _undoHiddenChat;
+    private Func<Task>? _undoAction;
     private readonly List<(MessageRow Row,MessageEntranceKind Kind)> _pendingMessageEntrances=[];
     private bool _messageEntranceDrainScheduled;
     private int _chatSelectionGeneration;
@@ -73,32 +86,65 @@ public sealed partial class ShellPage : Page
     public ShellPage()
     {
         InitializeComponent();
+        StagedAttachmentsList.ItemsSource = _stagedAttachments;
         _chatSelectionAnimation = new(ChatList, ChatSelectionRegion, ChatSelectionIndicator);
         _settingsSelectionAnimation = new(SettingsNavigationList, SettingsSelectionRegion, SettingsSelectionIndicator);
-        _hideUndoTimer.Tick += (_, _) => { _hideUndoTimer.Stop(); _undoHiddenChat = null; HideUndoFlyout.Hide(); };
-        HideUndoFlyout.Closed += (_, _) => { _hideUndoTimer.Stop(); _undoHiddenChat = null; };
+        _hideUndoTimer.Tick += (_, _) => { _hideUndoTimer.Stop(); _undoAction = null; HideUndoFlyout.Hide(); };
+        HideUndoFlyout.Closed += (_, _) => { _hideUndoTimer.Stop(); _undoAction = null; };
         NavigationCacheMode=Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += ShellPage_Loaded;
         ShellRoot.SizeChanged += ShellRoot_SizeChanged;
         var searchShortcut = new KeyboardAccelerator { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
-        searchShortcut.Invoked += (_, args) =>
+        searchShortcut.Invoked += async (_, args) =>
         {
+            var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+            if (ConversationPane.Visibility == Visibility.Visible && _viewModel?.SelectedChat is not null &&
+                (IsInside(focused, MessageList) || IsInside(focused, ComposerRegion)))
+            {
+                args.Handled = true;
+                await ShowConversationSearchAsync();
+                return;
+            }
             if (ChatSidebar.Visibility != Visibility.Visible) return;
             SearchBox.Focus(FocusState.Keyboard);
             args.Handled = true;
         };
         KeyboardAccelerators.Add(searchShortcut);
+        var threadSearchShortcut = new KeyboardAccelerator { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
+        threadSearchShortcut.Invoked += async (_, args) =>
+        {
+            if (_viewModel?.SelectedChat is null) return;
+            args.Handled = true;
+            await ShowConversationSearchAsync();
+        };
+        KeyboardAccelerators.Add(threadSearchShortcut);
         AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Shell_KeyDown), true);
         _timestampTimer.Tick+=(_,_)=>_viewModel?.RefreshChatTimestamps();
         Controls.MessageBubble.ReplyJumpRequested += OnReplyJumpRequested;
         Controls.MessageBubble.RetryRequested += OnRetryRequested;
         Controls.MessageBubble.ScreenEffectRequested += OnScreenEffectRequested;
+        Controls.MessageBubble.MediaViewerRequested += OnMediaViewerRequested;
+        Composer.CandidateWindowBoundsChanged += (_, args) => _imeCandidateOpen = args.Bounds.Width > 0 || args.Bounds.Height > 0;
+        Composer.LostFocus += (_, _) => _imeCandidateOpen = false;
         MessageList.SelectionChanged += MessageList_SelectionChanged;
+        AppServices.Current.Localization.LanguageChanged += Localization_LanguageChanged;
         _voiceTimer.Tick += (_, _) =>
         {
             var elapsed = DateTimeOffset.Now - _voiceStartedAt;
             VoiceTimerText.Text = $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}";
         };
+    }
+
+    private void Localization_LanguageChanged(object? sender, EventArgs e)
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => { ApplyLocalizedText(); _viewModel?.RefreshChatTimestamps(); _viewModel?.RefreshPresentation(); });
+            return;
+        }
+        ApplyLocalizedText();
+        _viewModel?.RefreshChatTimestamps();
+        _viewModel?.RefreshPresentation();
     }
 
     public async Task RefreshConnectionStatusVisibilityAsync()
@@ -117,7 +163,10 @@ public sealed partial class ShellPage : Page
         await RefreshConnectionStatusVisibilityAsync();
         if(_viewModel is not null)return;
         await AppServices.Current.Cache.InitializeAsync();
-        _ = SettingsPage.CheckForUpdatesQuietlyAsync();
+        AppUpdateService.StateChanged -= AppUpdateService_StateChanged;
+        AppUpdateService.StateChanged += AppUpdateService_StateChanged;
+        _ = AppUpdateService.CheckQuietlyAsync();
+        RefreshUpdateIndicators();
         await AppServices.Current.RemoveLegacyGoogleContactsAsync();
         await AppServices.Current.Appearance.InitializeAsync();
         AppServices.Current.Appearance.AppearanceChanged += Appearance_AppearanceChanged;
@@ -144,6 +193,7 @@ public sealed partial class ShellPage : Page
         _viewModel = new ShellViewModel(DispatcherQueue, api, AppServices.Current);
         _viewModel.StateChanged += ViewModel_StateChanged;
         _viewModel.RealtimeChanged += ViewModel_RealtimeChanged;
+        _viewModel.DiagnosticsChanged += ViewModel_DiagnosticsChanged;
         _viewModel.Chats.Mutated += ChatRows_Mutated;
         _viewModel.Messages.CollectionChanged += Messages_CollectionChanged;
         ChatList.ItemsSource = _viewModel.Chats;
@@ -171,29 +221,92 @@ public sealed partial class ShellPage : Page
         foreach (var (element, key) in new (DependencyObject, string)[] {
             (SearchBox, "search"), (Composer, "message"), (MessageList, "conversation"),
             (AttachButton, "attach"), (EmojiButton, "emoji"), (SendButton, "send"),
-            (VoiceSendButton, "send"), (RecordVoiceItem, "recordVoice"),
+            (VoiceSendButton, "send"), (VoiceStopButton, "stopRecording"), (RecordVoiceItem, "recordVoice"),
+            (ThreadSearchButton, "searchConversation"),
             (ThreadDetailsButton, "details"), (ThreadIdentityButton, "details"), (JumpToBottomButton, "jumpToBottom"),
-            (SelectionCancelButton, "cancel"), (SidebarSettingsButton, "settings") })
+            (SelectionCancelButton, "cancel"), (SidebarSettingsButton, "settings"),
+            (ChatSelectionCloseButton, "cancel"), (ChatSelectionHideButton, "hide"), (ChatSelectionAllButton, "selectAll") })
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, l[key]);
         }
 
         SearchBox.PlaceholderText=l["search"]; Composer.PlaceholderText=l["message"];
-        ThreadTitle.Text=l["selectConversation"]; ThreadSubtitle.Text=string.Empty; EmptyStateText.Text=l["chooseConversation"];
+        if (_viewModel?.SelectedChat is null)
+        {
+            ThreadTitle.Text=l["selectConversation"]; ThreadSubtitle.Text=string.Empty;
+        }
+        EmptyStateText.Text=l["chooseConversation"];
         SettingsSidebarTitle.Text=l["settings"]; GeneralSettingsLabel.Text=l["general"]; AppearanceSettingsLabel.Text=l["appearance"];
         ContactSettingsLabel.Text=l["notifications"]; StorageSettingsLabel.Text=l["data"]; AboutSettingsLabel.Text=l["about"];
         ToolTipService.SetToolTip(AttachButton,l["attach"]); ToolTipService.SetToolTip(SendButton,l["send"]);
         ToolTipService.SetToolTip(EmojiButton,l["emoji"]);
         ToolTipService.SetToolTip(SidebarSettingsButton,l["settings"]);
+        ToolTipService.SetToolTip(ThreadSearchButton,l["searchConversation"]);
         ToolTipService.SetToolTip(ThreadDetailsButton,l["details"]);
         ToolTipService.SetToolTip(ThreadIdentityButton,l["details"]);
         AttachFilesItem.Text=l["attachFiles"];
         RecordVoiceItem.Text=l["recordVoice"];
         ToolTipService.SetToolTip(JumpToBottomButton,l["jumpToBottom"]);
+        ReturnToLatestText.Text=l["returnToLatest"];
+        ClearStagedButton.Content=l["clearStaged"];
         VoiceCancelButton.Content=l["cancel"];
+        VoicePreviewLabel.Text=l[_voicePreviewPlaying ? "stopPreview" : "previewVoice"];
+        ToolTipService.SetToolTip(VoiceStopButton,l["stopRecording"]);
         ToolTipService.SetToolTip(SettingsBackButton,l["back"]);
+        SelectionSelectAllButton.Content=l["selectAll"];
+        SelectionCopyButton.Content=l["copySelected"];
         SelectionForwardButton.Content=l["forward"];
         SelectionHideButton.Content=l["hide"];
+        ToolTipService.SetToolTip(ChatSelectionCloseButton, l["cancel"]);
+        ToolTipService.SetToolTip(ChatSelectionHideButton, l["hide"]);
+        ToolTipService.SetToolTip(ChatSelectionAllButton, l["selectAll"]);
+        UpdateChatSelectionBar();
+        RefreshUpdateIndicators();
+    }
+
+    private void AppUpdateService_StateChanged(object? sender, EventArgs e)
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(RefreshUpdateIndicators);
+            return;
+        }
+        RefreshUpdateIndicators();
+    }
+
+    private void RefreshUpdateIndicators()
+    {
+        if (_shutDown) return;
+        var l = AppServices.Current.Localization;
+        var hasBadge = AppUpdateService.HasUnignoredUpdate;
+        var badgeVisibility = hasBadge ? Visibility.Visible : Visibility.Collapsed;
+        SettingsUpdateDot.Visibility = badgeVisibility;
+        AboutUpdateDot.Visibility = badgeVisibility;
+
+        if (AppUpdateService.ShouldShowBanner && AppUpdateService.LatestResult?.LatestVersion is { } latest)
+        {
+            UpdateInfoBar.Message = string.Format(l["updateBanner"], latest);
+            UpdateInfoBarActionButton.Content = l["updateView"];
+            UpdateInfoBar.IsOpen = true;
+        }
+        else
+        {
+            UpdateInfoBar.IsOpen = false;
+        }
+    }
+
+    private void UpdateInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (args.Reason == InfoBarCloseReason.CloseButton)
+        {
+            AppUpdateService.DismissBannerForSession();
+        }
+    }
+
+    private async void UpdateInfoBarActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot is null) return;
+        await AppUpdateService.ShowUpdateDialogAsync(XamlRoot);
     }
 
     private void ViewModel_StateChanged(object? sender, EventArgs e)
@@ -202,10 +315,18 @@ public sealed partial class ShellPage : Page
         ConnectionStatusText.Text = $"{StatusLabel(_viewModel.SyncStatus)} · {AppServices.Current.Connection.Api?.BaseUrl}";
         OlderMessagesProgress.IsActive=_viewModel.IsLoadingOlder;
         OlderMessagesProgress.Visibility=_viewModel.IsLoadingOlder?Visibility.Visible:Visibility.Collapsed;
+        ReturnToLatestButton.Visibility=_viewModel.IsViewingHistoricalWindow?Visibility.Visible:Visibility.Collapsed;
         UpdateThreadSubtitle();
         UpdateComposerActions();
         UpdateTrayContacts();
     }
+
+    private void ViewModel_DiagnosticsChanged(object? sender, EventArgs e) => DiagnosticsChanged?.Invoke(this, EventArgs.Empty);
+
+    public RealtimeDiagnosticsSnapshot? GetRealtimeDiagnostics() => _viewModel?.GetRealtimeDiagnostics();
+    public Task SyncNowAsync() => _viewModel?.SyncNowAsync() ?? Task.CompletedTask;
+    public void ReconnectRealtime() => _viewModel?.RequestReconnect();
+    public void ClearRealtimeLog() => _viewModel?.ClearRealtimeLog();
 
     private void ViewModel_RealtimeChanged(object? sender,EventArgs e)
     {
@@ -233,16 +354,30 @@ public sealed partial class ShellPage : Page
         await LoadOlderAutomaticallyAsync();
     }
 
-    private void JumpToBottomButton_Click(object sender, RoutedEventArgs e)
+    private async void JumpToBottomButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_viewModel?.IsViewingHistoricalWindow == true)
+        {
+            await ReturnToLatestAsync();
+            return;
+        }
         if (_messageScroller is null) return;
         _messageScroller.ChangeView(null, _messageScroller.ScrollableHeight, null, false);
+    }
+
+    private async void ReturnToLatestButton_Click(object sender, RoutedEventArgs e) => await ReturnToLatestAsync();
+
+    private async Task ReturnToLatestAsync()
+    {
+        if (_viewModel is null) return;
+        await _viewModel.ReturnToLatestAsync();
+        await ScrollToLastMessageAsync(_chatSelectionGeneration);
     }
 
     private void ComposerRegion_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         // Reserve the measured editor height for multiline text, font scaling,
-        // recording and selection bars. The background remains continuous.
+        // staged attachments, recording and selection bars. The background remains continuous.
         var bottom = Math.Ceiling(e.NewSize.Height) + 28;
         if (Math.Abs(MessageList.Padding.Bottom - bottom) < 0.5) return;
         var pinned = _messageScroller is not null && _messageScroller.ScrollableHeight - _messageScroller.VerticalOffset < 24;
@@ -252,6 +387,7 @@ public sealed partial class ShellPage : Page
         {
             MessageList.Padding = new Thickness(20, 12, 20, bottom);
             JumpToBottomButton.Margin = new Thickness(0, 0, 16, bottom + 8);
+            ReturnToLatestButton.Margin = new Thickness(0, 0, 0, bottom + 10);
             if (pinned)
             {
                 MessageList.UpdateLayout();
@@ -267,7 +403,7 @@ public sealed partial class ShellPage : Page
         _autoLoadingOlder=true;
         try
         {
-            var anchor=_viewModel.Messages.FirstOrDefault();
+            var anchor=_viewModel.Messages.FirstOrDefault(item=>!item.Value.IsSeparator)??_viewModel.Messages.FirstOrDefault();
             var anchorKey=anchor?.PresentationKey;
             var oldY=anchor is not null&&MessageList.ContainerFromItem(anchor) is FrameworkElement oldContainer
                 ? oldContainer.TransformToVisual(MessageList).TransformPoint(new Windows.Foundation.Point()).Y : double.NaN;
@@ -292,44 +428,211 @@ public sealed partial class ShellPage : Page
         return null;
     }
 
-    private async void ChatList_ItemClick(object sender, ItemClickEventArgs e) { if (e.ClickedItem is ChatSummary chat) await SelectChatAsync(chat); }
+    private async void ChatList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not ChatSummary chat) return;
+        if (_chatSelectMode) return;
+        var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+        if (ctrl)
+        {
+            EnterChatSelectMode(chat);
+            return;
+        }
+        await SelectChatAsync(chat);
+    }
+
+    private void ChatList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_chatSelectMode) UpdateChatSelectionBar();
+    }
+
+    private void EnterChatSelectMode(ChatSummary? initial = null)
+    {
+        if (_chatSelectMode) return;
+        _chatSelectMode = true;
+        SidebarSearchBar.Visibility = Visibility.Collapsed;
+        SidebarSelectionBar.Visibility = Visibility.Visible;
+        ChatSelectionIndicator.Visibility = Visibility.Collapsed;
+        ChatList.IsItemClickEnabled = false;
+        ChatList.SelectionMode = ListViewSelectionMode.Multiple;
+        ChatList.SelectedItems.Clear();
+        if (initial is not null) ChatList.SelectedItems.Add(initial);
+        UpdateChatSelectionBar();
+    }
+
+    private void ExitChatSelectMode()
+    {
+        if (!_chatSelectMode) return;
+        _chatSelectMode = false;
+        ChatList.SelectedItems.Clear();
+        ChatList.SelectionMode = ListViewSelectionMode.Single;
+        ChatList.IsItemClickEnabled = true;
+        SidebarSelectionBar.Visibility = Visibility.Collapsed;
+        SidebarSearchBar.Visibility = Visibility.Visible;
+        if (_viewModel?.SelectedChat is { } selected)
+        {
+            ChatList.SelectedItem = _viewModel.Chats.FirstOrDefault(row => row.ListKey == selected.ListKey);
+        }
+    }
+
+    private IReadOnlyList<ChatSummary> SelectedChats() =>
+        ChatList.SelectedItems.OfType<ChatSummary>().ToArray();
+
+    private void UpdateChatSelectionBar()
+    {
+        if (!_chatSelectMode) return;
+        var l = AppServices.Current.Localization;
+        var selected = SelectedChats();
+        ChatSelectionCountText.Text = string.Format(l["chatsSelectedCount"], selected.Count);
+        var hasAny = selected.Count > 0;
+        var allPinned = hasAny && selected.All(c => c.IsPinned);
+        var allMuted = hasAny && selected.All(c => c.IsMuted);
+        var anyUnread = selected.Any(c => c.HasUnread);
+
+        ChatSelectionPinButton.IsEnabled = hasAny;
+        ChatSelectionMuteButton.IsEnabled = hasAny;
+        ChatSelectionReadButton.IsEnabled = hasAny;
+        ChatSelectionHideButton.IsEnabled = hasAny;
+        ChatSelectionPinIcon.Glyph = allPinned ? "\uE77A" : "\uE718";
+        ChatSelectionMuteIcon.Glyph = allMuted ? "\uEA8F" : "\uE74F";
+        ChatSelectionReadIcon.Glyph = anyUnread ? "\uE8C3" : "\uE715";
+        ToolTipService.SetToolTip(ChatSelectionPinButton, l[allPinned ? "unpinAction" : "pinAction"]);
+        ToolTipService.SetToolTip(ChatSelectionMuteButton, l[allMuted ? "unmuteAction" : "muteAction"]);
+        ToolTipService.SetToolTip(ChatSelectionReadButton, l[anyUnread ? "markRead" : "markUnread"]);
+    }
+
+    private void ChatSelectionCloseButton_Click(object sender, RoutedEventArgs e) => ExitChatSelectMode();
+
+    private void ChatSelectionAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_chatSelectMode) return;
+        if (ChatList.SelectedItems.Count == ChatList.Items.Count) ChatList.SelectedItems.Clear();
+        else
+        {
+            ChatList.SelectedItems.Clear();
+            foreach (var item in ChatList.Items) ChatList.SelectedItems.Add(item);
+        }
+        UpdateChatSelectionBar();
+    }
+
+    private async void ChatSelectionPinButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        var selected = SelectedChats();
+        if (selected.Count == 0) return;
+        var pin = !selected.All(c => c.IsPinned);
+        ExitChatSelectMode();
+        try { await _viewModel.SetChatsPinnedAsync(selected, pin); }
+        catch (Exception error) { await ShowSendErrorAsync(error.Message); }
+    }
+
+    private async void ChatSelectionMuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        var selected = SelectedChats();
+        if (selected.Count == 0) return;
+        var mute = !selected.All(c => c.IsMuted);
+        ExitChatSelectMode();
+        try { await _viewModel.SetChatsMutedAsync(selected, mute); }
+        catch (Exception error) { await ShowSendErrorAsync(error.Message); }
+    }
+
+    private async void ChatSelectionReadButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        var selected = SelectedChats();
+        if (selected.Count == 0) return;
+        var markUnread = !selected.Any(c => c.HasUnread);
+        ExitChatSelectMode();
+        try { await _viewModel.SetChatsUnreadAsync(selected, markUnread); }
+        catch (Exception error) { await ShowSendErrorAsync(error.Message); }
+    }
+
+    private async void ChatSelectionHideButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        var selected = SelectedChats();
+        if (selected.Count == 0) return;
+        ExitChatSelectMode();
+        await HideChatsWithUndoAsync(selected);
+    }
+
+    private async Task HideChatsWithUndoAsync(IReadOnlyList<ChatSummary> chats)
+    {
+        if (_viewModel is null || chats.Count == 0) return;
+        var selectedBefore = _viewModel.SelectedChat;
+        var hiddenRoutes = await _viewModel.HideChatsAsync(chats);
+        var l = AppServices.Current.Localization;
+        var label = chats.Count == 1
+            ? l["chatHidden"]
+            : string.Format(l["chatsHiddenCount"], chats.Count);
+        ShowUndoFlyout(label, ChatList, async () =>
+        {
+            if (_viewModel is not null) await _viewModel.RestoreHiddenChatsAsync(hiddenRoutes);
+        });
+        var wasSelectedHidden = selectedBefore is not null && _viewModel.SelectedChat is null;
+        if (!wasSelectedHidden) return;
+        ChatList.SelectedItem = null;
+        if (_viewModel.Chats.FirstOrDefault() is { } next)
+        {
+            ChatList.SelectedItem = next;
+            await SelectChatAsync(next);
+            return;
+        }
+        EmptyState.Visibility = Visibility.Visible;
+        UpdateComposerActions();
+    }
+
+    private void ShowUndoFlyout(string message, FrameworkElement anchor, Func<Task> undoAction)
+    {
+        _undoAction = undoAction;
+        HideUndoMessage.Text = message;
+        HideUndoButton.Content = AppServices.Current.Localization["undo"];
+        _hideUndoTimer.Stop();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_undoAction is null || _shutDown) return;
+            HideUndoFlyout.ShowAt(anchor, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
+            {
+                Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            });
+            _hideUndoTimer.Start();
+        });
+    }
 
     private void ChatList_RightTapped(object sender,RightTappedRoutedEventArgs e)
     {
         if(_viewModel is null||(e.OriginalSource as FrameworkElement)?.DataContext is not ChatSummary chat)return;
+        var l = AppServices.Current.Localization;
         var menu=new MenuFlyout();
-        var mark=new MenuFlyoutItem { Text=AppServices.Current.Localization[chat.HasUnread?"markRead":"markUnread"], Icon=new FontIcon { Glyph="\uE8C3" } };
+        var pin=new MenuFlyoutItem { Text=l[chat.IsPinned?"unpinAction":"pinAction"], Icon=new FontIcon { Glyph=chat.IsPinned?"\uE77A":"\uE718" } };
+        pin.Click+=async(_,_)=>{try{await _viewModel.SetChatsPinnedAsync([chat],!chat.IsPinned);}catch(Exception err){await ShowSendErrorAsync(err.Message);}};
+        menu.Items.Add(pin);
+        var mute=new MenuFlyoutItem { Text=l[chat.IsMuted?"unmuteAction":"muteAction"], Icon=new FontIcon { Glyph=chat.IsMuted?"\uEA8F":"\uE74F" } };
+        mute.Click+=async(_,_)=>{try{await _viewModel.SetChatsMutedAsync([chat],!chat.IsMuted);}catch(Exception err){await ShowSendErrorAsync(err.Message);}};
+        menu.Items.Add(mute);
+        var mark=new MenuFlyoutItem { Text=l[chat.HasUnread?"markRead":"markUnread"], Icon=new FontIcon { Glyph="\uE8C3" } };
         mark.Click+=async(_,_)=>await _viewModel.SetChatUnreadAsync(chat,!chat.HasUnread);
         menu.Items.Add(mark);
-        var hide=new MenuFlyoutItem{Text=AppServices.Current.Localization["hide"],Icon=new FontIcon{Glyph="\uED1A"}};
-        hide.Click+=async(_,_)=>
-        {
-            var wasSelected=_viewModel.SelectedChat is{} selected&&(selected.Id==chat.Id||chat.RouteIds?.Contains(selected.Id)==true);
-            await _viewModel.HideChatAsync(chat);
-            _undoHiddenChat = chat;
-            HideUndoMessage.Text = AppServices.Current.Localization["chatHidden"];
-            HideUndoButton.Content = AppServices.Current.Localization["undo"];
-            _hideUndoTimer.Stop();
-            // Let the context menu finish closing before opening another native flyout.
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if(_undoHiddenChat is null||_shutDown)return;
-                HideUndoFlyout.ShowAt(ChatList,new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions{Placement=Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft});
-                _hideUndoTimer.Start();
-            });
-            if(!wasSelected)return;
-            ChatList.SelectedItem=null;
-            if(_viewModel.Chats.FirstOrDefault() is{} next){ChatList.SelectedItem=next;await SelectChatAsync(next);return;}
-            EmptyState.Visibility=Visibility.Visible;UpdateComposerActions();
-        };
-        menu.Items.Add(hide);menu.ShowAt(ChatList,e.GetPosition(ChatList));e.Handled=true;
+        var hide=new MenuFlyoutItem{Text=l["hide"],Icon=new FontIcon{Glyph="\uED1A"}};
+        hide.Click+=async(_,_)=>await HideChatsWithUndoAsync([chat]);
+        menu.Items.Add(hide);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var select=new MenuFlyoutItem { Text=l["select"], Icon=new FontIcon { Glyph="\uE762" } };
+        select.Click+=(_,_)=>EnterChatSelectMode(chat);
+        menu.Items.Add(select);
+        menu.ShowAt(ChatList,e.GetPosition(ChatList));e.Handled=true;
     }
 
     private async void HideUndoButton_Click(object sender, RoutedEventArgs e)
     {
-        var chat = _undoHiddenChat;
-        _hideUndoTimer.Stop(); _undoHiddenChat = null; HideUndoFlyout.Hide();
-        if (chat is not null && _viewModel is not null) await _viewModel.RestoreHiddenChatsAsync([chat.Id]);
+        var action = _undoAction;
+        _hideUndoTimer.Stop(); _undoAction = null; HideUndoFlyout.Hide();
+        if (action is not null)
+        {
+            try { await action(); }
+            catch { }
+        }
     }
 
     private async Task SelectChatAsync(ChatSummary chat, string? notificationRoute = null, long? notificationThrough = null)
@@ -348,6 +651,8 @@ public sealed partial class ShellPage : Page
             return;
         }
         var selection = ++_chatSelectionGeneration;
+        ClearStagedAttachments();
+        StopVoicePreview();
         Controls.MessageBubble.ResetTransientState();
         ThreadAvatar.DisplayName = chat.Title;
         ThreadAvatar.ProfilePicture = Ui.Image(chat.AvatarPath);
@@ -367,26 +672,188 @@ public sealed partial class ShellPage : Page
         finally { if (selection == _chatSelectionGeneration) _keepingMessageBottom = false; }
     }
 
-    private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    private async void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput || _viewModel is null) return;
-        _viewModel.ApplyFilter(sender.Text);
-        sender.ItemsSource = string.IsNullOrWhiteSpace(sender.Text) ? null : _viewModel.Chats.Take(8).ToArray();
+        var query = sender.Text ?? string.Empty;
+        _viewModel.ApplyFilter(query);
+        _globalSearchCts?.Cancel();
+        _globalSearchCts?.Dispose();
+        _globalSearchCts = null;
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            sender.ItemsSource = null;
+            return;
+        }
+        var chatSuggestions = _viewModel.Chats
+            .Take(6)
+            .Select(chat => new SearchSuggestionItem(chat.Title, string.IsNullOrWhiteSpace(chat.Preview) ? null : chat.Preview, chat, null))
+            .ToList();
+        sender.ItemsSource = chatSuggestions;
+        if (query.Trim().Length < 2) return;
+        var cts = new CancellationTokenSource();
+        _globalSearchCts = cts;
+        try
+        {
+            await Task.Delay(250, cts.Token);
+            var messageHits = await _viewModel.SearchGlobalMessagesAsync(query, cts.Token);
+            if (cts.IsCancellationRequested || !string.Equals(sender.Text, query, StringComparison.Ordinal)) return;
+            var combined = new List<SearchSuggestionItem>(chatSuggestions);
+            foreach (var (chat, message) in messageHits)
+            {
+                var snippet = MessageSemantics.PreviewText(message);
+                var time = _viewModel.FormatActivityTimestamp(message.DateCreated);
+                combined.Add(new SearchSuggestionItem($"{chat.Title} · {time}", snippet, chat, message));
+            }
+            sender.ItemsSource = combined;
+        }
+        catch (OperationCanceledException) { }
+        catch { }
     }
 
     private void SearchBox_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
     {
-        if (args.SelectedItem is ChatSummary chat) sender.Text = chat.Title;
+        if (args.SelectedItem is SearchSuggestionItem item) sender.Text = item.Chat.Title;
     }
 
     private async void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         if (_viewModel is null) return;
-        var chat = args.ChosenSuggestion as ChatSummary
-            ?? _viewModel.Chats.FirstOrDefault(item => item.Title.Contains(args.QueryText ?? string.Empty, StringComparison.CurrentCultureIgnoreCase));
+        if (args.ChosenSuggestion is SearchSuggestionItem chosen)
+        {
+            ChatList.SelectedItem = chosen.Chat;
+            await SelectChatAsync(chosen.Chat);
+            if (chosen.Message is not null)
+            {
+                await JumpToMessageAsync(chosen.Message.Id);
+            }
+            return;
+        }
+        var chat = _viewModel.Chats.FirstOrDefault(item => item.Title.Contains(args.QueryText ?? string.Empty, StringComparison.CurrentCultureIgnoreCase));
         if (chat is null) return;
         ChatList.SelectedItem = chat;
         await SelectChatAsync(chat);
+    }
+
+    private async void ThreadSearchButton_Click(object sender, RoutedEventArgs e) => await ShowConversationSearchAsync();
+
+    public async Task ShowConversationSearchAsync()
+    {
+        if (_viewModel?.SelectedChat is not { } chat || XamlRoot is null) return;
+        var l = AppServices.Current.Localization;
+        var searchBox = new TextBox
+        {
+            PlaceholderText = l["searchConversation"],
+        };
+        var statusText = new TextBlock
+        {
+            Text = l["searchPrompt"],
+            FontSize = 12,
+            Foreground = Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var brush) && brush is Brush b ? b : null,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var progress = new ProgressBar
+        {
+            IsIndeterminate = true,
+            Visibility = Visibility.Collapsed,
+        };
+        var resultsList = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.None,
+            IsItemClickEnabled = true,
+            MaxHeight = 380,
+        };
+        resultsList.ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                <StackPanel Padding="4,6" Spacing="2">
+                    <TextBlock Text="{Binding Body}" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Meta}" FontSize="11" Opacity="0.72" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DataTemplate>
+            """);
+
+        var panel = new StackPanel { Spacing = 10, MinWidth = 440 };
+        panel.Children.Add(searchBox);
+        panel.Children.Add(progress);
+        panel.Children.Add(statusText);
+        panel.Children.Add(resultsList);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
+            Title = $"{chat.Title} · {l["searchConversation"]}",
+            Content = panel,
+            CloseButtonText = l["close"],
+        };
+        dialog.Resources["ContentDialogMaxWidth"] = 640.0;
+
+        CancellationTokenSource? searchCts = null;
+        string? jumpTarget = null;
+
+        searchBox.TextChanged += async (_, _) =>
+        {
+            searchCts?.Cancel();
+            searchCts?.Dispose();
+            var q = searchBox.Text.Trim();
+            if (q.Length == 0)
+            {
+                resultsList.ItemsSource = null;
+                progress.Visibility = Visibility.Collapsed;
+                statusText.Text = l["searchPrompt"];
+                return;
+            }
+            var cts = new CancellationTokenSource();
+            searchCts = cts;
+            progress.Visibility = Visibility.Visible;
+            statusText.Text = l["searching"];
+            try
+            {
+                await Task.Delay(220, cts.Token);
+                var matches = await _viewModel.SearchConversationMessagesAsync(q, cts.Token);
+                if (cts.IsCancellationRequested) return;
+                var rows = matches.Select(m =>
+                {
+                    var who = m.IsOutgoing ? l["you"] : (string.IsNullOrWhiteSpace(m.SenderName) ? (m.SenderIdentity ?? chat.Title) : m.SenderName);
+                    var when = m.DateCreated > 0
+                        ? DateTimeOffset.FromUnixTimeMilliseconds(m.DateCreated).LocalDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)
+                        : string.Empty;
+                    var body = MessageSemantics.VisibleText(m.Text);
+                    if (body.Length == 0) body = MessageSemantics.PreviewText(m);
+                    return new ConversationSearchResultItem(m.Id, body, string.IsNullOrEmpty(when) ? who : $"{who} · {when}");
+                }).ToArray();
+                resultsList.ItemsSource = rows;
+                progress.Visibility = Visibility.Collapsed;
+                statusText.Text = rows.Length == 0
+                    ? l["searchNoMatches"]
+                    : string.Format(l["searchMatchCount"], rows.Length);
+            }
+            catch (OperationCanceledException) { }
+            catch
+            {
+                progress.Visibility = Visibility.Collapsed;
+                statusText.Text = l["searchNoMatches"];
+            }
+        };
+
+        resultsList.ItemClick += (_, args) =>
+        {
+            if (args.ClickedItem is ConversationSearchResultItem item)
+            {
+                jumpTarget = item.MessageId;
+                dialog.Hide();
+            }
+        };
+
+        await dialog.ShowAsync();
+        searchCts?.Cancel();
+        searchCts?.Dispose();
+
+        if (!string.IsNullOrWhiteSpace(jumpTarget))
+        {
+            ExitDetailMode();
+            await JumpToMessageAsync(jumpTarget);
+        }
     }
 
     public void OpenSettings()
@@ -655,9 +1122,15 @@ public sealed partial class ShellPage : Page
     public async Task ShutdownAsync()
     {
         if (_shutDown) return; _shutDown = true;
+        AppUpdateService.StateChanged -= AppUpdateService_StateChanged;
+        AppServices.Current.Localization.LanguageChanged -= Localization_LanguageChanged;
+        _globalSearchCts?.Cancel(); _globalSearchCts?.Dispose(); _globalSearchCts = null;
+        ClearStagedAttachments();
+        StopVoicePreview();
+        DiscardRecordedVoiceFile();
         _chatSelectionAnimation.Dispose();
         _settingsSelectionAnimation.Dispose();
-        _hideUndoTimer.Stop(); _undoHiddenChat = null; HideUndoFlyout.Hide();
+        _hideUndoTimer.Stop(); _undoAction = null; HideUndoFlyout.Hide();
         _timestampTimer.Stop();
         _voiceTimer.Stop();
         _voiceRecorder.Dispose();
@@ -665,28 +1138,46 @@ public sealed partial class ShellPage : Page
         Controls.MessageBubble.ReplyJumpRequested -= OnReplyJumpRequested;
         Controls.MessageBubble.RetryRequested -= OnRetryRequested;
         Controls.MessageBubble.ScreenEffectRequested -= OnScreenEffectRequested;
+        Controls.MessageBubble.MediaViewerRequested -= OnMediaViewerRequested;
         if(_messageScroller is not null){_messageScroller.ViewChanged-=MessageScroller_ViewChanged;_messageScroller=null;}
         if (_viewModel is { } viewModel)
         {
             _viewModel = null;
             viewModel.StateChanged -= ViewModel_StateChanged;
             viewModel.RealtimeChanged -= ViewModel_RealtimeChanged;
+            viewModel.DiagnosticsChanged -= ViewModel_DiagnosticsChanged;
             viewModel.Chats.Mutated -= ChatRows_Mutated;
             viewModel.Messages.CollectionChanged -= Messages_CollectionChanged;
             await viewModel.DisposeAsync();
         }
     }
 
-    /// <summary>Scrolls to (and briefly flashes) the message a reply points at.</summary>
-    private async void OnReplyJumpRequested(object? sender, string target)
+    /// <summary>Scrolls to (and briefly flashes) the message a reply or search hit points at.</summary>
+    private async void OnReplyJumpRequested(object? sender, string target) => await JumpToMessageAsync(target);
+
+    public async Task JumpToMessageAsync(string target)
     {
-        if (_viewModel is null) return;
-        var row = _viewModel.Messages.FirstOrDefault(item =>
+        if (_viewModel is null || string.IsNullOrWhiteSpace(target)) return;
+        MessageRow? FindRow() => _viewModel.Messages.FirstOrDefault(item =>
             !item.Value.IsSeparator
             && (string.Equals(item.Value.Id, target, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(ThreadPresentation.NormalizeTarget(item.Value.Id), target, StringComparison.OrdinalIgnoreCase)));
-        if (row is null) return;
-        MessageList.ScrollIntoView(row);
+        var row = FindRow();
+        if (row is null)
+        {
+            if (await _viewModel.LoadAroundMessageAsync(target))
+            {
+                row = FindRow();
+            }
+        }
+        if (row is null)
+        {
+            var l = AppServices.Current.Localization;
+            await ShowSendErrorAsync(l["quotedNotLoaded"]);
+            return;
+        }
+        MessageList.ScrollIntoView(row, ScrollIntoViewAlignment.Default);
+        MessageList.UpdateLayout();
         await Task.Delay(140);
         if (MessageList.ContainerFromItem(row) is UIElement container)
         {
@@ -701,6 +1192,14 @@ public sealed partial class ShellPage : Page
     }
 
     private void OnScreenEffectRequested(object? sender, string effectId) => PlayScreenEffect(effectId);
+
+    private async void OnMediaViewerRequested(object? sender, (Message Message, Attachment Attachment) args)
+    {
+        if (XamlRoot is null) return;
+        var routes = _viewModel?.SelectedChat?.RouteIds;
+        try { await Services.MediaViewerService.ShowAsync(XamlRoot, args.Message, args.Attachment, routes); }
+        catch { }
+    }
 
     /// <summary>
     /// Lightweight port of the Flutter screen send effects: an emoji particle
@@ -768,7 +1267,6 @@ public sealed partial class ShellPage : Page
     }
 
     public IReadOnlyList<ChatSummary> GetContactRoutes(ChatSummary chat)=>_viewModel?.GetContactRoutes(chat)??[];
-    public IReadOnlyList<ChatSummary> GetLinkableContactAccounts(ChatSummary chat)=>_viewModel?.GetLinkableContactAccounts(chat)??[];
 
     public async Task RefreshContactsAsync()
     {
@@ -800,9 +1298,10 @@ public sealed partial class ShellPage : Page
 
     public async Task RefreshAppearanceAsync()
     {
-        await AppServices.Current.Appearance.InitializeAsync();
+        await AppServices.Current.Appearance.InitializeAsync(forceReload: true);
         ApplyChatAppearance();
         Controls.MessageBubble.RefreshAppearance();
+        await RefreshContactsAsync();
     }
 
     private void Appearance_AppearanceChanged(object? sender, EventArgs e)
@@ -923,8 +1422,15 @@ public sealed partial class ShellPage : Page
     private async void SendButton_Click(object sender, RoutedEventArgs e) => await SendCurrentTextAsync();
     private async void Composer_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        var shift=(InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)&CoreVirtualKeyStates.Down)!=0;
-        if(e.Key==VirtualKey.Enter&&!shift){e.Handled=true;await SendCurrentTextAsync();}
+        // Ignore IME-processed Enter (VK_PROCESSKEY / active candidate bar) and modified shortcuts.
+        if (e.Key != VirtualKey.Enter || e.OriginalKey != VirtualKey.Enter || _imeCandidateOpen) return;
+        var shift = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+        var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+        var alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & CoreVirtualKeyStates.Down) != 0;
+        if (shift || ctrl || alt) return;
+        e.Handled = true;
+        if (e.KeyStatus.RepeatCount > 1) return;
+        await SendCurrentTextAsync();
     }
     private void Composer_TextChanged(object sender, TextChangedEventArgs e) => UpdateComposerActions();
 
@@ -945,7 +1451,7 @@ public sealed partial class ShellPage : Page
         if(e.Handled)return;
         var target=_viewModel?.SelectedChat?.ListKey;if(target is null)return;
         var deferral=e.GetDeferral();e.Handled=true;
-        try {await SendDataPackageAsync(e.DataView,target);}
+        try {await StageDataPackageAsync(e.DataView,target);}
         catch(Exception error){await ShowSendErrorAsync(error.Message);}
         finally{deferral.Complete();}
     }
@@ -955,74 +1461,150 @@ public sealed partial class ShellPage : Page
         DataPackageView package;try{package=Clipboard.GetContent();}catch{return;}
         if(!package.Contains(StandardDataFormats.StorageItems)&&!package.Contains(StandardDataFormats.Bitmap))return;
         var target=_viewModel?.SelectedChat?.ListKey;if(target is null)return;e.Handled=true;
-        try{await SendDataPackageAsync(package,target);}catch(Exception error){await ShowSendErrorAsync(error.Message);}
+        try{await StageDataPackageAsync(package,target);}catch(Exception error){await ShowSendErrorAsync(error.Message);}
     }
-    private async Task SendDataPackageAsync(DataPackageView package,string target)
+    private async Task StageDataPackageAsync(DataPackageView package,string target)
     {
-        var paths=new List<string>();var temporary=new List<string>();
-        try {
-            if(package.Contains(StandardDataFormats.StorageItems))foreach(var file in (await package.GetStorageItemsAsync()).OfType<StorageFile>()) {
-                if(!string.IsNullOrWhiteSpace(file.Path)){paths.Add(file.Path);continue;}
-                var copied=await file.CopyAsync(ApplicationData.Current.TemporaryFolder,file.Name,NameCollisionOption.GenerateUniqueName);
-                paths.Add(copied.Path);temporary.Add(copied.Path);
-            }
-            if(paths.Count==0&&package.Contains(StandardDataFormats.Bitmap)) {
-                var bitmap=await package.GetBitmapAsync();using var source=await bitmap.OpenReadAsync();
-                var decoder=await BitmapDecoder.CreateAsync(source);
-                var file=await ApplicationData.Current.TemporaryFolder.CreateFileAsync($"micaGO-paste-{Guid.NewGuid():N}.png",CreationCollisionOption.GenerateUniqueName);
-                using(var destination=await file.OpenAsync(FileAccessMode.ReadWrite)) {
-                    var encoder=await BitmapEncoder.CreateForTranscodingAsync(destination,decoder);await encoder.FlushAsync();
-                }
-                paths.Add(file.Path);temporary.Add(file.Path);
-            }
-            if(_viewModel?.SelectedChat?.ListKey!=target)return;
-            if(paths.Count>0)await SendComposerAttachmentsAsync(paths);
+        var entries=new List<(string Path, bool IsTemp)>();
+        if(package.Contains(StandardDataFormats.StorageItems))foreach(var file in (await package.GetStorageItemsAsync()).OfType<StorageFile>()) {
+            if(!string.IsNullOrWhiteSpace(file.Path)){entries.Add((file.Path, false));continue;}
+            var copied=await file.CopyAsync(ApplicationData.Current.TemporaryFolder,file.Name,NameCollisionOption.GenerateUniqueName);
+            entries.Add((copied.Path, true));
         }
-        finally{foreach(var path in temporary)try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}}
+        if(entries.Count==0&&package.Contains(StandardDataFormats.Bitmap)) {
+            var bitmap=await package.GetBitmapAsync();using var source=await bitmap.OpenReadAsync();
+            var decoder=await BitmapDecoder.CreateAsync(source);
+            var file=await ApplicationData.Current.TemporaryFolder.CreateFileAsync($"micaGO-paste-{Guid.NewGuid():N}.png",CreationCollisionOption.GenerateUniqueName);
+            using(var destination=await file.OpenAsync(FileAccessMode.ReadWrite)) {
+                var encoder=await BitmapEncoder.CreateForTranscodingAsync(destination,decoder);await encoder.FlushAsync();
+            }
+            entries.Add((file.Path, true));
+        }
+        if(_viewModel?.SelectedChat?.ListKey!=target)
+        {
+            foreach(var (path, isTemp) in entries) if(isTemp) TryDeleteTempFile(path);
+            return;
+        }
+        if(entries.Count>0) await StageComposerAttachmentsAsync(entries);
     }
 
-    private async Task SendComposerAttachmentsAsync(IReadOnlyList<string> paths)
+    private async Task StageComposerAttachmentsAsync(IReadOnlyList<(string Path, bool IsTemp)> entries)
     {
-        if(_viewModel?.SelectedChat is null||paths.Count==0)return;
-        var valid=new List<string>(paths.Count);
+        if(_viewModel?.SelectedChat is null||entries.Count==0)return;
         var rejected=new List<string>();
-        foreach(var path in paths)
+        foreach(var (path, isTemp) in entries)
         {
+            long size = 0;
             try
             {
-                if(new FileInfo(path).Length>MessageSemantics.MaxOutgoingAttachmentBytes)
+                var info = new FileInfo(path);
+                if (!info.Exists) continue;
+                size = info.Length;
+                if(size>MessageSemantics.MaxOutgoingAttachmentBytes)
                 {
                     rejected.Add(Path.GetFileName(path));
+                    if (isTemp) TryDeleteTempFile(path);
                     continue;
                 }
             }
-            catch(IOException){}
-            catch(UnauthorizedAccessException){}
-            valid.Add(path);
+            catch(IOException){ continue; }
+            catch(UnauthorizedAccessException){ continue; }
+            var staged = new StagedAttachmentItem(Guid.NewGuid().ToString("N"), path, Path.GetFileName(path), size, isTemp);
+            _stagedAttachments.Add(staged);
+            if (staged.IsImage) _ = LoadStagedThumbnailAsync(staged);
         }
         if(rejected.Count>0)
         {
             var l=AppServices.Current.Localization;
             await ShowSendErrorAsync(string.Format(CultureInfo.CurrentCulture,l["attachmentTooLarge"],rejected[0]));
         }
-        if(valid.Count==0)return;
+        RefreshStagedAttachmentsUi();
+        UpdateComposerActions();
+    }
+
+    private static async Task LoadStagedThumbnailAsync(StagedAttachmentItem item)
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(item.FilePath);
+            using var stream = await file.OpenAsync(FileAccessMode.Read);
+            var bitmap = new BitmapImage { DecodePixelWidth = 128 };
+            await bitmap.SetSourceAsync(stream);
+            item.Thumbnail = bitmap;
+        }
+        catch { }
+    }
+
+    private void RefreshStagedAttachmentsUi()
+    {
+        var count = _stagedAttachments.Count;
+        StagedAttachmentsBorder.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (count > 0)
+        {
+            var totalBytes = _stagedAttachments.Sum(item => item.Size);
+            var sizeLabel = Attachment.FormatCompactBytes(totalBytes);
+            StagedSummaryText.Text = string.IsNullOrEmpty(sizeLabel) ? $"{count}" : $"{count} · {sizeLabel}";
+        }
+    }
+
+    private void RemoveStagedAttachment_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        var existing = _stagedAttachments.FirstOrDefault(item => item.Id == id);
+        if (existing is null) return;
+        _stagedAttachments.Remove(existing);
+        if (existing.IsTemp) TryDeleteTempFile(existing.FilePath);
+        RefreshStagedAttachmentsUi();
+        UpdateComposerActions();
+    }
+
+    private void ClearStagedButton_Click(object sender, RoutedEventArgs e) => ClearStagedAttachments();
+
+    private void ClearStagedAttachments(bool keepTempFiles = false)
+    {
+        if (_stagedAttachments.Count == 0) return;
+        if (!keepTempFiles)
+        {
+            foreach (var item in _stagedAttachments)
+                if (item.IsTemp) TryDeleteTempFile(item.FilePath);
+        }
+        _stagedAttachments.Clear();
+        RefreshStagedAttachmentsUi();
+        UpdateComposerActions();
+    }
+
+    private static void TryDeleteTempFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private async Task SendComposerAttachmentsAsync(IReadOnlyList<(string Path, bool IsTemp)> entries)
+    {
+        if(_viewModel?.SelectedChat is null||entries.Count==0)return;
         _keepingMessageBottom=true;
         try
         {
-            await _viewModel.SendAttachmentsAsync(valid);
+            await _viewModel.SendAttachmentsAsync(entries.Select(e => e.Path).ToArray());
             UpdateThreadSubtitle();
         }
-        finally{_keepingMessageBottom=false;}
+        finally
+        {
+            _keepingMessageBottom=false;
+            foreach(var (path, isTemp) in entries) if(isTemp) TryDeleteTempFile(path);
+        }
     }
 
     private void UpdateComposerActions()
     {
         var canSend = _viewModel?.SelectedChat?.CanSendText == true;
+        var canAttach = _viewModel?.SelectedChat?.CanSendAttachments == true;
         Composer.IsEnabled = canSend;
         Composer.PlaceholderText = canSend ? AppServices.Current.Localization["message"] : "—";
         var hasText = !string.IsNullOrWhiteSpace(Composer.Text);
-        SendButton.IsEnabled = canSend && hasText;
-        var canAttach=_viewModel?.SelectedChat?.CanSendAttachments==true;
+        var hasStaged = _stagedAttachments.Count > 0;
+        SendButton.IsEnabled = (canSend && hasText) || (canAttach && hasStaged);
         RecordVoiceItem.IsEnabled = canAttach;
         AttachFilesItem.IsEnabled = canAttach;
         AttachButton.IsEnabled = canAttach;
@@ -1119,19 +1701,29 @@ public sealed partial class ShellPage : Page
 
     private async Task SendCurrentTextAsync()
     {
-        var text = Composer.Text.Trim(); if (_viewModel is null || string.IsNullOrEmpty(text)) return;
-        Composer.Text = string.Empty; UpdateComposerActions();
+        if (_viewModel is null) return;
+        var text = Composer.Text.Trim();
+        var staged = _stagedAttachments.Select(item => (item.FilePath, item.IsTemp)).ToArray();
+        if (string.IsNullOrEmpty(text) && staged.Length == 0) return;
+
+        if (!string.IsNullOrEmpty(text)) Composer.Text = string.Empty;
+        if (staged.Length > 0) ClearStagedAttachments(keepTempFiles: true);
+        UpdateComposerActions();
         _keepingMessageBottom = true;
         try
         {
-            // ItemsStackPanel.KeepLastItemInView owns the append scroll. A
-            // manual scroll both before and after confirmation forced three
-            // competing layout passes during rapid sends and exposed the
-            // transparent message canvas between container realizations.
-            await _viewModel.SendTextAsync(text);
-            UpdateThreadSubtitle();
+            if (staged.Length > 0)
+            {
+                await SendComposerAttachmentsAsync(staged);
+            }
+            if (!string.IsNullOrEmpty(text))
+            {
+                // ItemsStackPanel.KeepLastItemInView owns the append scroll.
+                await _viewModel.SendTextAsync(text);
+                UpdateThreadSubtitle();
+            }
         }
-        catch(Exception error){if(string.IsNullOrEmpty(Composer.Text))Composer.Text=text;await ShowSendErrorAsync(error.Message);}
+        catch(Exception error){if(!string.IsNullOrEmpty(text)&&string.IsNullOrEmpty(Composer.Text))Composer.Text=text;await ShowSendErrorAsync(error.Message);}
         finally { _keepingMessageBottom = false; }
     }
 
@@ -1145,7 +1737,7 @@ public sealed partial class ShellPage : Page
         var target=_viewModel.SelectedChat.ListKey;
         var files = await picker.PickMultipleFilesAsync();
         if (files.Count == 0||_viewModel?.SelectedChat?.ListKey!=target) return;
-        try{await SendComposerAttachmentsAsync(files.Select(file=>file.Path).ToArray());}
+        try{await StageComposerAttachmentsAsync(files.Select(file=>(file.Path, false)).ToArray());}
         catch(Exception error){await ShowSendErrorAsync(error.Message);}
     }
 
@@ -1187,9 +1779,14 @@ public sealed partial class ShellPage : Page
         e.Handled = true;
     }
 
-    // F6 changes regions; arrows/Tab retain their native control behavior.
+    // F6 changes regions; Escape exits active selection modes; arrows/Tab retain native behavior.
     private async void Shell_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Escape)
+        {
+            if (_selectMode) { ExitSelectMode(); e.Handled = true; return; }
+            if (_chatSelectMode) { ExitChatSelectMode(); e.Handled = true; return; }
+        }
         if (e.Key != VirtualKey.F6 || ConversationPane.Visibility != Visibility.Visible) return;
         var reverse = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
         var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
@@ -1260,10 +1857,13 @@ public sealed partial class ShellPage : Page
         {
             if(!message.IsPending)
             {
-                var forward=new MenuFlyoutItem{Text=AppServices.Current.Localization["forward"], Icon = new FontIcon { Glyph = "\uE72A" } };
-                forward.Click+=async(_,_)=>await ForwardWithPickerAsync([message]);menu.Items.Add(forward);
+                if(!message.IsRetracted)
+                {
+                    var forward=new MenuFlyoutItem{Text=AppServices.Current.Localization["forward"], Icon = new FontIcon { Glyph = "\uE72A" } };
+                    forward.Click+=async(_,_)=>await ForwardWithPickerAsync([message]);menu.Items.Add(forward);
+                }
                 var hide=new MenuFlyoutItem{Text=AppServices.Current.Localization["hide"],Icon=new FontIcon{Glyph="\uED1A"}};
-                hide.Click+=async(_,_)=>await _viewModel.HideMessagesAsync([message]);
+                hide.Click+=async(_,_)=>await HideMessagesWithUndoAsync([message]);
                 menu.Items.Add(hide);
             }
             var select=new MenuFlyoutItem{Text=AppServices.Current.Localization["select"],Icon=new FontIcon{Glyph="\uE762"}};
@@ -1274,11 +1874,13 @@ public sealed partial class ShellPage : Page
         else menu.ShowAt(anchor);
     }
 
-    // ----- voice messages -----
+    // ----- voice messages (record + optional pre-send review) -----
 
     private async void RecordVoiceItem_Click(object sender, RoutedEventArgs e)
     {
         if (_viewModel?.SelectedChat is null || _voiceRecorder.IsRecording) return;
+        StopVoicePreview();
+        DiscardRecordedVoiceFile();
         try
         {
             await _voiceRecorder.StartAsync();
@@ -1290,15 +1892,77 @@ public sealed partial class ShellPage : Page
         }
         _voiceStartedAt = DateTimeOffset.Now;
         VoiceTimerText.Text = "0:00";
+        VoiceRecordingDot.Visibility = Visibility.Visible;
+        VoiceStopButton.Visibility = Visibility.Visible;
+        VoicePreviewButton.Visibility = Visibility.Collapsed;
         _voiceTimer.Start();
         ComposerBorder.Visibility = Visibility.Collapsed;
         VoiceBar.Visibility = Visibility.Visible;
     }
 
+    private async void VoiceStopButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_voiceRecorder.IsRecording) return;
+        _voiceTimer.Stop();
+        _recordedVoicePath = await _voiceRecorder.StopAsync();
+        if (_recordedVoicePath is null)
+        {
+            VoiceBar.Visibility = Visibility.Collapsed;
+            ComposerBorder.Visibility = Visibility.Visible;
+            return;
+        }
+        VoiceRecordingDot.Visibility = Visibility.Collapsed;
+        VoiceStopButton.Visibility = Visibility.Collapsed;
+        VoicePreviewButton.Visibility = Visibility.Visible;
+        VoicePreviewIcon.Glyph = "\uE768";
+        VoicePreviewLabel.Text = AppServices.Current.Localization["previewVoice"];
+    }
+
+    private async void VoicePreviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_voicePreviewPlaying)
+        {
+            StopVoicePreview();
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_recordedVoicePath) || !File.Exists(_recordedVoicePath)) return;
+        try
+        {
+            StopVoicePreview();
+            var file = await StorageFile.GetFileFromPathAsync(_recordedVoicePath);
+            var player = new MediaPlayer { Source = MediaSource.CreateFromStorageFile(file), AutoPlay = true };
+            player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(StopVoicePreview);
+            player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(StopVoicePreview);
+            _voicePreviewPlayer = player;
+            _voicePreviewPlaying = true;
+            VoicePreviewIcon.Glyph = "\uE71A";
+            VoicePreviewLabel.Text = AppServices.Current.Localization["stopPreview"];
+        }
+        catch { StopVoicePreview(); }
+    }
+
+    private void StopVoicePreview()
+    {
+        _voicePreviewPlaying = false;
+        _voicePreviewPlayer?.Dispose();
+        _voicePreviewPlayer = null;
+        if (VoicePreviewIcon is not null) VoicePreviewIcon.Glyph = "\uE768";
+        if (VoicePreviewLabel is not null) VoicePreviewLabel.Text = AppServices.Current.Localization["previewVoice"];
+    }
+
+    private void DiscardRecordedVoiceFile()
+    {
+        var path = _recordedVoicePath;
+        _recordedVoicePath = null;
+        if (!string.IsNullOrWhiteSpace(path)) TryDeleteTempFile(path);
+    }
+
     private async void VoiceCancelButton_Click(object sender, RoutedEventArgs e)
     {
         _voiceTimer.Stop();
+        StopVoicePreview();
         await _voiceRecorder.CancelAsync();
+        DiscardRecordedVoiceFile();
         VoiceBar.Visibility = Visibility.Collapsed;
         ComposerBorder.Visibility = Visibility.Visible;
     }
@@ -1306,7 +1970,9 @@ public sealed partial class ShellPage : Page
     private async void VoiceSendButton_Click(object sender, RoutedEventArgs e)
     {
         _voiceTimer.Stop();
-        var path = await _voiceRecorder.StopAsync();
+        StopVoicePreview();
+        var path = _voiceRecorder.IsRecording ? await _voiceRecorder.StopAsync() : _recordedVoicePath;
+        _recordedVoicePath = null;
         VoiceBar.Visibility = Visibility.Collapsed;
         ComposerBorder.Visibility = Visibility.Visible;
         if (path is null || _viewModel is null) return;
@@ -1316,10 +1982,14 @@ public sealed partial class ShellPage : Page
             await _viewModel.SendAttachmentsAsync([path], isAudioMessage: true);
         }
         catch(Exception error){await ShowSendErrorAsync(error.Message);}
-        finally { _keepingMessageBottom = false; }
+        finally
+        {
+            _keepingMessageBottom = false;
+            TryDeleteTempFile(path);
+        }
     }
 
-    // ----- multi-select (forward / hide) -----
+    // ----- multi-select (copy / forward / hide) -----
 
     private void EnterSelectMode(Message? initial)
     {
@@ -1328,6 +1998,7 @@ public sealed partial class ShellPage : Page
         MessageList.ItemContainerStyle = (Style)Application.Current.Resources["MicaGoSelectedMessageListStyle"];
         MessageList.SelectionMode = ListViewSelectionMode.Multiple;
         ComposerBorder.Visibility = Visibility.Collapsed;
+        StagedAttachmentsBorder.Visibility = Visibility.Collapsed;
         VoiceBar.Visibility = Visibility.Collapsed;
         SelectionBar.Visibility = Visibility.Visible;
         if (initial is not null)
@@ -1347,6 +2018,7 @@ public sealed partial class ShellPage : Page
         MessageList.ItemContainerStyle = (Style)Application.Current.Resources["MicaGoMessageListStyle"];
         SelectionBar.Visibility = Visibility.Collapsed;
         ComposerBorder.Visibility = Visibility.Visible;
+        RefreshStagedAttachmentsUi();
     }
 
     private void MessageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1363,16 +2035,52 @@ public sealed partial class ShellPage : Page
     private void UpdateSelectionBar()
     {
         var selected=SelectedMessages();
-        var count = selected.Count;var forwardCount=selected.Count(row=>!row.IsPending);
+        var count = selected.Count;
+        var forwardCount = selected.Count(row => !row.IsPending && !row.IsRetracted);
+        var hideCount = selected.Count(row => !row.IsPending);
+        var copyableCount = selected.Count(row => !row.IsRetracted && MessageSemantics.VisibleText(row.Text).Length > 0);
         var l = AppServices.Current.Localization;
         SelectionCountText.Text = string.Format(l["selectedCount"], count);
+        SelectionCopyButton.IsEnabled = copyableCount > 0;
         SelectionForwardButton.Content = $"{l["forward"]} ({forwardCount})";
-        SelectionHideButton.Content = $"{l["hide"]} ({count})";
+        SelectionHideButton.Content = $"{l["hide"]} ({hideCount})";
         SelectionForwardButton.IsEnabled = forwardCount > 0;
-        SelectionHideButton.IsEnabled = forwardCount > 0;
+        SelectionHideButton.IsEnabled = hideCount > 0;
     }
 
     private void SelectionCancelButton_Click(object sender, RoutedEventArgs e) => ExitSelectMode();
+
+    private void SelectionSelectAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_selectMode || _viewModel is null) return;
+        var selectable = _viewModel.Messages
+            .Where(row => !row.Value.IsSeparator && !row.Value.IsPresentationSystem)
+            .ToArray();
+        if (SelectedMessages().Count == selectable.Length)
+        {
+            MessageList.SelectedItems.Clear();
+        }
+        else
+        {
+            MessageList.SelectedItems.Clear();
+            foreach (var row in selectable) MessageList.SelectedItems.Add(row);
+        }
+        UpdateSelectionBar();
+    }
+
+    private void SelectionCopyButton_Click(object sender, RoutedEventArgs e)
+    {
+        var lines = SelectedMessages()
+            .Where(m => !m.IsRetracted)
+            .Select(m => MessageSemantics.VisibleText(m.Text))
+            .Where(text => text.Length > 0)
+            .ToArray();
+        if (lines.Length == 0) return;
+        var package = new DataPackage();
+        package.SetText(string.Join(Environment.NewLine, lines));
+        Clipboard.SetContent(package);
+        ExitSelectMode();
+    }
 
     private async void SelectionForwardButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1381,37 +2089,57 @@ public sealed partial class ShellPage : Page
         if (selected.Count == 0) return;
         await ForwardWithPickerAsync(selected);
     }
+
     private async Task ForwardWithPickerAsync(IReadOnlyList<Message> selected)
     {
         if(_viewModel is null)return;
-        selected=selected.Where(row=>!row.IsPending&&!row.IsPresentationSystem&&!row.IsSeparator).ToArray();
+        selected=selected.Where(row=>!row.IsPending&&!row.IsPresentationSystem&&!row.IsSeparator&&!row.IsRetracted).ToArray();
         if(selected.Count==0)return;
         var l = AppServices.Current.Localization;
         var targets=_viewModel.ForwardTargets(selected);
         var picker = new ListView
         {
-            ItemsSource = targets,
-            DisplayMemberPath = "Title",
+            ItemsSource = targets.Select(c => new ForwardTargetItem(c, Ui.Image(c.AvatarPath))).ToArray(),
             SelectionMode = ListViewSelectionMode.Single,
             MaxHeight = 380,
         };
+        picker.ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                <Grid Padding="4,6" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <PersonPicture Width="34" Height="34" VerticalAlignment="Center"
+                                   DisplayName="{Binding Title}"
+                                   ProfilePicture="{Binding Avatar}" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding ServiceLabel}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+            </DataTemplate>
+            """);
         var dialog = new ContentDialog
         {
             Title = l["forwardTo"],
-            Content = picker,
             PrimaryButtonText = l["forward"],
             CloseButtonText = l["cancel"],
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
         };
         var search=new TextBox{PlaceholderText=l["search"]};
-        search.TextChanged+=(_,_)=>picker.ItemsSource=targets.Where(chat=>chat.Title.Contains(search.Text,StringComparison.CurrentCultureIgnoreCase)).ToArray();
-        var panel=new StackPanel{Spacing=12,MinWidth=280};panel.Children.Add(search);panel.Children.Add(picker);dialog.Content=panel;
+        search.TextChanged+=(_,_)=>picker.ItemsSource=targets
+            .Where(chat=>chat.Title.Contains(search.Text,StringComparison.CurrentCultureIgnoreCase))
+            .Select(c => new ForwardTargetItem(c, Ui.Image(c.AvatarPath)))
+            .ToArray();
+        var panel=new StackPanel{Spacing=12,MinWidth=340};panel.Children.Add(search);panel.Children.Add(picker);dialog.Content=panel;
         dialog.IsPrimaryButtonEnabled=false;
-        picker.SelectionChanged+=(_,_)=>dialog.IsPrimaryButtonEnabled=picker.SelectedItem is ChatSummary;
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || picker.SelectedItem is not ChatSummary target) return;
+        picker.SelectionChanged+=(_,_)=>dialog.IsPrimaryButtonEnabled=picker.SelectedItem is ForwardTargetItem;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || picker.SelectedItem is not ForwardTargetItem target) return;
         ExitSelectMode();
-        try{await _viewModel.ForwardMessagesAsync(target, selected);}
+        try{await _viewModel.ForwardMessagesAsync(target.Chat, selected);}
         catch(Exception error){await ShowSendErrorAsync(error.Message);}
     }
 
@@ -1420,7 +2148,24 @@ public sealed partial class ShellPage : Page
         if (_viewModel is null) return;
         var selected = SelectedMessages();
         ExitSelectMode();
-        if (selected.Count > 0) await _viewModel.HideMessagesAsync(selected);
+        if (selected.Count > 0) await HideMessagesWithUndoAsync(selected);
+    }
+
+    private async Task HideMessagesWithUndoAsync(IReadOnlyList<Message> messages)
+    {
+        if (_viewModel is null) return;
+        var hideable = messages.Where(m => !m.IsSeparator && !m.IsPending).ToArray();
+        if (hideable.Length == 0) return;
+        var serverKeys = hideable.Select(m => m.ServerKey).ToArray();
+        await _viewModel.HideMessagesAsync(hideable);
+        var l = AppServices.Current.Localization;
+        var label = hideable.Length == 1
+            ? l["messageHidden"]
+            : string.Format(l["messagesHiddenCount"], hideable.Length);
+        ShowUndoFlyout(label, MessageList, async () =>
+        {
+            if (_viewModel is not null) await _viewModel.RestoreHiddenMessagesAsync(serverKeys);
+        });
     }
 
     // The realtime loop reports fixed English status words; translate them for display.
@@ -1465,3 +2210,59 @@ public sealed partial class ShellPage : Page
 }
 
 public sealed record ShellNavigationContext(ShellPage Host, ChatSummary? Chat = null, string Section = "general");
+
+public sealed record SearchSuggestionItem(string DisplayLabel, string? Subtitle, ChatSummary Chat, Message? Message)
+{
+    public Visibility SubtitleVisibility => string.IsNullOrWhiteSpace(Subtitle) ? Visibility.Collapsed : Visibility.Visible;
+}
+
+public sealed record ConversationSearchResultItem(string MessageId, string Body, string Meta);
+
+public sealed record ForwardTargetItem(ChatSummary Chat, ImageSource? Avatar)
+{
+    public string Title => Chat.Title;
+    public string ServiceLabel => Chat.ServiceLabel;
+}
+
+public sealed class StagedAttachmentItem(string id, string filePath, string fileName, long size, bool isTemp) : INotifyPropertyChanged
+{
+    private ImageSource? _thumbnail;
+
+    public string Id { get; } = id;
+    public string FilePath { get; } = filePath;
+    public string FileName { get; } = fileName;
+    public long Size { get; } = size;
+    public bool IsTemp { get; } = isTemp;
+    public bool IsImage => ImageExts.Contains(Path.GetExtension(FileName));
+    public bool IsVideo => VideoExts.Contains(Path.GetExtension(FileName));
+    public string Badge
+    {
+        get
+        {
+            if (IsVideo) return "VIDEO";
+            var ext = Path.GetExtension(FileName).TrimStart('.').Trim().ToUpperInvariant();
+            if (ext.Length == 0) return "FILE";
+            return ext.Length > 5 ? ext[..5] : ext;
+        }
+    }
+    public string SizeText => Attachment.FormatCompactBytes(Size);
+    public ImageSource? Thumbnail
+    {
+        get => _thumbnail;
+        set
+        {
+            _thumbnail = value;
+            PropertyChanged?.Invoke(this, new(nameof(Thumbnail)));
+            PropertyChanged?.Invoke(this, new(nameof(ThumbnailVisibility)));
+            PropertyChanged?.Invoke(this, new(nameof(BadgeVisibility)));
+        }
+    }
+    public Visibility ThumbnailVisibility => _thumbnail is not null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BadgeVisibility => _thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp" };
+    private static readonly HashSet<string> VideoExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".mov", ".mp4", ".m4v", ".3gp", ".avi", ".mkv", ".webm" };
+}

@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../platform/linux_desktop.dart';
+import 'glass_theme_widgets.dart';
+import 'miuix_theme_widgets.dart';
 
 /// Shared Material dialog surface for confirmation, notices and input.
 class AppDialog extends StatelessWidget {
@@ -24,26 +28,190 @@ class AppDialog extends StatelessWidget {
   final bool destructive;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    constraints: const BoxConstraints(maxWidth: 480),
-    scrollable: true,
-    icon: icon == null
-        ? null
-        : Align(alignment: AlignmentDirectional.centerStart, child: icon),
-    title: Align(alignment: AlignmentDirectional.centerStart, child: title),
-    content: content,
-    contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-    actionsPadding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-    actions: [
-      AppDialogActions(
-        confirmLabel: confirmLabel,
-        onConfirm: onConfirm,
-        cancelLabel: cancelLabel,
-        onCancel: onCancel,
-        destructive: destructive,
-      ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    if (maybeIsMiuixTheme(context, listen: true)) {
+      final miuix = MiuixTheme.of(context);
+      final colors = miuix.colors;
+      final narrow = MediaQuery.sizeOf(context).width < 360;
+      final largeText = MediaQuery.textScalerOf(context).scale(14) > 20;
+      final confirmColors = destructive
+          ? MiuixButtonColors(
+              color: colors.error,
+              disabledColor: colors.disabledPrimaryButton,
+              contentColor: colors.onError,
+              disabledContentColor: colors.disabledOnPrimaryButton,
+            )
+          : MiuixButtonDefaults.buttonColorsPrimary(context);
+      final primaryBtn = MiuixButton(
+        onPressed: onConfirm,
+        colors: confirmColors,
+        minHeight: 48,
+        child: Text(confirmLabel, textAlign: TextAlign.center),
+      );
+      final secondaryBtn = cancelLabel == null
+          ? null
+          : MiuixButton(
+              onPressed: onCancel ?? () => Navigator.of(context).maybePop(),
+              colors: MiuixButtonDefaults.buttonColors(context),
+              minHeight: 48,
+              child: Text(cancelLabel!, textAlign: TextAlign.center),
+            );
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: EdgeInsets.symmetric(
+          horizontal: MiuixDialogDefaults.outsideMargin.width,
+          vertical: MiuixDialogDefaults.outsideMargin.height,
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: MiuixDialogDefaults.maxWidth,
+          ),
+          child: Material(
+            color: colors.background,
+            shape: const MiuixSquircleBorder(
+              cornerRadius: MiuixDialogDefaults.cornerRadius,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: MiuixDialogDefaults.insideMargin.width,
+                vertical: MiuixDialogDefaults.insideMargin.height,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (icon != null) ...[
+                    Center(child: icon!),
+                    const SizedBox(height: 12),
+                  ],
+                  DefaultTextStyle.merge(
+                    style: miuix.textStyles.title4.copyWith(
+                      color: colors.onBackground,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    textAlign: TextAlign.center,
+                    child: title,
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: DefaultTextStyle.merge(
+                        style: miuix.textStyles.body1.copyWith(
+                          color: colors.onBackgroundVariant,
+                        ),
+                        child: content,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  if (secondaryBtn == null)
+                    primaryBtn
+                  else if (narrow || largeText)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        secondaryBtn,
+                        const SizedBox(height: 10),
+                        primaryBtn,
+                      ],
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(child: secondaryBtn),
+                        const SizedBox(width: 12),
+                        Expanded(child: primaryBtn),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (maybeIsGlassTheme(context, listen: true)) {
+      final titleText = title is Text ? (title as Text).data : null;
+      final messageText =
+          icon == null && content is Text ? (content as Text).data : null;
+      final customContent = (titleText != null && messageText != null)
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (icon != null) ...[
+                  Center(child: icon!),
+                  const SizedBox(height: 10),
+                ],
+                if (titleText == null) ...[
+                  DefaultTextStyle.merge(
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                    textAlign: TextAlign.center,
+                    child: title,
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (messageText == null)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * 0.52,
+                    ),
+                    child: SingleChildScrollView(child: content),
+                  ),
+              ],
+            );
+      return GlassDialog(
+        title: titleText,
+        message: messageText,
+        quality: maybeGlassQuality(context, listen: true),
+        content: customContent == null
+            ? null
+            : Material(
+                type: MaterialType.transparency,
+                child: customContent,
+              ),
+        actions: [
+          if (cancelLabel != null)
+            GlassDialogAction(
+              label: cancelLabel!,
+              onPressed: onCancel ?? () => Navigator.of(context).maybePop(),
+            ),
+          GlassDialogAction(
+            label: confirmLabel,
+            isPrimary: !destructive,
+            isDestructive: destructive,
+            onPressed: onConfirm,
+          ),
+        ],
+      );
+    }
+    return AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 480),
+      scrollable: true,
+      icon: icon == null
+          ? null
+          : Align(alignment: AlignmentDirectional.centerStart, child: icon),
+      title: Align(alignment: AlignmentDirectional.centerStart, child: title),
+      content: content,
+      contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+      actions: [
+        AppDialogActions(
+          confirmLabel: confirmLabel,
+          onConfirm: onConfirm,
+          cancelLabel: cancelLabel,
+          onCancel: onCancel,
+          destructive: destructive,
+        ),
+      ],
+    );
+  }
 }
 
 /// The secondary action precedes the primary action; destructive actions use
@@ -156,6 +324,84 @@ Future<T?> showAppBottomSheet<T>({
                 child: Builder(builder: builder),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+  if (maybeIsMiuixTheme(context)) {
+    return showModalBottomSheet<T>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      isScrollControlled: isScrollControlled,
+      useSafeArea: true,
+      showDragHandle: false,
+      builder: (sheetContext) {
+        final colors = MiuixTheme.of(sheetContext).colors;
+        return Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: MiuixBottomSheetDefaults.maxWidth,
+            ),
+            child: Material(
+              color: colors.background,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(MiuixBottomSheetDefaults.cornerRadius),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: colors.onSurfaceVariantSummary.withValues(
+                            alpha: 0.24,
+                          ),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      fit: FlexFit.loose,
+                      child: Builder(builder: builder),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+  if (maybeIsGlassTheme(context)) {
+    return GlassModalSheet.show<T>(
+      context: context,
+      detents: isScrollControlled
+          ? const {GlassSheetDetent.medium, GlassSheetDetent.large}
+          : const {GlassSheetDetent.fitted},
+      showDragIndicator: true,
+      builder: (sheetContext) => InheritedGlassSurfaceStyle(
+        surfaceStyle: GlassSurfaceStyle.solid,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Builder(builder: builder),
+            ),
           ),
         ),
       ),

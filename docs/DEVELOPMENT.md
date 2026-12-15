@@ -1,6 +1,6 @@
 # 开发、测试与发布
 
-下面命令从仓库根目录开始。CI 与发布元数据阶段使用 `scripts/check-versions.py` 核对 Go、Flutter、设备版本标签、Xcode、DMG 脚本和 Windows 的版本一致性，并核对 Flutter/Xcode build number。版本以各组件版本文件为准；目前为 0.97.1，Flutter build number 为 98。改版本时保留历史版本比较测试中的旧样本。
+下面命令从仓库根目录开始。CI 与发布元数据阶段使用 `scripts/check-versions.py` 核对 Go、Flutter、设备版本标签、Xcode、DMG 脚本和 Windows 的版本一致性，并核对 Flutter/Xcode build number。版本以各组件版本文件为准；目前为 0.99.9，Flutter build number 为 107。改版本时保留历史版本比较测试中的旧样本。
 
 ## 本地开发
 
@@ -66,7 +66,7 @@ cd MicaGoServer/micago-mac-companion
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 APPLE_TEAM_ID="TEAMID" \
 NOTARIZE=1 NOTARY_KEYCHAIN_PROFILE="micaGO-notary" \
-VERSION=0.97.1 scripts/package-dmg.sh
+VERSION=0.99.9 scripts/package-dmg.sh
 ```
 
 公证凭据预先由 `notarytool store-credentials` 放入钥匙串；不要把密码和私钥写进文档或 shell 历史。Sparkle EdDSA 私钥也由发布环境安全提供。
@@ -81,7 +81,7 @@ Sparkle 是唯一更新引擎。发布前用签名旧版到新版做更新检查
 
 ## Android、Linux 与 Windows 发布
 
-Android release 构建使用有效的 release keystore；密钥由发布环境提供。输出为 `MicaGoFlutterClient/build/app/outputs/flutter-apk/app-release.apk`。Linux 在 Linux 环境构建并打包产物，不用 macOS 的构建结果代替。
+Android release 构建使用有效的 release keystore；密钥由发布环境提供。发布包按 ABI 拆分输出 `app-arm64-v8a-release.apk` 与 `app-armeabi-v7a-release.apk`（`flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --split-debug-info=build/app/outputs/symbols`），跳过 `x86_64` 并剔除桌面专用 `libsqlite3.so`。Linux 在 Linux 环境构建并打包产物，不用 macOS 的构建结果代替。
 
 Windows ZIP 使用已有脚本，安装器包装同一份 ZIP 内容：
 
@@ -104,7 +104,7 @@ Mac 包在本地签名公证，上传同一轮生成的 DMG 和 `appcast.xml` �
 
 Mac 正式 Release 公开后，更新 [Homebrew cask](../Casks/micago.rb) 的版本和公开 DMG 的 SHA-256，再用 `brew fetch --cask cinmou/micago/micago` 检查下载和校验。先按安装文档添加 tap 和信任该 cask。tap 直接使用本仓库的默认分支。
 
-Release 标题沿用 `micaGO v<version> Muscovite`，Git 标签使用 `v<version>`。附件统一使用 `micaGO-<version>-<平台>.<扩展名>`，平台名为 Mac、Android、Windows 或 Linux。Release note 用英文，按上版的平台结构描述实际变化，重点写用户可见功能、修复和限制。不要照搬历史 beta 文案或把自动检查写成实机验收。
+Release 标题沿用 `micaGO v<version> Muscovite`，Git 标签使用 `v<version>`。附件统一使用 `micaGO-<version>-<平台>.<扩展名>`（Android 按 ABI 为 `micaGO-<version>-Android-arm64-v8a.apk` 与 `micaGO-<version>-Android-armeabi-v7a.apk`，客户端更新器会按设备 ABI 自动选择），平台名为 Mac、Android、Windows 或 Linux。Release note 用英文，按上版的平台结构描述实际变化，重点写用户可见功能、修复和限制。不要照搬历史 beta 文案或把自动检查写成实机验收。
 
 ## 维护文档
 

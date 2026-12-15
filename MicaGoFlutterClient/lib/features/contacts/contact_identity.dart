@@ -32,6 +32,7 @@ class ContactIdentity {
   final List<String> phones;
   final List<String> emails;
   final String? avatarFile;
+  final String? avatarHash;
 
   const ContactIdentity({
     required this.id,
@@ -39,6 +40,7 @@ class ContactIdentity {
     this.phones = const [],
     this.emails = const [],
     this.avatarFile,
+    this.avatarHash,
   });
 }
 

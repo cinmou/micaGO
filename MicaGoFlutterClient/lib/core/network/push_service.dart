@@ -108,6 +108,8 @@ class PushService {
 
   /// 'unifiedpush', 'fcm', 'off', or null while nothing is registered.
   String? transportInUse;
+  String? _activeDistributor;
+  int _upGeneration = 0;
   bool _localReady = false;
   bool get localReady => _localReady;
   String? token;
@@ -139,6 +141,10 @@ class PushService {
     if (available) {
       // Push already running: just make sure the latest token is registered.
       if (transportInUse == 'unifiedpush') {
+        if (token == null || token!.isEmpty) {
+          final saved = await app.store.readValue(unifiedPushTokenKey);
+          if (saved != null && saved.isNotEmpty) token = saved;
+        }
         await _registerUnifiedPushToken();
       } else {
         await _registerToken();
@@ -256,16 +262,25 @@ class PushService {
     if (cfg['configured'] != true || vapid.isEmpty) return false;
     if (_disposed || !app.hasProfile) return false;
 
+    final gen = ++_upGeneration;
+    final distributor = transport.substring(3);
+    _activeDistributor = distributor;
     transportInUse = 'unifiedpush';
     UnifiedPushBridge.onEndpoint = (t) {
-      if (_disposed || !app.hasProfile || transportInUse != 'unifiedpush') {
+      if (_disposed ||
+          !app.hasProfile ||
+          transportInUse != 'unifiedpush' ||
+          gen != _upGeneration) {
         return;
       }
       token = t;
       unawaited(_registerUnifiedPushToken());
     };
     UnifiedPushBridge.onUnregistered = () {
-      if (_disposed || !app.hasProfile || transportInUse != 'unifiedpush') {
+      if (_disposed ||
+          !app.hasProfile ||
+          transportInUse != 'unifiedpush' ||
+          gen != _upGeneration) {
         return;
       }
       token = null;
@@ -278,7 +293,10 @@ class PushService {
       );
     };
     UnifiedPushBridge.onForegroundMessage = (data) {
-      if (_disposed || !app.hasProfile || transportInUse != 'unifiedpush') {
+      if (_disposed ||
+          !app.hasProfile ||
+          transportInUse != 'unifiedpush' ||
+          gen != _upGeneration) {
         return false;
       }
       app.noteNotificationSource('UnifiedPush');
@@ -300,10 +318,13 @@ class PushService {
     }
     final ok = await registerUnifiedPush(
       vapidPublicKey: vapid,
-      distributor: transport.substring(3),
+      distributor: distributor,
     );
     if (!ok) {
-      transportInUse = null;
+      if (gen == _upGeneration) {
+        transportInUse = null;
+        _activeDistributor = null;
+      }
       debugPrint('PushService: no UnifiedPush distributor available');
       return false;
     }
@@ -328,6 +349,11 @@ class PushService {
     // Let any ongoing startup settle before tearing down its subscriptions.
     await start();
     if (_disposed) return;
+    final nextTransport =
+        (await app.store.readValue(pushTransportKey))?.trim() ?? 'fcm';
+    final nextDistributor = nextTransport.startsWith('up:')
+        ? nextTransport.substring(3)
+        : null;
     await _tokenSubscription?.cancel();
     await _messageSubscription?.cancel();
     await _tapSubscription?.cancel();
@@ -335,20 +361,36 @@ class PushService {
     _messageSubscription = null;
     _tapSubscription = null;
     final wasUnifiedPush = transportInUse == 'unifiedpush';
+    final switchingAwayFromDistributor =
+        wasUnifiedPush &&
+        (_activeDistributor == null || _activeDistributor != nextDistributor);
+    _upGeneration++;
     transportInUse = null;
+    _activeDistributor = null;
     UnifiedPushBridge.onEndpoint = null;
     UnifiedPushBridge.onUnregistered = null;
     UnifiedPushBridge.onForegroundMessage = null;
-    if (wasUnifiedPush) await unregisterUnifiedPush();
-    await app.store.deleteValue(unifiedPushTokenKey);
-    token = null;
+    if (switchingAwayFromDistributor) {
+      // Suppress the old distributor's asynchronous UNREGISTERED broadcast so
+      // it cannot wipe the newly selected distributor's endpoint/registration.
+      UnifiedPushBridge.suppressUnregisteredUntil = DateTime.now().add(
+        const Duration(seconds: 4),
+      );
+      await unregisterUnifiedPush();
+      await app.store.deleteValue(unifiedPushTokenKey);
+      token = null;
+    } else if (!nextTransport.startsWith('up:')) {
+      await app.store.deleteValue(unifiedPushTokenKey);
+      token = null;
+    }
     available = false;
-    transportInUse = null;
-    await app.updatePushRegistration(
-      provider: 'none',
-      token: null,
-      enabled: false,
-    );
+    if (nextTransport == 'off' || switchingAwayFromDistributor) {
+      await app.updatePushRegistration(
+        provider: 'none',
+        token: null,
+        enabled: false,
+      );
+    }
     await start();
   }
 
@@ -443,6 +485,7 @@ class PushService {
             replyLabel: MicaLocalizations.current.t('notif.reply'),
             replyHint: MicaLocalizations.current.t('common.message'),
             readLabel: MicaLocalizations.current.t('notif.markRead'),
+            replyChoices: _localizedQuickReplies(MicaLocalizations.current),
             messageGuid: messageGuid,
             senderName: senderName,
             senderKey: senderKey,
@@ -665,10 +708,15 @@ Future<void> showPushNotificationData(Map<String, dynamic> data) async {
       ? notificationConversationTitle(data)
       : sender;
   final testAvatar = isTestContactPush(data) ? androidTestContactAvatar : null;
+  final strings = MicaLocalizations.current;
   await showMessageNotification(
     plugin,
     chatGuid: chatGuid,
     deviceId: profile.deviceId,
+    replyLabel: strings.t('notif.reply'),
+    replyHint: strings.t('common.message'),
+    readLabel: strings.t('notif.markRead'),
+    replyChoices: _localizedQuickReplies(strings),
     messageGuid: (data['messageGuid'] as String?) ?? '',
     senderName: sender,
     senderKey: data['handle'] as String? ?? sender,
@@ -682,6 +730,13 @@ Future<void> showPushNotificationData(Map<String, dynamic> data) async {
     timestampMs: notificationTimestampMs(data),
   );
 }
+
+List<String> _localizedQuickReplies(MicaLocalizations strings) => <String>[
+  strings.t('notif.quickReply1'),
+  strings.t('notif.quickReply2'),
+  strings.t('notif.quickReply3'),
+  strings.t('notif.quickReply4'),
+];
 
 /// C30: top-level handler for a notification action triggered while the app is
 /// backgrounded/killed (runs in a background isolate). Handles the inline reply

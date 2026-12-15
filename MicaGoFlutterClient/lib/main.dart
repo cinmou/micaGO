@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app/mica_go_app.dart';
 import 'app/linux_window_host.dart';
@@ -19,6 +20,9 @@ import 'features/settings/message_display_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!isLinuxDesktop) {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+  }
   registerMicaGoFirebaseBackgroundHandler();
   // UnifiedPush delivers killed-app pushes by starting this entrypoint in a
   // headless engine, so its callbacks must exist before anything else.
@@ -77,6 +81,16 @@ Future<void> main() async {
   controller.contactIdResolver = contacts.contactIdFor;
   // C32: and show the contact's avatar in the notification when available.
   controller.contactAvatarResolver = contacts.thumbnailForHandle;
+  contacts.serverContactsFetcher = ({int? since}) async =>
+      controller.api?.getContacts(since: since);
+  contacts.avatarFetcher = (hash) async =>
+      controller.api?.getContactAvatarBytes(hash);
+  controller.onServerContactsSyncRequested = () => contacts.syncFromServer();
+  controller.onServerContactsClearRequested = () =>
+      contacts.clearServerContacts();
+  if (controller.api != null) {
+    unawaited(contacts.syncFromServer().catchError((Object _) {}));
+  }
 
   // C77: one global observer that keeps IME focus/insets honest across
   // lock/unlock (see keyboard_insets.dart).

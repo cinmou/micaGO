@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_controller.dart';
@@ -15,8 +17,11 @@ import '../../core/network/unified_push.dart';
 import '../../core/platform/incoming_share_service.dart';
 import '../../core/theme_controller.dart';
 import '../../core/ui/top_banner.dart';
+import '../../core/ui/update_dialog.dart';
 import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/miuix_theme_widgets.dart';
 import '../../core/ui/keyboard_insets.dart';
+import '../chats/chat_list_screen.dart';
 import '../chats/chats_pane.dart';
 import '../chats/avatar.dart';
 import '../settings/settings_screen.dart';
@@ -42,7 +47,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Timer? _foregroundAlertTimer;
   Timer? _pushRetryTimer;
   final ValueNotifier<int> _searchRequests = ValueNotifier<int>(0);
+  final ChatSelectionNotifier _chatSelectionBar = ChatSelectionNotifier();
+  final MiuixExitUntilCollapsedScrollBehavior _miuixScrollBehavior =
+      miuixScrollBehavior();
   bool _viewFocused = true;
+  String? _bannerPromptedVersion;
   static const double _tabletBreakpoint = 840;
 
   @override
@@ -56,29 +65,94 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _app = app;
       unawaited(app.connectForeground(reason: 'startup'));
       app.refreshServerUrls().catchError((_) {});
-      // C22: start the optional FCM wake path (no-op without Firebase config).
+      // C22: start the optional FCM/UnifiedPush wake path.
       _push = PushService(app);
-      UnifiedPushBridge.restart = _push!.restart;
+      UnifiedPushBridge.restart = _restartPushService;
       unawaited(_push!.start());
-      _pushRetryTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-        final push = _push;
-        if (push == null ||
-            push.available ||
-            push.transportInUse == 'off' ||
-            (isLinuxDesktop && push.localReady)) {
-          _pushRetryTimer?.cancel();
-          _pushRetryTimer = null;
-          return;
-        }
-        unawaited(push.start());
-      });
+      _ensurePushRetryTimer();
+      app.connectionHealthy.addListener(_onConnectionHealthChanged);
       // A notification tap routes here: jump to the Chats tab so the chat opens.
       app.pendingOpenChat.addListener(_onOpenChatRequested);
+      app.addListener(_onAppStateChanged);
       _foregroundAlertSub = app.foregroundMessageAlerts.listen(
         _onForegroundMessageAlert,
       );
       IncomingShareService.latest.addListener(_onIncomingShare);
       unawaited(IncomingShareService.start());
+      _maybeShowUpdateBanner(app);
+    });
+  }
+
+  void _ensurePushRetryTimer() {
+    if (_pushRetryTimer != null) return;
+    _pushRetryTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      final push = _push;
+      if (push == null ||
+          push.available ||
+          push.transportInUse == 'off' ||
+          (isLinuxDesktop && push.localReady)) {
+        _pushRetryTimer?.cancel();
+        _pushRetryTimer = null;
+        return;
+      }
+      unawaited(push.start());
+    });
+  }
+
+  Future<void> _restartPushService() async {
+    final push = _push;
+    if (push == null) return;
+    await push.restart();
+    if (!mounted) return;
+    if (!push.available &&
+        push.transportInUse != 'off' &&
+        !(isLinuxDesktop && push.localReady)) {
+      _ensurePushRetryTimer();
+    }
+  }
+
+  void _onConnectionHealthChanged() {
+    final app = _app;
+    final push = _push;
+    if (!mounted || app == null || push == null) return;
+    if (!app.connectionHealthy.value) return;
+    if (push.transportInUse == 'off') return;
+    unawaited(push.start());
+    if (!push.available && !(isLinuxDesktop && push.localReady)) {
+      _ensurePushRetryTimer();
+    }
+  }
+
+  void _onAppStateChanged() {
+    final app = _app;
+    if (!mounted || app == null) return;
+    _maybeShowUpdateBanner(app);
+  }
+
+  void _maybeShowUpdateBanner(AppController app) {
+    if (!mounted || !app.shouldShowUpdateBanner) return;
+    final latest = app.latestUpdateCheck?.latestVersion;
+    if (latest == null || latest.isEmpty || _bannerPromptedVersion == latest) {
+      return;
+    }
+    _bannerPromptedVersion = latest;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !app.shouldShowUpdateBanner) return;
+      final strings = MicaLocalizations.of(context);
+      app.dismissUpdateBannerForSession();
+      unawaited(
+        TopBanner.show(
+          context,
+          strings.t('settings.updateBanner').replaceAll('{version}', latest),
+          duration: const Duration(seconds: 7),
+          actionLabel: strings.t('settings.updateView'),
+          onAction: () async {
+            TopBanner.dismiss();
+            if (!mounted) return;
+            await showAppUpdateDialog(context, app);
+          },
+        ),
+      );
     });
   }
 
@@ -186,7 +260,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    if (UnifiedPushBridge.restart == _restartPushService) {
+      UnifiedPushBridge.restart = null;
+    }
     _push?.dispose();
+    _app?.connectionHealthy.removeListener(_onConnectionHealthChanged);
+    _app?.removeListener(_onAppStateChanged);
     _app?.pendingOpenChat.removeListener(_onOpenChatRequested);
     unawaited(_foregroundAlertSub?.cancel());
     _dismissForegroundAlert();
@@ -194,6 +273,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     IncomingShareService.latest.removeListener(_onIncomingShare);
     WidgetsBinding.instance.removeObserver(this);
     _searchRequests.dispose();
+    _chatSelectionBar.dispose();
     super.dispose();
   }
 
@@ -216,16 +296,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final strings = MicaLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tablet = MediaQuery.sizeOf(context).width >= _tabletBreakpoint;
+    final hasUpdateBadge = context.select<AppController, bool>(
+      (a) => a.hasUnignoredUpdate,
+    );
     final theme = context.watch<ThemeController>();
     final glass = theme.useLiquidGlass;
-    final neutralSurfaces = theme.useBlackWhite || theme.useLinuxTheme;
+    final miuix = theme.useMiuix && !theme.useLinuxTheme;
+    final neutralSurfaces = theme.useBlackWhite || theme.useLinuxTheme || miuix;
     final headerBg = glass
         ? liquidGlassHeaderColor(context)
         : neutralSurfaces
         ? scheme.surface
         : _homeAccent1_100(scheme);
     final pageBg = glass
-        ? liquidGlassPageColor(context)
+        ? liquidGlassChatCanvasColor(context)
         : neutralSurfaces
         ? scheme.surface
         : _homeAccent1_50(scheme);
@@ -234,47 +318,146 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         : BoxDecoration(color: pageBg);
     final chats = ChatsPane(
       searchRequests: _searchRequests,
+      selectionBar: _chatSelectionBar,
       onSearchRequested: () => _searchRequests.value++,
       onOpenSettings: _openSettings,
     );
     final content = KeyboardInsetGuard(
-      child: Scaffold(
-        resizeToAvoidBottomInset: false,
-        backgroundColor: pageBg,
-        appBar: tablet
-            ? null
-            : AppBar(
-                centerTitle: true,
-                backgroundColor: headerBg,
-                surfaceTintColor: Colors.transparent,
-                leading: IconButton(
-                  tooltip: MicaLocalizations.of(context).t('chat.search'),
-                  icon: const Icon(Icons.search),
-                  onPressed: () => _searchRequests.value++,
+      child: ValueListenableBuilder<ChatSelectionBarState?>(
+        valueListenable: _chatSelectionBar,
+        builder: (context, selection, _) {
+          final effectiveHeaderBg = selection != null
+              ? (miuix ? scheme.surface : scheme.surfaceContainerHigh)
+              : headerBg;
+          if (!tablet && glass) {
+            return MicaGlassScaffold(
+              resizeToAvoidBottomInset: false,
+              backgroundColor: pageBg,
+              appBar: selection != null
+                  ? ChatSelectionBar(
+                      state: selection,
+                      backgroundColor: effectiveHeaderBg,
+                      asAppBar: true,
+                      glass: true,
+                      miuix: false,
+                    )
+                  : buildMicaGlassAppBar(
+                      leading: MicaGlassNavButton(
+                        tooltip: MicaLocalizations.of(context).t('chat.search'),
+                        icon: const Icon(CupertinoIcons.search),
+                        onPressed: () => _searchRequests.value++,
+                      ),
+                      title: Text(
+                        'micaGO',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      actions: [
+                        MicaGlassNavButton(
+                          tooltip: strings.t('nav.settings'),
+                          icon: const Icon(CupertinoIcons.settings),
+                          showBadge: hasUpdateBadge,
+                          onPressed: _openSettings,
+                        ),
+                      ],
+                    ),
+              body: SafeArea(top: false, bottom: false, child: chats),
+            );
+          }
+          if (!tablet && miuix) {
+            return MicaMiuixScaffold(
+              containerColor: MiuixTheme.of(context).colors.surface,
+              topBar: selection != null
+                  ? ChatSelectionBar(
+                      state: selection,
+                      backgroundColor: effectiveHeaderBg,
+                      asAppBar: true,
+                      glass: false,
+                      miuix: true,
+                    )
+                  : MiuixTopAppBar(
+                      title: 'micaGO',
+                      scrollBehavior: _miuixScrollBehavior,
+                      blurred: true,
+                      actions: [
+                        MicaMiuixIconButton(
+                          tooltip: MicaLocalizations.of(
+                            context,
+                          ).t('chat.search'),
+                          icon: const Icon(Icons.search_rounded),
+                          onPressed: () => _searchRequests.value++,
+                        ),
+                        MicaMiuixIconButton(
+                          tooltip: strings.t('nav.settings'),
+                          icon: const Icon(Icons.settings_outlined),
+                          showBadge: hasUpdateBadge,
+                          onPressed: _openSettings,
+                        ),
+                      ],
+                    ),
+              content: (contentPadding) => MiuixScrollBehaviorListener(
+                behavior: _miuixScrollBehavior,
+                child: Padding(
+                  padding: EdgeInsets.only(top: contentPadding.top),
+                  child: chats,
                 ),
-                title: const Text('micaGO'),
-                actions: [
-                  IconButton(
-                    tooltip: strings.t('nav.settings'),
-                    icon: const Icon(Icons.settings_outlined),
-                    onPressed: _openSettings,
-                  ),
-                ],
               ),
-        body: tablet
-            ? SafeArea(bottom: false, child: chats)
-            : DecoratedBox(
-                decoration: BoxDecoration(color: headerBg),
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(24),
+            );
+          }
+          return Scaffold(
+            resizeToAvoidBottomInset: false,
+            backgroundColor: pageBg,
+            appBar: tablet
+                ? null
+                : selection != null
+                ? ChatSelectionBar(
+                    state: selection,
+                    backgroundColor: effectiveHeaderBg,
+                    asAppBar: true,
+                    glass: false,
+                    miuix: false,
+                  )
+                : AppBar(
+                    centerTitle: true,
+                    backgroundColor: headerBg,
+                    surfaceTintColor: Colors.transparent,
+                    leading: IconButton(
+                      tooltip: MicaLocalizations.of(context).t('chat.search'),
+                      icon: const Icon(Icons.search),
+                      onPressed: () => _searchRequests.value++,
+                    ),
+                    title: const Text('micaGO'),
+                    actions: [
+                      IconButton(
+                        tooltip: strings.t('nav.settings'),
+                        icon: Badge(
+                          isLabelVisible: hasUpdateBadge,
+                          child: const Icon(Icons.settings_outlined),
+                        ),
+                        onPressed: _openSettings,
+                      ),
+                    ],
                   ),
-                  child: DecoratedBox(
-                    decoration: pageDecoration,
-                    child: SafeArea(top: false, bottom: false, child: chats),
+            body: tablet
+                ? SafeArea(bottom: false, child: chats)
+                : DecoratedBox(
+                    decoration: BoxDecoration(color: effectiveHeaderBg),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(24),
+                      ),
+                      child: DecoratedBox(
+                        decoration: pageDecoration,
+                        child: SafeArea(
+                          top: false,
+                          bottom: false,
+                          child: chats,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
+          );
+        },
       ),
     );
     if (!isLinuxDesktop) return content;

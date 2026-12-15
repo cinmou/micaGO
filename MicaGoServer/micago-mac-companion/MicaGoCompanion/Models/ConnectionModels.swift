@@ -51,6 +51,7 @@ struct ConnectionEndpoint: Codable, Identifiable, Hashable {
     var wsUrl: String
     var reachable: Reachability
     var hidden: Bool? = nil
+    var vpn: Bool? = nil
 
     var id: String { baseUrl }
 }
@@ -82,4 +83,11 @@ struct PublicURLCheckResult: Codable {
     var status: Int
     var baseUrl: String
     var message: String
+}
+
+struct WebUIConfig: Codable, Equatable {
+    var enabled: Bool
+    var hasPassword: Bool
+    var activeSessions: Int
+    var updatedAt: Int64
 }

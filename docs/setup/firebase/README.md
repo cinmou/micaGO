@@ -1,6 +1,6 @@
 # Android 推送设置：Firebase / FCM
 
-FCM 是可选功能，使用你自己的 Firebase 项目。先完成正常配对和聊天收发，再配置推送。Windows 不需要 FCM。
+FCM 是可选功能，使用你自己的 Firebase 项目。如果你不想自建 Firebase，也可以优先使用 [UnifiedPush](../../features/notifications.md#unifiedpush)（如 ntfy 或 Google Play 内置分发器）。先完成正常配对和聊天收发，再配置推送。Windows 与 Linux 桌面端通过实时连接接收通知，不需要 FCM。
 
 ## 准备两个文件
 

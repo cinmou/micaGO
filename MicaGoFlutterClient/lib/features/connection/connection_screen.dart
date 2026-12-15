@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../app/router.dart';
-import '../settings/backup_restore_ui.dart';
 import '../../core/app_controller.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../pairing/pairing_payload.dart';
@@ -98,18 +97,6 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                     onPressed: _pasteConnectionJson,
                     icon: const Icon(Icons.content_paste),
                     label: Text(strings.t('pair.pasteJson')),
-                  ),
-                  const SizedBox(height: 12),
-                  // Settings restore preserves this install's device credentials.
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final ok = await importSettingsBackup(context);
-                      if (ok && context.mounted && _app.profile != null) {
-                        context.go(Routes.home);
-                      }
-                    },
-                    icon: const Icon(Icons.restore),
-                    label: Text(strings.t('settings.importBackup')),
                   ),
                   if (_pasteError != null) ...[
                     const SizedBox(height: 12),

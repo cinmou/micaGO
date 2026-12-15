@@ -9,10 +9,11 @@ import 'package:confetti/confetti.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -27,6 +28,7 @@ import 'realtime_event_helpers.dart' as rt;
 import '../../core/theme_controller.dart';
 import '../../core/storage/media_cache.dart';
 import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/miuix_theme_widgets.dart';
 import '../../core/ui/keyboard_insets.dart';
 import '../../core/ui/top_banner.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -40,6 +42,7 @@ import 'avatar.dart';
 import 'avatar_crop_screen.dart';
 import 'chat_service.dart';
 import '../settings/message_display_controller.dart';
+import 'emoji_catalog.dart';
 import 'emoji_text.dart';
 import 'image_input_helpers.dart';
 import 'message_debug_sheet.dart';
@@ -136,6 +139,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   // timestamp reveal, just mirrored.
   bool _selectMode = false;
   final Set<String> _selectedGuids = {};
+  AttachmentModel? _selectedSingleAttachment;
   late final AnimationController _selectModeController;
 
   // C47: the open thread is the single authority on "the user has seen this
@@ -477,15 +481,58 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
 
   Future<void> _jumpToMessage(String? guid) async {
     if (guid == null || guid.isEmpty) return;
-    final candidates = _controller.messages
-        .where((m) => m.guid == guid)
-        .toList();
-    final identity = guid.contains('\u001f')
-        ? guid
-        : (candidates.length == 1 ? candidates.single.serverKey : guid);
-    final key = _messageKeys[identity];
-    final targetContext = key?.currentContext;
-    if (targetContext == null) {
+    final cleanGuid = guid.contains('\u001f') ? guid.split('\u001f').last : guid;
+    MessageModel? findMatch() {
+      final exact = _controller.messages
+          .where((m) => m.serverKey == guid || m.guid == cleanGuid)
+          .toList();
+      return exact.isEmpty ? null : exact.first;
+    }
+
+    var match = findMatch();
+    if (match == null) {
+      final loaded = await _controller.loadAroundMessage(guid);
+      if (!mounted) return;
+      if (loaded) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+        match = findMatch();
+      }
+    }
+    if (match == null) {
+      TopBanner.show(
+        context,
+        MicaLocalizations.of(context).t('chat.quotedNotLoaded'),
+      );
+      return;
+    }
+
+    final identity = match.serverKey;
+    final presentationKey = _controller.presentationKeyFor(match);
+    BuildContext? targetContext = _messageKeys[identity]?.currentContext;
+
+    if (targetContext == null && _scroll.hasClients) {
+      final revIndex = _rowIndices[presentationKey];
+      final total = _presentationItems.length;
+      if (revIndex != null && total > 1) {
+        final fraction = (revIndex / (total - 1)).clamp(0.0, 1.0);
+        final estimated = _scroll.position.maxScrollExtent * fraction;
+        _scroll.jumpTo(estimated.clamp(0.0, _scroll.position.maxScrollExtent));
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+        targetContext = _messageKeys[identity]?.currentContext;
+        // One coarse refinement pass in case tall media shifted the estimate.
+        if (targetContext == null && _scroll.hasClients) {
+          final refined = _scroll.position.maxScrollExtent * fraction;
+          _scroll.jumpTo(refined.clamp(0.0, _scroll.position.maxScrollExtent));
+          await WidgetsBinding.instance.endOfFrame;
+          if (!mounted) return;
+          targetContext = _messageKeys[identity]?.currentContext;
+        }
+      }
+    }
+
+    if (targetContext == null || !targetContext.mounted) {
       TopBanner.show(
         context,
         MicaLocalizations.of(context).t('chat.quotedNotLoaded'),
@@ -1169,20 +1216,17 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
           left: 0,
           right: 0,
           bottom: 0,
-          child: Padding(
-            padding: EdgeInsets.only(bottom: _keyboardInset(context)),
-            child: _MeasuredHeight(
-              onChanged: _onBottomOverlayHeightChanged,
-              child: _selectMode
-                  ? _SelectionActionBar(
-                      count: _selectedGuids.length,
-                      onForward: api == null || _selectedGuids.isEmpty
-                          ? null
-                          : () => _forwardSelected(api),
-                      onHide: _selectedGuids.isEmpty ? null : _hideSelected,
-                      onClose: _exitSelectMode,
-                    )
-                  : bottomOverlay,
+          child: NotificationListener<ScrollNotification>(
+            // Absorb depth-0 scroll notifications from the multiline composer
+            // TextField, attachment grid, and emoji grid so clearing/typing in
+            // the composer cannot reset GlassAppBar's scroll-under blur surface.
+            onNotification: (_) => true,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: _keyboardInset(context)),
+              child: _MeasuredHeight(
+                onChanged: _onBottomOverlayHeightChanged,
+                child: bottomOverlay,
+              ),
             ),
           ),
         ),
@@ -1210,24 +1254,35 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     );
     final glass = _isLiquidGlassTheme(context);
     final theme = context.watch<ThemeController>();
-    final neutralSurfaces = theme.useBlackWhite || theme.useLinuxTheme;
+    final miuix = theme.useMiuix && !theme.useLinuxTheme;
+    final neutralSurfaces =
+        theme.useBlackWhite || theme.useLinuxTheme || miuix;
+    final scheme = Theme.of(context).colorScheme;
     final headerBg = glass
         ? liquidGlassHeaderColor(context)
         : neutralSurfaces
-        ? Theme.of(context).colorScheme.surface
-        : _accent1_100(Theme.of(context).colorScheme);
-    final decoratedContent = DecoratedBox(
-      decoration: BoxDecoration(color: headerBg),
-      child: ClipRRect(
-        borderRadius: widget.flatSplitView
-            ? const BorderRadius.vertical(top: Radius.circular(24))
-            : const BorderRadius.vertical(top: Radius.circular(24)),
-        child: _ChatBackground(child: content),
-      ),
-    );
+        ? scheme.surface
+        : _accent1_100(scheme);
+    final effectiveHeaderBg = _selectMode
+        ? (miuix ? scheme.surface : scheme.surfaceContainerHigh)
+        : headerBg;
+    final decoratedContent = (glass || miuix) && !widget.embedded
+        ? _ChatBackground(child: content)
+        : DecoratedBox(
+            decoration: BoxDecoration(color: effectiveHeaderBg),
+            child: ClipRRect(
+              borderRadius: widget.flatSplitView
+                  ? const BorderRadius.vertical(top: Radius.circular(24))
+                  : const BorderRadius.vertical(top: Radius.circular(24)),
+              child: _ChatBackground(child: content),
+            ),
+          );
     final themedContent = isLinuxDesktop
         ? CallbackShortcuts(
             bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () {
+                if (_selectMode) _exitSelectMode();
+              },
               const SingleActivator(LogicalKeyboardKey.keyV, control: true):
                   () {
                     if (_composerFocused ||
@@ -1347,30 +1402,53 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
       ),
     );
 
+    final selectionBar = _selectMode
+        ? _buildMessageSelectionBar(
+            context,
+            api: api,
+            backgroundColor: effectiveHeaderBg,
+            asAppBar: !widget.embedded,
+            glass: glass && !widget.embedded,
+            miuix: miuix && !widget.embedded,
+            height: widget.embedded
+                ? (widget.embeddedHeaderHeight ?? 72)
+                : miuix
+                ? MiuixTopAppBarDefaults.smallTopAppBarCenterHeight
+                : (glass ? 52.0 : kToolbarHeight),
+          )
+        : null;
+
     if (widget.embedded) {
       // Detail pane: slim header instead of an AppBar (the shell owns the bar).
       return KeyboardInsetGuard(
         child: PopScope(
-          canPop: !_attachOpen && !_emojiOpen,
+          canPop: !_selectMode && !_attachOpen && !_emojiOpen,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) _closeBottomPanelIfOpen();
+            if (!didPop) {
+              if (_selectMode) {
+                _exitSelectMode();
+              } else {
+                _closeBottomPanelIfOpen();
+              }
+            }
           },
           child: Column(
             children: [
-              DecoratedBox(
-                decoration: BoxDecoration(color: headerBg),
-                child: SizedBox(
-                  height: widget.embeddedHeaderHeight ?? 72,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 12),
-                      Expanded(child: titleRow),
-                      ?_routeSelector(context),
-                      const SizedBox(width: 8),
-                    ],
+              selectionBar ??
+                  DecoratedBox(
+                    decoration: BoxDecoration(color: headerBg),
+                    child: SizedBox(
+                      height: widget.embeddedHeaderHeight ?? 72,
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 12),
+                          Expanded(child: titleRow),
+                          ?_routeSelector(context),
+                          const SizedBox(width: 8),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
               Expanded(child: themedContent),
             ],
           ),
@@ -1378,24 +1456,141 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
       );
     }
 
+    final glassTitleRow = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _openDetailsSearch,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HandleAvatar(
+            title: title,
+            handle: _active.isGroup ? null : _active.chatIdentifier,
+            participantHandles: _active.participants,
+            isGroup: _active.isGroup,
+            radius: 16,
+            localAvatarPath: customAvatarPath,
+            assetAvatarPath: testAvatarAsset,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          if (muted) ...[
+            const SizedBox(width: 4),
+            Icon(
+              CupertinoIcons.bell_slash,
+              size: 13,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ],
+        ],
+      ),
+    );
+    final routeBtn = _routeSelector(context);
+
     return KeyboardInsetGuard(
       child: PopScope(
-        canPop: !_attachOpen && !_emojiOpen,
+        canPop: !_selectMode && !_attachOpen && !_emojiOpen,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _closeBottomPanelIfOpen();
+          if (!didPop) {
+            if (_selectMode) {
+              _exitSelectMode();
+            } else {
+              _closeBottomPanelIfOpen();
+            }
+          }
         },
-        child: Scaffold(
-          resizeToAvoidBottomInset: false,
-          appBar: AppBar(
-            backgroundColor: headerBg,
-            surfaceTintColor: Colors.transparent,
-            leading: _ThreadBackButton(hasOtherUnread: _hasOtherUnreadChats),
-            titleSpacing: 0,
-            title: titleRow,
-            actions: [?_routeSelector(context), const SizedBox(width: 8)],
-          ),
-          body: themedContent,
-        ),
+        child: glass
+            ? MicaGlassScaffold(
+                backgroundColor: liquidGlassChatCanvasColor(context),
+                resizeToAvoidBottomInset: false,
+                appBar:
+                    selectionBar ??
+                    buildMicaGlassAppBar(
+                      leading: _ThreadBackButton(
+                        hasOtherUnread: _hasOtherUnreadChats,
+                        glass: true,
+                      ),
+                      title: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        child: glassTitleRow,
+                      ),
+                      actions: [
+                        MicaGlassNavButton(
+                          tooltip: MicaLocalizations.of(
+                            context,
+                          ).t('details.title'),
+                          icon: const Icon(CupertinoIcons.info),
+                          onPressed: _openDetailsSearch,
+                        ),
+                      ],
+                    ),
+                body: themedContent,
+              )
+            : Scaffold(
+                backgroundColor: miuix ? scheme.surface : null,
+                resizeToAvoidBottomInset: false,
+                appBar:
+                    selectionBar ??
+                    (miuix
+                        ? MicaMiuixChatAppBar(
+                            title: title,
+                            subtitle: _lastActivityLabel(context),
+                            avatar: HandleAvatar(
+                              title: title,
+                              handle: _active.isGroup
+                                  ? null
+                                  : _active.chatIdentifier,
+                              participantHandles: _active.participants,
+                              isGroup: _active.isGroup,
+                              radius: 17,
+                              localAvatarPath: customAvatarPath,
+                              assetAvatarPath: testAvatarAsset,
+                            ),
+                            titleTrailing: muted
+                                ? Icon(
+                                    Icons.notifications_off_outlined,
+                                    size: 14,
+                                    color: MiuixTheme.of(
+                                      context,
+                                    ).colors.onSurfaceVariantSummary,
+                                  )
+                                : null,
+                            onTitleTap: _openDetailsSearch,
+                            navigationIcon: _ThreadBackButton(
+                              hasOtherUnread: _hasOtherUnreadChats,
+                              miuix: true,
+                            ),
+                            actions: [
+                              ?routeBtn,
+                              MicaMiuixIconButton(
+                                tooltip: MicaLocalizations.of(
+                                  context,
+                                ).t('details.title'),
+                                icon: const Icon(Icons.more_horiz_rounded),
+                                onPressed: _openDetailsSearch,
+                              ),
+                            ],
+                          )
+                        : AppBar(
+                            backgroundColor: headerBg,
+                            surfaceTintColor: Colors.transparent,
+                            leading: _ThreadBackButton(
+                              hasOtherUnread: _hasOtherUnreadChats,
+                            ),
+                            titleSpacing: 0,
+                            title: titleRow,
+                            actions: [?routeBtn, const SizedBox(width: 8)],
+                          )),
+                body: themedContent,
+              ),
       ),
     );
   }
@@ -1591,6 +1786,40 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         }
         // Reversed list: newest at the bottom; prepending older history (top)
         // does not shift the viewport, so scroll position is preserved.
+        final listView = LayoutBuilder(
+          builder: (context, constraints) {
+            final paneWidth = constraints.maxWidth;
+            // Telegram Desktop style: center the message stream in a comfortable
+            // 920px reading column on wide desktop/tablet viewports while keeping
+            // the scrollbar anchored at the window edge.
+            final horizontalPad = paneWidth > 940
+                ? ((paneWidth - 920) / 2) + 12
+                : 8.0;
+            final floatingGlassTop =
+                !widget.embedded && _isLiquidGlassTheme(context);
+            return ListView.builder(
+              controller: _scroll,
+              reverse: true,
+              cacheExtent: 720,
+              padding: EdgeInsets.fromLTRB(
+                horizontalPad,
+                floatingGlassTop ? micaGlassTopClearance(context, extra: 8) : 8,
+                horizontalPad,
+                _bottomInset(context),
+              ),
+              itemCount: items.length,
+              findChildIndexCallback: (key) =>
+                  key is ValueKey<String> ? _rowIndices[key.value] : null,
+              itemBuilder: (context, i) {
+                final item = items[items.length - 1 - i];
+                return KeyedSubtree(
+                  key: ValueKey(item.key),
+                  child: _buildRow(context, item, api, threadImages),
+                );
+              },
+            );
+          },
+        );
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
           onHorizontalDragStart: isLinuxDesktop
@@ -1603,21 +1832,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
           onHorizontalDragCancel: isLinuxDesktop
               ? null
               : _releaseTimestampReveal,
-          child: ListView.builder(
-            controller: _scroll,
-            reverse: true,
-            padding: EdgeInsets.fromLTRB(8, 8, 8, _bottomInset(context)),
-            itemCount: items.length,
-            findChildIndexCallback: (key) =>
-                key is ValueKey<String> ? _rowIndices[key.value] : null,
-            itemBuilder: (context, i) {
-              final item = items[items.length - 1 - i];
-              return KeyedSubtree(
-                key: ValueKey(item.key),
-                child: _buildRow(context, item, api, threadImages),
-              );
-            },
-          ),
+          child: isLinuxDesktop ? SelectionArea(child: listView) : listView,
         );
     }
   }
@@ -1687,54 +1902,313 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     );
   }
 
-  // --- C64: multi-select -----------------------------------------------------
+  // --- C64: multi-select (Google Messages / Material 3 top contextual bar) ---
 
-  void _enterSelectMode(String guid) {
+  void _enterSelectMode(String guid, [AttachmentModel? attachment]) {
     if (guid.isEmpty) return;
+    FocusScope.of(context).unfocus();
     setState(() {
+      _attachOpen = false;
+      _emojiOpen = false;
       _selectMode = true;
       _selectedGuids.add(guid);
+      _selectedSingleAttachment = _selectedGuids.length == 1
+          ? attachment
+          : null;
     });
     _selectModeController.animateTo(1, curve: Curves.easeOutCubic);
-    unawaited(HapticFeedback.selectionClick());
+    if (!isLinuxDesktop) unawaited(HapticFeedback.selectionClick());
+    final api = context.read<AppController>().api;
+    if (api != null) {
+      unawaited(
+        _fetchMessageActionCapabilities(api).then((_) {
+          if (mounted && _selectMode) setState(() {});
+        }),
+      );
+    }
   }
 
   void _exitSelectMode() {
+    if (!_selectMode && _selectedGuids.isEmpty) return;
     setState(() {
       _selectMode = false;
       _selectedGuids.clear();
+      _selectedSingleAttachment = null;
     });
     _selectModeController.animateBack(0, curve: Curves.easeOutCubic);
   }
 
   void _toggleSelected(String guid) {
     if (guid.isEmpty) return;
+    if (!isLinuxDesktop) unawaited(HapticFeedback.selectionClick());
+    if (_selectedGuids.contains(guid) && _selectedGuids.length == 1) {
+      _exitSelectMode();
+      return;
+    }
     setState(() {
       if (!_selectedGuids.add(guid)) _selectedGuids.remove(guid);
+      _selectedSingleAttachment = null;
     });
-    unawaited(HapticFeedback.selectionClick());
+  }
+
+  List<MessageModel> _visibleSelectableMessages() => [
+    for (final item in _presentationItems)
+      if (item is MessageViewItem &&
+          !item.isSystem &&
+          item.message.serverKey.isNotEmpty)
+        item.message,
+  ];
+
+  void _selectAllMessages() {
+    final all = _visibleSelectableMessages().map((m) => m.serverKey).toSet();
+    if (all.isEmpty) return;
+    if (!isLinuxDesktop) unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _selectMode = true;
+      _selectedGuids
+        ..clear()
+        ..addAll(all);
+      _selectedSingleAttachment = null;
+    });
+    _selectModeController.animateTo(1, curve: Curves.easeOutCubic);
   }
 
   Future<void> _hideSelected() async {
-    final guids = Set<String>.of(_selectedGuids);
+    final selected = _selectedMessages();
+    final guids = selected.map((m) => m.serverKey).toSet();
     if (guids.isEmpty) return;
+    final app = context.read<AppController>();
+    final prefKeys = selected
+        .where((m) => m.guid.isNotEmpty)
+        .map((m) => '${m.chatGuid ?? _active.guid}\u001f${m.guid}')
+        .toSet();
+    final hiddenCount = guids.length;
     _exitSelectMode();
     await _controller.hideMessages(guids);
     if (!mounted) return;
+    final strings = MicaLocalizations.of(context);
+    final label = hiddenCount == 1
+        ? strings.t('chat.messageHidden')
+        : strings
+              .t('chat.messagesHiddenCount')
+              .replaceAll('{count}', '$hiddenCount');
     TopBanner.show(
       context,
-      MicaLocalizations.of(context).t('chat.messageHidden'),
+      label,
+      duration: const Duration(seconds: 5),
+      actionLabel: prefKeys.isEmpty ? null : strings.t('chat.undoHide'),
+      onAction: prefKeys.isEmpty
+          ? null
+          : () async {
+              await app.messagePreferences.setHidden(prefKeys, false);
+            },
+    );
+  }
+
+  List<MessageModel> _selectedMessages() => _visibleSelectableMessages()
+      .where((m) => _selectedGuids.contains(m.serverKey))
+      .toList(growable: false);
+
+  bool _canForwardSelected(ApiClient? api) {
+    if (api == null || _selectedGuids.isEmpty) return false;
+    for (final m in _selectedMessages()) {
+      if (m.isRetracted) continue;
+      final t = displayText(m)?.trim();
+      if ((t != null && t.isNotEmpty) || _forwardableAttachments(m).isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  PreferredSizeWidget _buildMessageSelectionBar(
+    BuildContext context, {
+    required ApiClient? api,
+    required Color backgroundColor,
+    required bool asAppBar,
+    bool glass = false,
+    bool miuix = false,
+    required double height,
+  }) {
+    final visible = _visibleSelectableMessages();
+    final selected = visible
+        .where((m) => _selectedGuids.contains(m.serverKey))
+        .toList(growable: false);
+    final selectableTotal = visible.length;
+    final single = selected.length == 1 ? selected.single : null;
+    final singleText = single == null ? null : displayText(single);
+    final singleChatGuid = single?.chatGuid ?? _active.guid;
+    final singleAttachment = single == null
+        ? null
+        : (_selectedSingleAttachment ??
+              (single.attachments.length == 1
+                  ? single.attachments.single
+                  : null));
+    final canAttachmentActions =
+        api != null &&
+        singleAttachment != null &&
+        singleAttachment.guid.isNotEmpty &&
+        !singleAttachment.guid.startsWith('local-') &&
+        !singleAttachment.isLinkPreview;
+    final canMutate =
+        api != null &&
+        single != null &&
+        singleChatGuid.isNotEmpty &&
+        single.guid.isNotEmpty &&
+        !single.guid.startsWith('tmp-') &&
+        !single.isRetracted;
+    final caps = _messageActionCaps;
+
+    return _MessageSelectionBar(
+      count: selected.length,
+      totalCount: selectableTotal,
+      backgroundColor: backgroundColor,
+      asAppBar: asAppBar,
+      glass: glass,
+      miuix: miuix,
+      height: height,
+      onClose: _exitSelectMode,
+      onCopy: _selectedCopyableText().isEmpty ? null : _copySelected,
+      onForward: _canForwardSelected(api)
+          ? () => _forwardSelected(api!)
+          : null,
+      onHide: selected.isEmpty ? null : _hideSelected,
+      onSelectAll: _selectAllMessages,
+      onSaveAttachment: canAttachmentActions
+          ? () async {
+              final att = singleAttachment;
+              _exitSelectMode();
+              await runAttachmentAction(
+                context,
+                api: api,
+                attachment: att,
+                action: AttachmentAction.save,
+              );
+            }
+          : null,
+      onShareAttachment: canAttachmentActions
+          ? () async {
+              final att = singleAttachment;
+              _exitSelectMode();
+              await runAttachmentAction(
+                context,
+                api: api,
+                attachment: att,
+                action: AttachmentAction.share,
+              );
+            }
+          : null,
+      onOpenAttachment: canAttachmentActions
+          ? () async {
+              final att = singleAttachment;
+              _exitSelectMode();
+              await runAttachmentAction(
+                context,
+                api: api,
+                attachment: att,
+                action: AttachmentAction.open,
+              );
+            }
+          : null,
+      onEdit: (canMutate && caps.edit && single.isFromMe && singleText != null)
+          ? () async {
+              final msg = single;
+              final initial = singleText;
+              _exitSelectMode();
+              final edited = await _promptForEditedMessage(context, initial);
+              if (!context.mounted || edited == null) return;
+              await _runMessageAction(
+                context,
+                () => api.editMessage(singleChatGuid, msg.guid, edited),
+                success: MicaLocalizations.of(context).t('chat.editQueued'),
+                onChanged: () => _controller.load(showSpinner: false),
+              );
+            }
+          : null,
+      onRetract: (canMutate && caps.retract && single.isFromMe)
+          ? () async {
+              final msg = single;
+              _exitSelectMode();
+              final ok = await _confirmMessageAction(
+                context,
+                title: MicaLocalizations.of(context).t('chat.undoSend'),
+                body: MicaLocalizations.of(context).t('chat.undoSendBody'),
+                confirm: MicaLocalizations.of(context).t('chat.undoSend'),
+              );
+              if (!context.mounted || !ok) return;
+              await _runMessageAction(
+                context,
+                () => api.retractMessage(singleChatGuid, msg.guid),
+                success: MicaLocalizations.of(context).t('chat.undoSendQueued'),
+                onChanged: () async {
+                  await _controller.load(showSpinner: false);
+                  _controller.markRetractedLocally(msg.serverKey);
+                },
+              );
+            }
+          : null,
+      onDelete: (canMutate && caps.delete)
+          ? () async {
+              final msg = single;
+              _exitSelectMode();
+              final ok = await _confirmMessageAction(
+                context,
+                title: MicaLocalizations.of(context).t('chat.deleteMessage'),
+                body: MicaLocalizations.of(context).t('chat.deleteMessageBody'),
+                confirm: MicaLocalizations.of(context).t('common.delete'),
+              );
+              if (!context.mounted || !ok) return;
+              await _runMessageAction(
+                context,
+                () => api.deleteMessage(singleChatGuid, msg.guid),
+                success: MicaLocalizations.of(context).t('chat.deleteQueued'),
+                onChanged: () async {
+                  await _controller.hideMessage(msg.serverKey);
+                  await _controller.load(showSpinner: false);
+                },
+              );
+            }
+          : null,
+    );
+  }
+
+  String _selectedCopyableText() {
+    if (_selectedGuids.isEmpty) return '';
+    final lines = <String>[];
+    for (final m in _selectedMessages()) {
+      final text = displayText(m)?.trim();
+      if (text != null && text.isNotEmpty) lines.add(text);
+    }
+    return lines.join('\n');
+  }
+
+  Future<void> _copySelected() async {
+    final text = _selectedCopyableText();
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    _exitSelectMode();
+    if (!mounted) return;
+    TopBanner.show(
+      context,
+      MicaLocalizations.of(context).t('chat.messageCopied'),
     );
   }
 
   Future<void> _forwardSelected(ApiClient api) async {
     // Chronological order — forwarded one message at a time.
-    final selected = _controller.messages
-        .where((m) => _selectedGuids.contains(m.serverKey))
-        .toList(growable: false);
+    final selected = _selectedMessages();
     if (selected.isEmpty) return;
     _exitSelectMode();
-    await _forwardMessages(context, api, selected);
+    await _forwardMessages(
+      context,
+      api,
+      selected,
+      onForwarded: (target) async {
+        if (mounted && _routeGuids.contains(target.guid)) {
+          await _controller.load(showSpinner: false);
+        }
+      },
+    );
   }
 
   Widget _buildRow(
@@ -1744,16 +2218,10 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     List<AttachmentModel> threadImages,
   ) {
     if (item is DateSeparatorItem) {
-      return _DateSeparator(
-        label: item.label,
-        lowerTimeBaseline: item.isTodayTime,
-      );
+      return _DateSeparator(label: item.label);
     }
     if (item is TimeSeparatorItem) {
-      return _DateSeparator(
-        label: item.label,
-        lowerTimeBaseline: item.isTodayTime,
-      );
+      return _DateSeparator(label: item.label);
     }
     if (item is LoadingOlderItem) {
       return const Padding(
@@ -1769,6 +2237,9 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     }
     final m = item as MessageViewItem;
     if (m.isSystem) {
+      final devMode = context.select<AppController, bool>(
+        (a) => a.developerModeEnabled,
+      );
       return _SystemRow(
         message: m.message,
         baseLabel:
@@ -1776,7 +2247,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
             MicaLocalizations.of(context).t('chat.unsupportedMessage'),
         mergedCount: m.mergedSystemCount,
         isUnknown: m.kind == MessageRenderableKind.unknown,
-        onDebug: () => showMessageDebugSheet(context, m.message),
+        onDebug: devMode ? () => showMessageDebugSheet(context, m.message) : null,
       );
     }
     // Wrap media-bearing bubbles in a RepaintBoundary so image decode/paint
@@ -1814,19 +2285,32 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         if (t != null) _controller.retry(t);
       },
       onReplyTap: (guid) => _jumpToMessage(guid),
-      onActions: (position, [attachment]) => showMessageActionMenu(
-        context,
-        m.message,
-        position,
-        chatGuid: m.message.chatGuid ?? _active.guid,
-        api: api,
-        attachment: attachment,
-        onRetracted: (guid) => _controller.markRetractedLocally(guid),
-        onChanged: () => _controller.load(showSpinner: false),
-        onHide: () => _controller.hideMessage(m.message.serverKey),
-        onDeletePending: (tempId) => _controller.deletePending(tempId),
-        onSelect: _enterSelectMode,
-      ),
+      onActions: (position, [attachment]) {
+        final serverKey = m.message.serverKey;
+        if (!isLinuxDesktop && serverKey.isNotEmpty && m.message.guid.isNotEmpty) {
+          if (_selectMode) {
+            _toggleSelected(serverKey);
+          } else {
+            _enterSelectMode(serverKey, attachment);
+          }
+          return;
+        }
+        unawaited(
+          showMessageActionMenu(
+            context,
+            m.message,
+            position,
+            chatGuid: m.message.chatGuid ?? _active.guid,
+            api: api,
+            attachment: attachment,
+            onRetracted: (guid) => _controller.markRetractedLocally(guid),
+            onChanged: () => _controller.load(showSpinner: false),
+            onHide: () => _controller.hideMessage(m.message.serverKey),
+            onDeletePending: (tempId) => _controller.deletePending(tempId),
+            onSelect: (guid) => _enterSelectMode(guid, attachment),
+          ),
+        );
+      },
     );
     final keyed = KeyedSubtree(
       key: _messageKey(m.presentationKey, m.message.serverKey),
@@ -1843,11 +2327,22 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
       fromMe: m.message.isFromMe,
       child: row,
     );
-    // C64: select mode — check circle on the left, incoming bubbles slide
-    // right to make room (outgoing are right-aligned and stay put).
-    final progress = _selectModeController.value;
-    if (progress == 0 && !_selectMode) return entrance;
     final guid = m.message.serverKey;
+    final withCtrlSelect = isLinuxDesktop && !_selectMode && guid.isNotEmpty
+        ? Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (event) {
+              final keys = HardwareKeyboard.instance;
+              if (event.buttons == 1 &&
+                  (keys.isControlPressed || keys.isMetaPressed)) {
+                _enterSelectMode(guid);
+              }
+            },
+            child: entrance,
+          )
+        : entrance;
+    final progress = _selectModeController.value;
+    if (progress == 0 && !_selectMode) return withCtrlSelect;
     return _SelectableMessageRow(
       progress: progress,
       active: _selectMode,
@@ -1936,7 +2431,8 @@ class _BubbleEntranceState extends State<_BubbleEntrance>
 
 /// C64: one message row in select mode — a check circle on the left, the row
 /// content slid right by [progress] for incoming bubbles (mirrors the
-/// timestamp-reveal translation), and a full-row tap target while active.
+/// timestamp-reveal translation) so the indicator never covers incoming
+/// messages, while outgoing right-aligned bubbles stay put at full row width.
 class _SelectableMessageRow extends StatelessWidget {
   final double progress; // 0..1 select-mode reveal
   final bool active;
@@ -1967,7 +2463,6 @@ class _SelectableMessageRow extends StatelessWidget {
     );
     final content = Stack(
       children: [
-        // Check indicator, vertically centered at the left edge, sliding in.
         if (selectable)
           Positioned.fill(
             child: Align(
@@ -1994,83 +2489,257 @@ class _SelectableMessageRow extends StatelessWidget {
       ],
     );
     if (!active) return content;
-    // While selecting, the whole row is one tap target; bubble gestures
-    // (media taps, long-press menus) are suspended.
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: selectable ? onToggle : null,
+      onLongPress: selectable ? onToggle : null,
       child: AbsorbPointer(child: content),
     );
   }
 }
 
-/// C64: bottom action bar in select mode — forward / hide the selection.
-class _SelectionActionBar extends StatelessWidget {
+/// Top contextual action bar for multi-selected messages — identical Material 3
+/// / Google Messages layout and behavior to [ChatSelectionBar].
+class _MessageSelectionBar extends StatelessWidget
+    implements PreferredSizeWidget {
   final int count;
+  final int totalCount;
+  final Color backgroundColor;
+  final bool asAppBar;
+  final bool glass;
+  final bool miuix;
+  final double height;
+  final VoidCallback onClose;
+  final VoidCallback? onCopy;
   final VoidCallback? onForward;
   final VoidCallback? onHide;
-  final VoidCallback onClose;
+  final VoidCallback onSelectAll;
+  final VoidCallback? onSaveAttachment;
+  final VoidCallback? onShareAttachment;
+  final VoidCallback? onOpenAttachment;
+  final VoidCallback? onEdit;
+  final VoidCallback? onRetract;
+  final VoidCallback? onDelete;
 
-  const _SelectionActionBar({
+  const _MessageSelectionBar({
     required this.count,
+    required this.totalCount,
+    required this.backgroundColor,
+    required this.asAppBar,
+    this.glass = false,
+    this.miuix = false,
+    required this.height,
+    required this.onClose,
+    required this.onCopy,
     required this.onForward,
     required this.onHide,
-    required this.onClose,
+    required this.onSelectAll,
+    this.onSaveAttachment,
+    this.onShareAttachment,
+    this.onOpenAttachment,
+    this.onEdit,
+    this.onRetract,
+    this.onDelete,
   });
+
+  @override
+  Size get preferredSize => Size.fromHeight(height);
+
+  List<Widget> _buildActions(BuildContext context, {bool dense = false}) {
+    final strings = MicaLocalizations.of(context);
+    final density = dense ? VisualDensity.compact : VisualDensity.standard;
+    final hasExtraSingleActions =
+        onSaveAttachment != null ||
+        onShareAttachment != null ||
+        onOpenAttachment != null ||
+        onEdit != null ||
+        onRetract != null ||
+        onDelete != null;
+
+    return [
+      if (onCopy != null)
+        IconButton(
+          visualDensity: density,
+          tooltip: strings.t('chat.copy'),
+          icon: const Icon(Icons.copy_outlined),
+          onPressed: onCopy,
+        ),
+      if (onForward != null)
+        IconButton(
+          visualDensity: density,
+          tooltip: strings.t('chat.forward'),
+          icon: const Icon(Icons.forward_outlined),
+          onPressed: onForward,
+        ),
+      IconButton(
+        visualDensity: density,
+        tooltip: strings.t('chat.hideMessage'),
+        icon: const Icon(Icons.visibility_off_outlined),
+        onPressed: onHide,
+      ),
+      PopupMenuButton<String>(
+        tooltip: strings.t('settings.more'),
+        icon: const Icon(Icons.more_vert),
+        onSelected: (value) {
+          switch (value) {
+            case 'select_all':
+              onSelectAll();
+            case 'save_attachment':
+              onSaveAttachment?.call();
+            case 'share_attachment':
+              onShareAttachment?.call();
+            case 'open_attachment':
+              onOpenAttachment?.call();
+            case 'edit':
+              onEdit?.call();
+            case 'retract':
+              onRetract?.call();
+            case 'delete':
+              onDelete?.call();
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem<String>(
+            value: 'select_all',
+            enabled: count < totalCount,
+            child: Text(strings.t('settings.selectAll')),
+          ),
+          if (hasExtraSingleActions) const PopupMenuDivider(),
+          if (onSaveAttachment != null)
+            PopupMenuItem<String>(
+              value: 'save_attachment',
+              child: Text(strings.t('chat.saveAttachment')),
+            ),
+          if (onShareAttachment != null)
+            PopupMenuItem<String>(
+              value: 'share_attachment',
+              child: Text(strings.t('chat.shareAttachment')),
+            ),
+          if (onOpenAttachment != null)
+            PopupMenuItem<String>(
+              value: 'open_attachment',
+              child: Text(strings.t('chat.openAttachment')),
+            ),
+          if (onEdit != null)
+            PopupMenuItem<String>(
+              value: 'edit',
+              child: Text(strings.t('common.edit')),
+            ),
+          if (onRetract != null)
+            PopupMenuItem<String>(
+              value: 'retract',
+              child: Text(strings.t('chat.undoSend')),
+            ),
+          if (onDelete != null)
+            PopupMenuItem<String>(
+              value: 'delete',
+              child: Text(strings.t('common.delete')),
+            ),
+        ],
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final strings = MicaLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final glass = _isLiquidGlassTheme(context);
-    String withCount(String label) => count > 0 ? '$label ($count)' : label;
-    final row = Row(
-      children: [
-        Expanded(
-          child: FilledButton.tonalIcon(
-            onPressed: onForward,
-            icon: const Icon(Icons.forward_outlined, size: 18),
-            label: Text(withCount(strings.t('chat.forward'))),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: FilledButton.tonalIcon(
-            onPressed: onHide,
-            icon: const Icon(Icons.visibility_off_outlined, size: 18),
-            label: Text(withCount(strings.t('chat.hideMessage'))),
-          ),
-        ),
-        const SizedBox(width: 4),
-        IconButton(
+    if (asAppBar && miuix) {
+      return MicaMiuixSmallAppBar(
+        key: const ValueKey('message-selection-appbar'),
+        title: '$count',
+        navigationIcon: MicaMiuixIconButton(
           tooltip: strings.t('settings.cancel'),
+          icon: const Icon(Icons.close_rounded),
           onPressed: onClose,
-          icon: const Icon(Icons.close),
         ),
-      ],
-    );
-    if (glass) {
-      return SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
-          child: MicaGlassSurface(
-            borderRadius: 28,
-            color: scheme.surface.withValues(alpha: 0.72),
-            padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
-            child: row,
-          ),
-        ),
+        actions: _buildActions(context, dense: true),
       );
     }
+    if (asAppBar && glass) {
+      return buildMicaGlassAppBar(
+        key: const ValueKey('message-selection-appbar'),
+        centerTitle: false,
+        leading: MicaGlassNavButton(
+          tooltip: strings.t('settings.cancel'),
+          icon: const Icon(CupertinoIcons.xmark),
+          onPressed: onClose,
+        ),
+        title: Text(
+          '$count',
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          MicaGlassPill(
+            minHeight: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: _buildActions(context, dense: true),
+            ),
+          ),
+        ],
+      );
+    }
+    if (asAppBar) {
+      return AppBar(
+        key: const ValueKey('message-selection-appbar'),
+        backgroundColor: backgroundColor,
+        surfaceTintColor: Colors.transparent,
+        leading: IconButton(
+          tooltip: strings.t('settings.cancel'),
+          icon: const Icon(Icons.close),
+          onPressed: onClose,
+        ),
+        titleSpacing: 4,
+        title: Text(
+          '$count',
+          style: Theme.of(
+            context,
+          ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        actions: _buildActions(context),
+      );
+    }
+
     return Material(
-      color: scheme.surface,
-      elevation: 8,
-      child: SafeArea(
-        top: false,
+      key: const ValueKey('message-selection-bar'),
+      color: backgroundColor,
+      child: SizedBox(
+        height: height,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-          child: row,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            children: [
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: strings.t('settings.cancel'),
+                icon: const Icon(Icons.close),
+                onPressed: onClose,
+              ),
+              Text(
+                '$count',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _buildActions(context, dense: true),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2129,24 +2798,65 @@ class _JumpToBottomButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    if (maybeIsMiuixTheme(context, listen: true)) {
+      final colors = MiuixTheme.of(context).colors;
+      return MiuixCard(
+        cornerRadius: 20,
+        onPressed: onTap,
+        insideMargin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 18,
+              color: colors.primary,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              MicaLocalizations.of(context).t('chat.backToBottom'),
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: colors.primary,
+                fontWeight: FontWeight.w600,
+                height: 1.0,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final glass = _isLiquidGlassTheme(context);
+    if (glass) {
+      return MicaGlassPill(
+        onTap: onTap,
+        minHeight: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              CupertinoIcons.chevron_down,
+              size: 16,
+              color: scheme.primary,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              MicaLocalizations.of(context).t('chat.backToBottom'),
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: scheme.primary,
+                fontWeight: FontWeight.w600,
+                height: 1.0,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Material(
-      color: glass
-          ? liquidGlassSurfaceColor(context, alpha: dark ? 0.78 : 0.86)
-          : scheme.surface.withValues(alpha: 0.92),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: glass
-            ? BorderSide(
-                color: dark
-                    ? Colors.white.withValues(alpha: 0.16)
-                    : Colors.white.withValues(alpha: 0.80),
-              )
-            : BorderSide.none,
-      ),
-      elevation: glass ? 2 : 4,
-      shadowColor: Colors.black.withValues(alpha: glass ? 0.14 : 0.20),
+      color: scheme.surface.withValues(alpha: 0.92),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      elevation: 4,
+      shadowColor: Colors.black.withValues(alpha: 0.20),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
@@ -2179,14 +2889,36 @@ class _JumpToBottomButton extends StatelessWidget {
 
 class _ThreadBackButton extends StatelessWidget {
   final bool hasOtherUnread;
+  final bool glass;
+  final bool miuix;
 
-  const _ThreadBackButton({required this.hasOtherUnread});
+  const _ThreadBackButton({
+    required this.hasOtherUnread,
+    this.glass = false,
+    this.miuix = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final route = ModalRoute.of(context);
     final canPop = route?.canPop ?? Navigator.of(context).canPop();
     if (!canPop) return const SizedBox.shrink();
+    if (miuix) {
+      return MicaMiuixIconButton(
+        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+        onPressed: () => Navigator.maybePop(context),
+        showBadge: hasOtherUnread,
+        icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+      );
+    }
+    if (glass) {
+      return MicaGlassNavButton(
+        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+        onPressed: () => Navigator.maybePop(context),
+        showBadge: hasOtherUnread,
+        icon: const Icon(CupertinoIcons.back),
+      );
+    }
     return IconButton(
       tooltip: MaterialLocalizations.of(context).backButtonTooltip,
       onPressed: () => Navigator.maybePop(context),
@@ -2229,11 +2961,11 @@ class _ChatBackground extends StatelessWidget {
     if (path == null || path.isEmpty) {
       if (theme.useLiquidGlass) {
         return DecoratedBox(
-          decoration: liquidGlassPageDecoration(context),
+          decoration: BoxDecoration(color: liquidGlassChatCanvasColor(context)),
           child: child,
         );
       }
-      if (theme.useBlackWhite || theme.useLinuxTheme) {
+      if (theme.useBlackWhite || theme.useLinuxTheme || theme.useMiuix) {
         return DecoratedBox(
           decoration: BoxDecoration(color: scheme.surface),
           child: child,
@@ -2249,11 +2981,11 @@ class _ChatBackground extends StatelessWidget {
     if (!file.existsSync()) {
       if (theme.useLiquidGlass) {
         return DecoratedBox(
-          decoration: liquidGlassPageDecoration(context),
+          decoration: BoxDecoration(color: liquidGlassChatCanvasColor(context)),
           child: child,
         );
       }
-      if (theme.useBlackWhite || theme.useLinuxTheme) {
+      if (theme.useBlackWhite || theme.useLinuxTheme || theme.useMiuix) {
         return DecoratedBox(
           decoration: BoxDecoration(color: scheme.surface),
           child: child,
@@ -2323,9 +3055,7 @@ bool _isInkWashScheme(ColorScheme scheme) =>
 
 Color _glassIncomingBubble(BuildContext context) {
   final dark = Theme.of(context).brightness == Brightness.dark;
-  return dark
-      ? const Color(0xFF1C1C1E).withValues(alpha: 0.84)
-      : Colors.white.withValues(alpha: 0.88);
+  return dark ? const Color(0xFF262629) : const Color(0xFFE9E9EB);
 }
 
 enum MessageAction {
@@ -2575,7 +3305,16 @@ Future<void> showMessageActionMenu(
       break;
     case MessageAction.forward:
       if (api == null) return;
-      await _forwardMessage(context, api, message);
+      await _forwardMessage(
+        context,
+        api,
+        message,
+        onForwarded: (target) async {
+          if (chatGuid != null && target.guid == chatGuid) {
+            await onChanged?.call();
+          }
+        },
+      );
       break;
     case MessageAction.saveAttachment:
     case MessageAction.shareAttachment:
@@ -2677,29 +3416,39 @@ Future<String?> _promptForEditedMessage(
   return result;
 }
 
+List<AttachmentModel> _forwardableAttachments(MessageModel message) =>
+    message.attachments
+        .where(
+          (a) =>
+              !a.isLinkPreview &&
+              a.guid.trim().isNotEmpty &&
+              !a.guid.startsWith('local-'),
+        )
+        .toList(growable: false);
+
 Future<void> _forwardMessage(
   BuildContext context,
   ApiClient api,
-  MessageModel message,
-) => _forwardMessages(context, api, [message]);
+  MessageModel message, {
+  Future<void> Function(ChatSummary target)? onForwarded,
+}) => _forwardMessages(context, api, [message], onForwarded: onForwarded);
 
 /// C64: forwards [messages] (chronological) to one picked target, one message
-/// at a time. Fixes over the old single-message path: a `send_confirmation_
-/// timeout` no longer reports the forward as failed (the message actually
-/// sent — the server just hadn't confirmed the row yet), and a catch-up runs
-/// afterwards so the forwarded message shows up promptly.
+/// at a time. Skips retracted messages and link-preview metadata blobs, handles
+/// `send_confirmation_timeout` on both text and attachment sends, refreshes the
+/// current chat immediately when forwarding into it, and runs catch-up.
 Future<void> _forwardMessages(
   BuildContext context,
   ApiClient api,
-  List<MessageModel> messages,
-) async {
+  List<MessageModel> messages, {
+  Future<void> Function(ChatSummary target)? onForwarded,
+}) async {
   final app = context.read<AppController>();
   final payloads = <({String? text, List<AttachmentModel> attachments})>[];
   for (final message in messages) {
+    if (message.isRetracted) continue;
     final text = displayText(message)?.trim();
-    final attachments = message.attachments
-        .where((a) => a.guid.trim().isNotEmpty && !a.guid.startsWith('local-'))
-        .toList(growable: false);
+    final attachments = _forwardableAttachments(message);
     if ((text != null && text.isNotEmpty) || attachments.isNotEmpty) {
       payloads.add((text: text, attachments: attachments));
     }
@@ -2719,39 +3468,49 @@ Future<void> _forwardMessages(
   );
   if (!context.mounted || target == null) return;
 
-  await _runMessageAction(context, () async {
-    for (final payload in payloads) {
-      final text = payload.text;
-      if (text != null && text.isNotEmpty) {
-        try {
-          await api.sendText(
-            chatGuid: target.guid,
-            tempGuid: _forwardTempGuid('txt'),
-            message: text,
+  await _runMessageAction(
+    context,
+    () async {
+      for (final payload in payloads) {
+        final text = payload.text;
+        if (text != null && text.isNotEmpty) {
+          try {
+            await api.sendText(
+              chatGuid: target.guid,
+              tempGuid: _forwardTempGuid('txt'),
+              message: text,
+            );
+          } on ApiException catch (e) {
+            // Sent, confirmation still pending — not a failure.
+            if (e.code != 'send_confirmation_timeout') rethrow;
+          }
+        }
+        for (final attachment in payload.attachments) {
+          final bytes = await MediaCache.instance.attachmentFull(
+            api,
+            attachment.guid,
           );
-        } on ApiException catch (e) {
-          // Sent, confirmation still pending — not a failure.
-          if (e.code != 'send_confirmation_timeout') rethrow;
+          try {
+            await api.sendAttachment(
+              chatGuid: target.guid,
+              tempGuid: _forwardTempGuid('att'),
+              bytes: bytes,
+              filename: attachment.displayName,
+              isAudioMessage: attachment.isVoiceMessage,
+            );
+          } on ApiException catch (e) {
+            if (e.code != 'send_confirmation_timeout') rethrow;
+          }
         }
       }
-      for (final attachment in payload.attachments) {
-        final bytes = await MediaCache.instance.attachmentFull(
-          api,
-          attachment.guid,
-        );
-        await api.sendAttachment(
-          chatGuid: target.guid,
-          tempGuid: _forwardTempGuid('att'),
-          bytes: bytes,
-          filename: attachment.displayName,
-          isAudioMessage: attachment.isVoiceMessage,
-        );
-      }
-    }
-    // Pull the forwarded rows promptly (also covers forwarding into the
-    // currently open chat).
-    unawaited(app.catchUp(reason: 'forwarded', minInterval: Duration.zero));
-  }, success: MicaLocalizations.of(context).t('chat.forwarded'));
+      // Pull the forwarded rows promptly (also covers forwarding into the
+      // currently open chat).
+      unawaited(app.catchUp(reason: 'forwarded', minInterval: Duration.zero));
+    },
+    success: MicaLocalizations.of(context).t('chat.forwarded'),
+    fallbackError: MicaLocalizations.of(context).t('chat.forwardUnavailable'),
+    onChanged: onForwarded == null ? null : () => onForwarded(target),
+  );
 }
 
 String _forwardTempGuid(String kind) =>
@@ -2773,6 +3532,7 @@ Future<ChatSummary?> _pickForwardTarget(
           allowSmsSend: app.allowSmsSend,
           needsText: needsText,
           needsAttachments: needsAttachments,
+          isTestContact: app.isTestContactChat,
         );
         return route == null ? null : (merged: m, route: route);
       })
@@ -2788,65 +3548,177 @@ Future<ChatSummary?> _pickForwardTarget(
 
   return showAppBottomSheet<ChatSummary>(
     context: context,
-    builder: (ctx) {
-      final scheme = Theme.of(ctx).colorScheme;
-      return SafeArea(
-        child: ListView.separated(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          itemCount: targets.length + 1,
-          separatorBuilder: (_, i) => i == 0
-              ? const SizedBox(height: 8)
-              : Divider(height: 1, color: scheme.outlineVariant),
-          itemBuilder: (ctx, i) {
-            if (i == 0) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 4),
+    isScrollControlled: true,
+    builder: (ctx) => _ForwardTargetSheet(
+      targets: targets,
+      app: app,
+      contacts: contacts,
+    ),
+  );
+}
+
+class _ForwardTargetSheet extends StatefulWidget {
+  final List<({MergedChat merged, ChatSummary route})> targets;
+  final AppController app;
+  final ContactsService contacts;
+
+  const _ForwardTargetSheet({
+    required this.targets,
+    required this.app,
+    required this.contacts,
+  });
+
+  @override
+  State<_ForwardTargetSheet> createState() => _ForwardTargetSheetState();
+}
+
+class _ForwardTargetSheetState extends State<_ForwardTargetSheet> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final strings = MicaLocalizations.of(context);
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.targets
+        : widget.targets
+              .where((item) {
+                final chat = item.merged.primary;
+                final title = chat.displayTitle(
+                  resolveName: widget.contacts.displayNameFor,
+                );
+                final hay = [
+                  title,
+                  chat.chatIdentifier ?? '',
+                  item.route.service.label,
+                  for (final p in chat.participants)
+                    widget.contacts.displayNameFor(p) ?? p,
+                ].join(' ').toLowerCase();
+                return hay.contains(q);
+              })
+              .toList(growable: false);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: Text(
-                  MicaLocalizations.of(ctx).t('chat.forwardTo'),
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                  strings.t('chat.forwardTo'),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-              );
-            }
-            final item = targets[i - 1];
-            final chat = item.merged.primary;
-            final title = chat.displayTitle(
-              resolveName: contacts.displayNameFor,
-            );
-            final customAvatarPath = app.customAvatarPathFor(
-              item.merged.localCustomizationKey,
-            );
-            final testAvatarAsset =
-                item.merged.routes.any(
-                  (route) => app.isTestContactChat(route.guid),
-                )
-                ? AppController.testContactAvatarAsset
-                : null;
-            return ListTile(
-              leading: HandleAvatar(
-                title: title,
-                handle: chat.isGroup ? null : chat.chatIdentifier,
-                participantHandles: chat.participants,
-                isGroup: chat.isGroup,
-                radius: 21,
-                localAvatarPath: customAvatarPath,
-                assetAvatarPath: testAvatarAsset,
               ),
-              title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                item.route.service.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              if (widget.targets.length > 6)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (value) => setState(() => _query = value),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: strings.t('chat.searchChats'),
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _query = '');
+                              },
+                            ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                  ),
+                ),
+              Flexible(
+                child: filtered.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Center(
+                          child: Text(
+                            strings
+                                .t('chat.noChatMatches')
+                                .replaceAll('{query}', _query),
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) =>
+                            Divider(height: 1, color: scheme.outlineVariant),
+                        itemBuilder: (ctx, i) {
+                          final item = filtered[i];
+                          final chat = item.merged.primary;
+                          final title = chat.displayTitle(
+                            resolveName: widget.contacts.displayNameFor,
+                          );
+                          final customAvatarPath = widget.app
+                              .customAvatarPathFor(
+                                item.merged.localCustomizationKey,
+                              );
+                          final testAvatarAsset =
+                              item.merged.routes.any(
+                                (route) =>
+                                    widget.app.isTestContactChat(route.guid),
+                              )
+                              ? AppController.testContactAvatarAsset
+                              : null;
+                          return ListTile(
+                            leading: HandleAvatar(
+                              title: title,
+                              handle: chat.isGroup ? null : chat.chatIdentifier,
+                              participantHandles: chat.participants,
+                              isGroup: chat.isGroup,
+                              radius: 21,
+                              localAvatarPath: customAvatarPath,
+                              assetAvatarPath: testAvatarAsset,
+                            ),
+                            title: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              item.route.service.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () => Navigator.of(ctx).pop(item.route),
+                          );
+                        },
+                      ),
               ),
-              onTap: () => Navigator.of(ctx).pop(item.route),
-            );
-          },
+            ],
+          ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 ChatSummary? _forwardRouteFor(
@@ -2854,11 +3726,13 @@ ChatSummary? _forwardRouteFor(
   required bool allowSmsSend,
   required bool needsText,
   required bool needsAttachments,
+  bool Function(String guid)? isTestContact,
 }) {
   for (final route in merged.routes) {
     if (needsText && !route.canSendText(allowSmsSend: allowSmsSend)) continue;
     if (needsAttachments &&
-        !route.canSendAttachments(allowSmsSend: allowSmsSend)) {
+        (!route.canSendAttachments(allowSmsSend: allowSmsSend) ||
+            (isTestContact?.call(route.guid) ?? false))) {
       continue;
     }
     return route;
@@ -2891,6 +3765,7 @@ Future<void> _runMessageAction(
   BuildContext context,
   Future<void> Function() run, {
   required String success,
+  String? fallbackError,
   Future<void> Function()? onChanged,
 }) async {
   try {
@@ -2900,7 +3775,15 @@ Future<void> _runMessageAction(
     TopBanner.show(context, success);
   } on ApiException catch (e) {
     if (!context.mounted) return;
-    TopBanner.show(context, e.friendly);
+    TopBanner.show(context, e.friendly, kind: TopBannerKind.error);
+  } catch (_) {
+    if (!context.mounted) return;
+    TopBanner.show(
+      context,
+      fallbackError ??
+          MicaLocalizations.of(context).t('common.notConnectedServer'),
+      kind: TopBannerKind.error,
+    );
   }
 }
 
@@ -3218,8 +4101,7 @@ class _InkPainter extends CustomPainter {
 
 class _DateSeparator extends StatelessWidget {
   final String label;
-  final bool lowerTimeBaseline;
-  const _DateSeparator({required this.label, this.lowerTimeBaseline = false});
+  const _DateSeparator({required this.label});
 
   @override
   Widget build(BuildContext context) {
@@ -3230,9 +4112,7 @@ class _DateSeparator extends StatelessWidget {
         child: ExcludeSemantics(
           child: Container(
             margin: const EdgeInsets.symmetric(vertical: 10),
-            padding: lowerTimeBaseline
-                ? const EdgeInsets.fromLTRB(12, 7, 12, 3)
-                : const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(12),
@@ -3240,9 +4120,16 @@ class _DateSeparator extends StatelessWidget {
             child: Text(
               label,
               textAlign: TextAlign.center,
+              textHeightBehavior: const TextHeightBehavior(
+                applyHeightToFirstAscent: false,
+                applyHeightToLastDescent: false,
+                leadingDistribution: TextLeadingDistribution.even,
+              ),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
-                height: 1.0,
+                height: 1.15,
+                leadingDistribution: TextLeadingDistribution.even,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
@@ -3393,12 +4280,18 @@ class _MessageBubbleState extends State<_MessageBubble> {
         stickerOnly ||
         interactiveOnly ||
         embeddedMedia;
+    final miuix = maybeIsMiuixTheme(context, listen: true);
+    final miuixColors = miuix ? MiuixTheme.of(context).colors : null;
     final bubbleColor = stripBubble
         ? Colors.transparent
+        : miuix
+        ? (fromMe ? miuixColors!.primary : miuixColors!.surfaceContainer)
         : liquidGlass
         ? (fromMe ? scheme.primary : _glassIncomingBubble(context))
         : (fromMe ? _accent1_600(scheme) : _accent2_600(scheme));
-    final textColor = liquidGlass
+    final textColor = miuix
+        ? (fromMe ? miuixColors!.onPrimary : miuixColors!.onSurfaceContainer)
+        : liquidGlass
         ? (fromMe
               ? scheme.onPrimary
               : Theme.of(context).brightness == Brightness.dark
@@ -3490,7 +4383,11 @@ class _MessageBubbleState extends State<_MessageBubble> {
             text: bodyText,
             style: bigEmoji
                 ? TextStyle(fontSize: bigEmojiFontSize(bodyText), height: 1.1)
-                : TextStyle(color: textColor),
+                : TextStyle(
+                    color: textColor,
+                    fontSize: isLinuxDesktop ? 14.5 : 15.5,
+                    height: isLinuxDesktop ? 1.42 : 1.38,
+                  ),
             linkColor: textColor,
           ),
         ),
@@ -3772,27 +4669,38 @@ class _MessageBubbleState extends State<_MessageBubble> {
       attachmentCount: message.attachments.length,
     );
 
-    final bubbleContent = Align(
-      alignment: fromMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth:
-              MediaQuery.of(context).size.width *
-              (showGroupSender ? 0.86 : 0.78),
-        ),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          padding: EdgeInsets.fromLTRB(3, rowTopPadding, 3, rowBottomPadding),
-          decoration: BoxDecoration(
-            color: widget.highlighted
-                ? scheme.tertiary.withValues(alpha: 0.24)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(24),
+    final bubbleContent = LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final ratio = showGroupSender ? 0.82 : 0.76;
+        final cap = showGroupSender ? 600.0 : 560.0;
+        final bubbleMaxWidth = math.min(available * ratio, cap);
+        return Align(
+          alignment: fromMe ? Alignment.centerRight : Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              padding: EdgeInsets.fromLTRB(
+                3,
+                rowTopPadding,
+                3,
+                rowBottomPadding,
+              ),
+              decoration: BoxDecoration(
+                color: widget.highlighted
+                    ? scheme.tertiary.withValues(alpha: 0.24)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: row,
+            ),
           ),
-          child: row,
-        ),
-      ),
+        );
+      },
     );
 
     final timestamp = message.dateCreated == null
@@ -4361,13 +5269,13 @@ class _SystemRow extends StatelessWidget {
   final String baseLabel;
   final int mergedCount;
   final bool isUnknown;
-  final VoidCallback onDebug;
+  final VoidCallback? onDebug;
   const _SystemRow({
     required this.message,
     required this.baseLabel,
     this.mergedCount = 1,
     required this.isUnknown,
-    required this.onDebug,
+    this.onDebug,
   });
 
   @override
@@ -4639,9 +5547,7 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
       }
       final richStyle = DefaultTextStyle.of(textContext).style.merge(textStyle);
       return RichText(
-        textScaler: isLinuxDesktop
-            ? MediaQuery.textScalerOf(textContext)
-            : TextScaler.noScaling,
+        textScaler: MediaQuery.textScalerOf(textContext),
         text: TextSpan(style: richStyle, children: _spans ?? const []),
         selectionRegistrar: isLinuxDesktop
             ? SelectionContainer.maybeOf(textContext)
@@ -4652,9 +5558,7 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
       );
     }
 
-    return isLinuxDesktop
-        ? SelectionArea(child: Builder(builder: content))
-        : content(context);
+    return content(context);
   }
 
   List<InlineSpan> _buildSpans() {
@@ -4844,7 +5748,6 @@ class _VoiceRecordingBarState extends State<_VoiceRecordingBar> {
             Expanded(
               child: MicaGlassSurface(
                 borderRadius: 28,
-                color: scheme.surface.withValues(alpha: 0.70),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: SizedBox(
                   height: 52,
@@ -5044,7 +5947,6 @@ class _VoiceReviewBar extends StatelessWidget {
             Expanded(
               child: MicaGlassSurface(
                 borderRadius: 28,
-                color: scheme.surface.withValues(alpha: 0.70),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: SizedBox(
                   height: 52,
@@ -5087,9 +5989,10 @@ class _VoiceReviewBar extends StatelessWidget {
                 : MicaGlassCircleButton(
                     tooltip: MicaLocalizations.of(context).t('chat.send'),
                     onPressed: onSend,
+                    prominent: true,
                     color: scheme.primary,
                     iconColor: scheme.onPrimary,
-                    icon: const Icon(Icons.send_rounded),
+                    icon: const Icon(CupertinoIcons.arrow_up),
                   ),
           ],
         ),
@@ -5427,6 +6330,10 @@ class _ComposerState extends State<_Composer> {
       );
     }
 
+    if (maybeIsMiuixTheme(context, listen: true)) {
+      return _buildMiuixComposer(context);
+    }
+
     if (_isLiquidGlassTheme(context)) {
       return _buildLiquidComposer(context);
     }
@@ -5447,7 +6354,7 @@ class _ComposerState extends State<_Composer> {
 
     final panelOpen = widget.attachOpen || widget.emojiOpen;
     final bar = Container(
-      margin: EdgeInsets.fromLTRB(10, 6, 10, panelOpen ? 4 : 10),
+      margin: const EdgeInsets.fromLTRB(10, 6, 10, 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -5571,9 +6478,14 @@ class _ComposerState extends State<_Composer> {
         ],
       ),
     );
-    // SafeArea bottom is applied by the emoji panel when it's open; here the bar
-    // keeps its own bottom margin.
-    return SafeArea(top: false, child: RepaintBoundary(child: bar));
+    // SafeArea bottom is only applied when no bottom panel is open so the gap
+    // between the composer and AttachmentPanel / EmojiPanel / IME keyboard is
+    // identical (8dp).
+    return SafeArea(
+      top: false,
+      bottom: !panelOpen,
+      child: RepaintBoundary(child: bar),
+    );
   }
 
   Widget _inputField(Color onInput, Color hintColor, Color inputIconColor) =>
@@ -5595,126 +6507,235 @@ class _ComposerState extends State<_Composer> {
     final hintColor = scheme.onSurface.withValues(alpha: 0.58);
     final inputIconColor = scheme.onSurfaceVariant;
     final showEmoji = isLinuxDesktop || _focus.hasFocus || widget.emojiOpen;
-    final sharedGlass = canUseShaderGlass;
-
+    final glassQuality = maybeGlassQuality(context, listen: true);
     final panelOpen = widget.attachOpen || widget.emojiOpen;
-    final attachAndInput = Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        MicaGlassCircleButton(
-          key: _attachButtonKey,
-          useOwnLayer: !sharedGlass,
-          tooltip: MicaLocalizations.of(context).t('chat.attachments'),
-          onPressed: _openAttachmentMenu,
-          color: scheme.surface.withValues(alpha: 0.68),
-          icon: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 150),
-                  transitionBuilder: (child, anim) =>
-                      ScaleTransition(scale: anim, child: child),
-                  child: Icon(
-                    widget.attachOpen ? Icons.close : Icons.add,
-                    key: ValueKey(widget.attachOpen),
-                  ),
-                ),
-              ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: MicaGlassSurface(
-            useOwnLayer: !sharedGlass,
-            borderRadius: 28,
-            color: scheme.surface.withValues(alpha: 0.70),
-            padding: const EdgeInsets.only(left: 18, right: 4),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 52),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: _inputField(onInput, hintColor, scheme.primary),
-                  ),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    transitionBuilder: (child, anim) => ScaleTransition(
-                      scale: anim,
-                      child: FadeTransition(opacity: anim, child: child),
-                    ),
-                    child: showEmoji
-                        ? IconButton(
-                            key: const ValueKey('emoji-liquid'),
-                            tooltip: MicaLocalizations.of(
-                              context,
-                            ).t('chat.emoji'),
-                            visualDensity: VisualDensity.compact,
-                            color: widget.emojiOpen
-                                ? scheme.primary
-                                : inputIconColor,
-                            icon: const Icon(
-                              Icons.emoji_emotions_outlined,
-                              size: 22,
-                            ),
-                            onPressed: widget.onEmoji,
-                          )
-                        : IconButton(
-                            key: const ValueKey('voice-liquid'),
-                            tooltip: MicaLocalizations.of(
-                              context,
-                            ).t('chat.voiceMessage'),
-                            visualDensity: VisualDensity.compact,
-                            color: inputIconColor,
-                            icon: const Icon(Icons.mic_none, size: 22),
-                            onPressed: widget.onVoice,
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
 
     final bar = Container(
-      margin: EdgeInsets.fromLTRB(10, 6, 10, panelOpen ? 4 : 10),
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
+          MicaGlassCircleButton(
+            key: _attachButtonKey,
+            size: 46,
+            useOwnLayer: true,
+            tooltip: MicaLocalizations.of(context).t('chat.attachments'),
+            onPressed: _openAttachmentMenu,
+            icon: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 150),
+              transitionBuilder: (child, anim) =>
+                  ScaleTransition(scale: anim, child: child),
+              child: Icon(
+                widget.attachOpen ? CupertinoIcons.xmark : CupertinoIcons.plus,
+                key: ValueKey(widget.attachOpen),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
           Expanded(
-            child: sharedGlass
-                ? AdaptiveLiquidGlassLayer(
-                    quality: GlassQuality.standard,
-                    settings: micaGlassSettings(
-                      scheme.surface.withValues(alpha: 0.70),
-                      blur: 10,
+            child: MicaGlassSurface(
+              key: ValueKey('composer-input-$glassQuality'),
+              useOwnLayer: true,
+              quality: glassQuality,
+              borderRadius: 24,
+              padding: const EdgeInsets.only(left: 16, right: 4),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 46),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: _inputField(onInput, hintColor, scheme.primary),
                     ),
-                    child: attachAndInput,
-                  )
-                : attachAndInput,
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      transitionBuilder: (child, anim) => ScaleTransition(
+                        scale: anim,
+                        child: FadeTransition(opacity: anim, child: child),
+                      ),
+                      child: showEmoji
+                          ? IconButton(
+                              key: const ValueKey('emoji-liquid'),
+                              tooltip: MicaLocalizations.of(
+                                context,
+                              ).t('chat.emoji'),
+                              visualDensity: VisualDensity.compact,
+                              color: widget.emojiOpen
+                                  ? scheme.primary
+                                  : inputIconColor,
+                              icon: const Icon(
+                                Icons.emoji_emotions_outlined,
+                                size: 22,
+                              ),
+                              onPressed: widget.onEmoji,
+                            )
+                          : IconButton(
+                              key: const ValueKey('voice-liquid'),
+                              tooltip: MicaLocalizations.of(
+                                context,
+                              ).t('chat.voiceMessage'),
+                              visualDensity: VisualDensity.compact,
+                              color: inputIconColor,
+                              icon: const Icon(Icons.mic_none, size: 22),
+                              onPressed: widget.onVoice,
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
           const SizedBox(width: 8),
           AnimatedScale(
             duration: const Duration(milliseconds: 150),
             curve: Curves.easeOut,
             scale: widget.canSend ? 1.0 : 0.88,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 150),
-              opacity: widget.canSend ? 1.0 : 0.62,
-              child: MicaGlassCircleButton(
-                tooltip: MicaLocalizations.of(context).t('chat.send'),
-                onPressed: widget.canSend ? widget.onSend : null,
-                color: widget.canSend
-                    ? scheme.primary
-                    : scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                iconColor: widget.canSend
-                    ? scheme.onPrimary
-                    : scheme.onSurfaceVariant,
-                icon: const Icon(Icons.send_rounded),
-              ),
+            child: MicaGlassCircleButton(
+              size: 46,
+              useOwnLayer: true,
+              tooltip: MicaLocalizations.of(context).t('chat.send'),
+              onPressed: widget.canSend ? widget.onSend : null,
+              prominent: widget.canSend,
+              color: widget.canSend ? scheme.primary : null,
+              iconColor: widget.canSend
+                  ? scheme.onPrimary
+                  : scheme.onSurfaceVariant,
+              icon: const Icon(CupertinoIcons.arrow_up),
             ),
           ),
         ],
       ),
     );
-    return SafeArea(top: false, child: RepaintBoundary(child: bar));
+    return SafeArea(
+      top: false,
+      bottom: !panelOpen,
+      child: RepaintBoundary(child: bar),
+    );
+  }
+
+  Widget _buildMiuixComposer(BuildContext context) {
+    final colors = MiuixTheme.of(context).colors;
+    final onInput = colors.onSurfaceContainer;
+    final hintColor = colors.onSurfaceVariantSummary;
+    final inputIconColor = colors.onSurfaceVariantActions;
+    final showEmoji = isLinuxDesktop || _focus.hasFocus || widget.emojiOpen;
+    final panelOpen = widget.attachOpen || widget.emojiOpen;
+
+    // SafeArea bottom is inside the surface container (Option B: HyperOS native
+    // edge-to-edge flush bar extending behind the gesture pill).
+    final bar = Container(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        border: Border(
+          top: BorderSide(color: colors.dividerLine, width: 0.5),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        bottom: !panelOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              MicaMiuixIconButton(
+                key: _attachButtonKey,
+                size: 42,
+                backgroundColor: colors.secondaryVariant,
+                iconColor: colors.onSurface,
+                tooltip: MicaLocalizations.of(context).t('chat.attachments'),
+                onPressed: _openAttachmentMenu,
+                icon: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 150),
+                  transitionBuilder: (child, anim) =>
+                      ScaleTransition(scale: anim, child: child),
+                  child: Icon(
+                    widget.attachOpen
+                        ? Icons.close_rounded
+                        : Icons.add_rounded,
+                    key: ValueKey(widget.attachOpen),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: colors.secondaryVariant,
+                    shape: const MiuixSquircleBorder(cornerRadius: 21),
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 42),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 16, right: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: _inputField(
+                              onInput,
+                              hintColor,
+                              colors.primary,
+                            ),
+                          ),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            transitionBuilder: (child, anim) => ScaleTransition(
+                              scale: anim,
+                              child: FadeTransition(opacity: anim, child: child),
+                            ),
+                            child: showEmoji
+                                ? IconButton(
+                                    key: const ValueKey('emoji-miuix'),
+                                    tooltip: MicaLocalizations.of(
+                                      context,
+                                    ).t('chat.emoji'),
+                                    visualDensity: VisualDensity.compact,
+                                    color: widget.emojiOpen
+                                        ? colors.primary
+                                        : inputIconColor,
+                                    icon: const Icon(
+                                      Icons.emoji_emotions_outlined,
+                                      size: 22,
+                                    ),
+                                    onPressed: widget.onEmoji,
+                                  )
+                                : IconButton(
+                                    key: const ValueKey('voice-miuix'),
+                                    tooltip: MicaLocalizations.of(
+                                      context,
+                                    ).t('chat.voiceMessage'),
+                                    visualDensity: VisualDensity.compact,
+                                    color: inputIconColor,
+                                    icon: const Icon(Icons.mic_none, size: 22),
+                                    onPressed: widget.onVoice,
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              MicaMiuixIconButton(
+                size: 42,
+                tooltip: MicaLocalizations.of(context).t('chat.send'),
+                onPressed: widget.canSend ? widget.onSend : null,
+                backgroundColor: widget.canSend
+                    ? colors.primary
+                    : colors.secondaryVariant,
+                iconColor: widget.canSend
+                    ? colors.onPrimary
+                    : colors.onSurfaceVariantActions,
+                icon: const Icon(Icons.arrow_upward_rounded),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return RepaintBoundary(child: bar);
   }
 }
 
@@ -5736,274 +6757,7 @@ class EmojiPanel extends StatefulWidget {
     if (_recents.length > 24) _recents.removeRange(24, _recents.length);
   }
 
-  static const Map<String, List<String>> categories = {
-    'Smileys': [
-      '😀',
-      '😃',
-      '😄',
-      '😁',
-      '😆',
-      '😅',
-      '😂',
-      '🤣',
-      '🙂',
-      '🙃',
-      '😉',
-      '😊',
-      '😇',
-      '🥰',
-      '😍',
-      '🤩',
-      '😘',
-      '😗',
-      '😚',
-      '😙',
-      '😋',
-      '😛',
-      '😜',
-      '🤪',
-      '😝',
-      '🤗',
-      '🤔',
-      '🤐',
-      '😐',
-      '😴',
-      '😪',
-      '😌',
-      '😎',
-      '🥳',
-      '😏',
-      '😒',
-      '😔',
-      '😟',
-      '😕',
-      '🙁',
-      '😣',
-      '😖',
-      '😫',
-      '😩',
-      '🥺',
-      '😢',
-      '😭',
-      '😤',
-      '😠',
-      '😡',
-      '🤯',
-      '😳',
-      '🥵',
-      '🥶',
-      '😱',
-      '😨',
-      '😰',
-      '😥',
-      '🤥',
-      '🤫',
-      '😬',
-      '🙄',
-      '😯',
-      '🥱',
-    ],
-    'Gestures': [
-      '👍',
-      '👎',
-      '👏',
-      '🙌',
-      '🙏',
-      '🤝',
-      '👋',
-      '🤙',
-      '✌️',
-      '🤞',
-      '🫶',
-      '🤟',
-      '🤘',
-      '👌',
-      '🤏',
-      '👈',
-      '👉',
-      '👆',
-      '👇',
-      '✋',
-      '🖐️',
-      '🖖',
-      '💪',
-      '🦾',
-      '👀',
-      '👁️',
-      '🫡',
-      '🫠',
-      '🤌',
-      '✊',
-      '👊',
-      '🫵',
-    ],
-    'Hearts': [
-      '❤️',
-      '🧡',
-      '💛',
-      '💚',
-      '💙',
-      '💜',
-      '🖤',
-      '🤍',
-      '🤎',
-      '💔',
-      '❣️',
-      '💕',
-      '💞',
-      '💓',
-      '💗',
-      '💖',
-      '💘',
-      '💝',
-      '💟',
-      '♥️',
-      '💯',
-      '💢',
-      '💥',
-      '✨',
-      '⭐',
-      '🌟',
-      '💫',
-      '🔥',
-    ],
-    'Animals': [
-      '🐶',
-      '🐱',
-      '🐭',
-      '🐹',
-      '🐰',
-      '🦊',
-      '🐻',
-      '🐼',
-      '🐨',
-      '🐯',
-      '🦁',
-      '🐮',
-      '🐷',
-      '🐸',
-      '🐵',
-      '🐔',
-      '🐧',
-      '🐦',
-      '🐤',
-      '🦄',
-      '🐝',
-      '🦋',
-      '🐌',
-      '🐞',
-      '🐢',
-      '🐍',
-      '🐙',
-      '🦀',
-      '🐠',
-      '🐬',
-      '🐳',
-      '🐡',
-    ],
-    'Food': [
-      '🍏',
-      '🍎',
-      '🍐',
-      '🍊',
-      '🍋',
-      '🍌',
-      '🍉',
-      '🍇',
-      '🍓',
-      '🫐',
-      '🍒',
-      '🍑',
-      '🥭',
-      '🍍',
-      '🥥',
-      '🥝',
-      '🍅',
-      '🥑',
-      '🌽',
-      '🌶️',
-      '🍔',
-      '🍟',
-      '🍕',
-      '🌭',
-      '🥪',
-      '🌮',
-      '🍣',
-      '🍜',
-      '🍰',
-      '🍩',
-      '🍪',
-      '☕',
-    ],
-    'Activities': [
-      '⚽',
-      '🏀',
-      '🏈',
-      '⚾',
-      '🎾',
-      '🏐',
-      '🏉',
-      '🎱',
-      '🏓',
-      '🏸',
-      '🥅',
-      '🎯',
-      '🎮',
-      '🎲',
-      '🎸',
-      '🎧',
-      '🎉',
-      '🎊',
-      '🎁',
-      '🏆',
-      '🥇',
-      '🚗',
-      '✈️',
-      '🚀',
-      '🏝️',
-      '🎢',
-      '🎡',
-      '📷',
-      '💻',
-      '📱',
-      '⌚',
-      '💡',
-    ],
-    'Symbols': [
-      '✅',
-      '❌',
-      '⚠️',
-      '❓',
-      '❗',
-      '💤',
-      '♻️',
-      '🔔',
-      '🔕',
-      '🔒',
-      '🔑',
-      '🔗',
-      '📌',
-      '📎',
-      '✏️',
-      '📝',
-      '➡️',
-      '⬅️',
-      '⬆️',
-      '⬇️',
-      '🔄',
-      '🔝',
-      '🆗',
-      '🆕',
-      '🚫',
-      '💲',
-      '🎵',
-      '🎶',
-      '™️',
-      '©️',
-      '®️',
-      '🔆',
-    ],
-  };
+  static const Map<String, List<String>> categories = kEmojiCategories;
 
   @override
   State<EmojiPanel> createState() => _EmojiPanelState();
@@ -6016,17 +6770,140 @@ class _EmojiPanelState extends State<EmojiPanel> {
 
   String _category = EmojiPanel.categories.keys.first;
   double _height = _initialHeight;
+  int _maxUnicodeVersion = initialSupportedEmojiUnicodeVersion();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadSupportedEmojiVersion());
+  }
+
+  Future<void> _loadSupportedEmojiVersion() async {
+    final version = await resolveSupportedEmojiUnicodeVersion();
+    if (mounted && version != _maxUnicodeVersion) {
+      setState(() => _maxUnicodeVersion = version);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final maxHeight = MediaQuery.sizeOf(context).height * _maxScreenFraction;
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
+    final outerBottomMargin = glass ? 8.0 : 0.0;
+    final maxHeight =
+        (MediaQuery.sizeOf(context).height * _maxScreenFraction -
+                outerBottomMargin)
+            .clamp(0.0, double.infinity);
     final minHeight = maxHeight < _minHeight ? maxHeight : _minHeight;
     final panelHeight = _height.clamp(minHeight, maxHeight).toDouble();
     final hasRecents = EmojiPanel._recents.isNotEmpty;
+    final visibleCategories = emojiCategoriesForUnicodeVersion(
+      _maxUnicodeVersion,
+    );
     final emoji = _category == 'Recent'
         ? EmojiPanel._recents
-        : (EmojiPanel.categories[_category] ?? const <String>[]);
+        : (visibleCategories[_category] ?? const <String>[]);
+    final panelBody = Column(
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragUpdate: (details) {
+            setState(() {
+              _height = (_height - details.delta.dy)
+                  .clamp(minHeight, maxHeight)
+                  .toDouble();
+            });
+          },
+          child: SizedBox(
+            height: 20,
+            child: Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          ),
+        ),
+        // Category tabs (Recent first when available).
+        SizedBox(
+          height: 44,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            children: [
+              if (hasRecents)
+                _CategoryTab(
+                  icon: Icons.history,
+                  selected: _category == 'Recent',
+                  onTap: () => setState(() => _category = 'Recent'),
+                ),
+              for (final entry in EmojiPanel.categories.entries)
+                _CategoryTab(
+                  icon: _iconFor(entry.key),
+                  selected: _category == entry.key,
+                  onTap: () => setState(() => _category = entry.key),
+                ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: GridView.extent(
+            // Reflows by width → works in narrow + wide layouts.
+            maxCrossAxisExtent: 48,
+            padding: const EdgeInsets.all(8),
+            physics: const BouncingScrollPhysics(),
+            children: [
+              for (final e in emoji)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => widget.onPick(e),
+                  child: Center(
+                    child: Text(e, style: const TextStyle(fontSize: 26)),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (glass) {
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+          child: SizedBox(
+            height: panelHeight,
+            child: MicaGlassSurface(
+              borderRadius: 26,
+              useOwnLayer: true,
+              child: panelBody,
+            ),
+          ),
+        ),
+      );
+    }
+    if (miuix) {
+      final colors = MiuixTheme.of(context).colors;
+      return Container(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          border: Border(
+            top: BorderSide(color: colors.dividerLine, width: 0.5),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(height: panelHeight, child: panelBody),
+        ),
+      );
+    }
+    // MD3: original flush bottom drawer extending behind the gesture bar.
     return Container(
       height: panelHeight,
       decoration: BoxDecoration(
@@ -6036,77 +6913,8 @@ class _EmojiPanelState extends State<EmojiPanel> {
           topRight: Radius.circular(18),
         ),
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragUpdate: (details) {
-                setState(() {
-                  _height = (_height - details.delta.dy)
-                      .clamp(minHeight, maxHeight)
-                      .toDouble();
-                });
-              },
-              child: SizedBox(
-                height: 20,
-                child: Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            // Category tabs (Recent first when available).
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                children: [
-                  if (hasRecents)
-                    _CategoryTab(
-                      icon: Icons.history,
-                      selected: _category == 'Recent',
-                      onTap: () => setState(() => _category = 'Recent'),
-                    ),
-                  for (final entry in EmojiPanel.categories.entries)
-                    _CategoryTab(
-                      icon: _iconFor(entry.key),
-                      selected: _category == entry.key,
-                      onTap: () => setState(() => _category = entry.key),
-                    ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: GridView.extent(
-                // Reflows by width → works in narrow + wide layouts.
-                maxCrossAxisExtent: 48,
-                padding: const EdgeInsets.all(8),
-                physics: const BouncingScrollPhysics(),
-                children: [
-                  for (final e in emoji)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => widget.onPick(e),
-                      child: Center(
-                        child: Text(e, style: const TextStyle(fontSize: 26)),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(top: false, child: panelBody),
     );
   }
 
@@ -6124,6 +6932,10 @@ class _EmojiPanelState extends State<EmojiPanel> {
         return Icons.restaurant_outlined;
       case 'Activities':
         return Icons.sports_basketball_outlined;
+      case 'Travel':
+        return Icons.directions_car_outlined;
+      case 'Objects':
+        return Icons.lightbulb_outline;
       default:
         return Icons.tag;
     }
@@ -6194,37 +7006,81 @@ class _ThreadDetailsSheet extends StatefulWidget {
 
 class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
   late String _activeGuid = widget.active.guid;
-  List<MessageModel> _cachedMessages = const [];
-  bool _cacheLoadStarted = false;
+  final _media = <AttachmentModel>[];
+  final _files = <AttachmentModel>[];
+  final _links = <String>{};
+
+  Stream<MessageModel> _messages({bool search = false}) =>
+      context.read<AppController>().cache.threadDetails(
+        widget.merged.routes.map((r) => r.guid).toList(),
+        widget.messages,
+        includePlainText: search,
+      );
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_cacheLoadStarted) return;
-    _cacheLoadStarted = true;
-    final cache = context.read<AppController>().cache;
-    unawaited(() async {
-      final cached = <MessageModel>[];
-      for (final route in widget.merged.routes) {
-        cached.addAll(await cache.listAllMessages(route.guid));
-      }
-      if (!mounted) return;
-      setState(() => _cachedMessages = cached);
-    }());
+  void initState() {
+    super.initState();
+    unawaited(_loadDetails());
   }
 
-  List<MessageModel> get _detailMessages {
-    final byKey = <String, MessageModel>{};
-    for (final message in _cachedMessages) {
-      byKey[message.dedupeKey] = message;
+  Future<void> _loadDetails() async {
+    final seen = <String>{};
+    final linkPreviews = <String>{};
+
+    void ingestMessage(MessageModel message) {
+      if (message.isRetracted || message.dateRetracted != null) return;
+      final kind = renderableKindFor(message);
+      if (kind == MessageRenderableKind.retracted ||
+          kind == MessageRenderableKind.unknown) {
+        return;
+      }
+      if (_links.length < 40) {
+        final text = displayText(message);
+        final url = text == null ? null : firstUrlInText(text);
+        if (url != null) _links.add(url);
+      }
+      for (final a in message.attachments) {
+        if (a.isOpaquePreviewPayload ||
+            (a.guid.isNotEmpty && !seen.add(a.guid))) {
+          continue;
+        }
+        if (a.canRenderInlineImage || a.isVideo) {
+          if (!a.isStickerLike) _media.add(a);
+        } else if (!a.isLinkPreview && _files.length < 60) {
+          _files.add(a);
+        }
+        if (a.isLinkPreview && linkPreviews.length < 40) {
+          linkPreviews.add(a.displayName);
+        }
+      }
     }
-    // Live rows win over their cached copies (delivery state, edits, etc.).
-    for (final message in widget.messages) {
-      byKey[message.dedupeKey] = message;
+
+    await for (final message in _messages()) {
+      if (!mounted) return;
+      ingestMessage(message);
     }
-    final merged = byKey.values.toList(growable: false);
-    merged.sort((a, b) => (b.dateCreated ?? 0).compareTo(a.dateCreated ?? 0));
-    return merged;
+
+    // Supplement with server-side full-history index when online (gracefully
+    // skipped on older servers that do not expose /api/chats/media).
+    final api = widget.api;
+    if (api != null) {
+      final routes = widget.merged.routes.map((r) => r.guid).toList();
+      for (final kind in const ['media', 'files', 'links']) {
+        try {
+          final page = await api.getChatMedia(routes, kind: kind, limit: 60);
+          if (!mounted) return;
+          for (final message in page.messages) {
+            ingestMessage(message);
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      final remaining = (40 - _links.length).clamp(0, 40);
+      _links.addAll(linkPreviews.difference(_links).take(remaining));
+    });
   }
 
   @override
@@ -6236,56 +7092,18 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
     final customAvatarPath = app.customAvatarPathFor(avatarKey);
     final routeGuids = widget.merged.routes.map((r) => r.guid).toList();
     final muted = app.areChatsMuted(routeGuids);
-    final detailMessages = _detailMessages;
-    final visibleDetailMessages = detailMessages
-        .where((message) {
-          if (message.isRetracted || message.dateRetracted != null) {
-            return false;
-          }
-          final kind = renderableKindFor(message);
-          return kind != MessageRenderableKind.retracted &&
-              kind != MessageRenderableKind.unknown;
-        })
-        .toList(growable: false);
-    final attachmentsByKey = <String, AttachmentModel>{};
-    for (final message in visibleDetailMessages) {
-      for (var i = 0; i < message.attachments.length; i++) {
-        final attachment = message.attachments[i];
-        if (attachment.isOpaquePreviewPayload) continue;
-        final key = attachment.guid.isNotEmpty
-            ? attachment.guid
-            : '${message.dedupeKey}:$i';
-        attachmentsByKey.putIfAbsent(key, () => attachment);
-      }
-    }
-    final allAttachments = attachmentsByKey.values.toList(growable: false);
-    // Recent photos/videos only — stickers are excluded from the media grid,
-    // which shows 11 with a "show all" tile when there are more (C53).
-    final mediaAll = allAttachments
-        .where((a) => (a.canRenderInlineImage || a.isVideo) && !a.isStickerLike)
-        .toList(growable: false);
-    final media = mediaAll.take(11).toList(growable: false);
-    final images = mediaAll
+    final media = _media.take(11).toList(growable: false);
+    final images = _media
         .where((a) => a.canRenderInlineImage)
         .toList(growable: false);
-    final files = allAttachments
-        .where((a) => !a.canRenderInlineImage && !a.isVideo && !a.isLinkPreview)
-        .take(18)
-        .toList(growable: false);
-    final linkSet = <String>{};
-    for (final m in visibleDetailMessages) {
-      final text = displayText(m);
-      final url = text == null ? null : firstUrlInText(text);
-      if (url != null) linkSet.add(url);
-    }
-    for (final a in allAttachments) {
-      if (a.isLinkPreview) linkSet.add(a.displayName);
-    }
-    final linkUrls = linkSet.take(4).toList(growable: false);
+    final files = _files;
+    final linkUrls = _links;
     final insets = activeKeyboardInset(context);
     final theme = context.watch<ThemeController>();
     final glass = theme.useLiquidGlass;
-    final neutralSurfaces = theme.useBlackWhite || theme.useLinuxTheme;
+    final miuix = theme.useMiuix && !theme.useLinuxTheme;
+    final neutralSurfaces =
+        theme.useBlackWhite || theme.useLinuxTheme || miuix;
     final headerBg = glass
         ? liquidGlassHeaderColor(context)
         : neutralSurfaces
@@ -6311,30 +7129,20 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
         .toSet()
         .toList(growable: false);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(MicaLocalizations.of(context).t('details.title')),
-        backgroundColor: headerBg,
-        surfaceTintColor: Colors.transparent,
-        actions: [
-          IconButton(
-            tooltip: MicaLocalizations.of(context).t('chat.search'),
-            icon: const Icon(Icons.search),
-            onPressed: _showDetailsSearchSheet,
+    final detailsBody = Builder(
+      builder: (bodyContext) => SafeArea(
+        top: false,
+        bottom: false,
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            glass && !isLinuxDesktop
+                ? micaGlassTopClearance(bodyContext, extra: 6)
+                : 12,
+            16,
+            24 + insets + MediaQuery.paddingOf(bodyContext).bottom,
           ),
-        ],
-      ),
-      body: DecoratedBox(
-        decoration: BoxDecoration(color: headerBg),
-        child: ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          child: DecoratedBox(
-            decoration: pageDecoration,
-            child: SafeArea(
-              top: false,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 24 + insets),
-                children: [
+          children: [
                   Row(
                     children: [
                       HandleAvatar(
@@ -6408,7 +7216,7 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                     strings.t('details.actions'),
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
-                  SwitchListTile(
+                  MicaGlassSwitchTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(strings.t('details.mute')),
                     subtitle: Text(strings.t('details.muteBody')),
@@ -6515,7 +7323,7 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                   // C68 (beta): merge every iMessage route of this contact into
                   // one displayed thread. Sends still use the selected route.
                   if (!isGroup && imessageRoutes.length > 1)
-                    SwitchListTile(
+                    MicaGlassSwitchTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(strings.t('details.mergedDisplay')),
                       subtitle: Text(strings.t('details.mergedDisplayBody')),
@@ -6536,13 +7344,13 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                       api: api,
                       media: media,
                       images: images,
-                      extraCount: mediaAll.length - media.length,
+                      extraCount: _media.length - media.length,
                       onShowAll: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => _AllMediaScreen(
                             api: api,
                             title: widget.title,
-                            media: mediaAll,
+                            media: _media,
                           ),
                         ),
                       ),
@@ -6570,6 +7378,18 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
+                        onTap: () async {
+                          final uri = Uri.tryParse(url);
+                          if (uri == null ||
+                              !(uri.scheme == 'http' ||
+                                  uri.scheme == 'https')) {
+                            return;
+                          }
+                          await launchUrl(
+                            uri,
+                            mode: LaunchMode.externalApplication,
+                          );
+                        },
                       ),
                     const Divider(height: 24),
                   ],
@@ -6594,7 +7414,11 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        subtitle: Text(a.displayKind),
+                        subtitle: Text(
+                          a.totalBytes > 0
+                              ? '${a.displayKind} · ${formatCompactBytes(a.totalBytes)}'
+                              : a.displayKind,
+                        ),
                         trailing: isLinuxDesktop
                             ? IconButton(
                                 tooltip: MaterialLocalizations.of(
@@ -6608,6 +7432,11 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                                 ),
                               )
                             : null,
+                        onTap: () => showAttachmentActions(
+                          context,
+                          api: api,
+                          attachment: a,
+                        ),
                         onLongPress: () => showAttachmentActions(
                           context,
                           api: api,
@@ -6619,7 +7448,695 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                 ],
               ),
             ),
+            );
+    if (miuix && !isLinuxDesktop) {
+      final mc = MiuixTheme.of(context).colors;
+      return MicaMiuixScaffold(
+        containerColor: mc.surface,
+        topBar: MicaMiuixSmallAppBar(
+          title: MicaLocalizations.of(context).t('details.title'),
+          navigationIcon: Navigator.of(context).canPop()
+              ? MicaMiuixIconButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
+          actions: [
+            MicaMiuixIconButton(
+              tooltip: MicaLocalizations.of(context).t('chat.search'),
+              icon: const Icon(Icons.search_rounded),
+              onPressed: _showDetailsSearchSheet,
+            ),
+          ],
+        ),
+        content: (contentPadding) => ListView(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            contentPadding.top + 8,
+            12,
+            contentPadding.bottom + 24 + insets,
           ),
+          children: [
+            // HyperOS centered contact hero card.
+            MiuixCard(
+              insideMargin: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+              child: Column(
+                children: [
+                  HandleAvatar(
+                    title: widget.title,
+                    handle: widget.active.isGroup
+                        ? null
+                        : widget.active.chatIdentifier,
+                    participantHandles: widget.active.participants,
+                    isGroup: widget.active.isGroup,
+                    radius: 38,
+                    localAvatarPath: customAvatarPath,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: mc.onSurface,
+                    ),
+                  ),
+                  if (detailSubtitle != null && detailSubtitle.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      detailSubtitle,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: mc.onSurfaceVariantSummary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      MicaMiuixButton(
+                        minHeight: 38,
+                        insideMargin: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: customAvatarPath == null
+                            ? strings.t('details.setAvatar')
+                            : strings.t('details.changeAvatar'),
+                        onPressed: () => _pickCustomAvatar(avatarKey),
+                      ),
+                      if (customAvatarPath != null)
+                        MicaMiuixButton(
+                          minHeight: 38,
+                          destructive: true,
+                          insideMargin: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          icon: const Icon(Icons.delete_outline),
+                          label: strings.t('details.removeAvatar'),
+                          onPressed: () => _clearCustomAvatar(avatarKey),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Row of 3 HyperOS squircle quick-action tiles.
+            Row(
+              children: [
+                Expanded(
+                  child: MicaMiuixQuickTile(
+                    active: muted,
+                    icon: Icon(
+                      muted
+                          ? Icons.notifications_off_rounded
+                          : Icons.notifications_none_rounded,
+                    ),
+                    label: strings.t('details.mute'),
+                    onPressed: () async {
+                      try {
+                        await app.setChatsMuted(routeGuids, !muted);
+                      } on ApiException catch (error) {
+                        if (context.mounted) {
+                          TopBanner.show(context, error.friendly);
+                        }
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: MicaMiuixQuickTile(
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: strings.t('details.refresh'),
+                    onPressed: () {
+                      widget.onRefresh();
+                      TopBanner.show(context, strings.t('details.refreshing'));
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: MicaMiuixQuickTile(
+                    icon: const Icon(Icons.history_rounded),
+                    label: strings.t('details.fetchMore'),
+                    onPressed: () {
+                      widget.onLoadOlder();
+                      TopBanner.show(context, strings.t('details.fetching'));
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // Routes / Group members grouped card.
+            MicaMiuixSectionCard(
+              title: isGroup
+                  ? strings.t('details.accounts')
+                  : strings.t('details.routes'),
+              insertDividers: true,
+              children: [
+                if (isGroup) ...[
+                  if (participants.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        strings.t('details.noAccounts'),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: mc.onSurfaceVariantSummary,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final handle in participants)
+                      MiuixBasicComponent(
+                        title: widget.resolveName(handle) ?? handle,
+                        summary: widget.resolveName(handle) != null
+                            ? handle
+                            : null,
+                        startAction: wrapMiuixStartAction(
+                          HandleAvatar(
+                            title: widget.resolveName(handle) ?? handle,
+                            handle: handle,
+                            radius: 17,
+                          ),
+                          width: 36,
+                        ),
+                      ),
+                ] else ...[
+                  for (final r in widget.merged.routes)
+                    MiuixRadioButtonPreference(
+                      title: r.service.label,
+                      summary: r.chatIdentifier,
+                      selected: r.guid == _activeGuid,
+                      radioButtonLocation: MiuixRadioButtonLocation.end,
+                      onClick: () {
+                        setState(() => _activeGuid = r.guid);
+                        widget.onSwitchRoute(r);
+                      },
+                    ),
+                  if (imessageRoutes.length > 1)
+                    MiuixSwitchPreference(
+                      title: strings.t('details.mergedDisplay'),
+                      summary: strings.t('details.mergedDisplayBody'),
+                      value: app.isMergedDisplayEnabled(mergedKey),
+                      onChanged: (value) async {
+                        await app.setMergedDisplayEnabled(mergedKey, value);
+                        widget.onMergedDisplayChanged();
+                      },
+                    ),
+                ],
+              ],
+            ),
+            if (api != null && media.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              MicaMiuixSectionCard(
+                title: strings.t('chat.media'),
+                insideMargin: const EdgeInsets.all(10),
+                children: [
+                  _DetailsMediaGrid(
+                    api: api,
+                    media: media,
+                    images: images,
+                    extraCount: _media.length - media.length,
+                    onShowAll: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _AllMediaScreen(
+                          api: api,
+                          title: widget.title,
+                          media: _media,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (linkUrls.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              MicaMiuixSectionCard(
+                title: strings.t('details.links'),
+                insertDividers: true,
+                children: [
+                  for (final url in linkUrls)
+                    MiuixArrowPreference(
+                      title: url,
+                      summary: Uri.tryParse(url)?.host.isNotEmpty == true
+                          ? Uri.parse(url).host
+                          : null,
+                      startAction: wrapMiuixStartAction(
+                        Icon(
+                          Icons.link_rounded,
+                          size: 20,
+                          color: mc.primary,
+                        ),
+                      ),
+                      onClick: () async {
+                        final uri = Uri.tryParse(url);
+                        if (uri == null ||
+                            !(uri.scheme == 'http' || uri.scheme == 'https')) {
+                          return;
+                        }
+                        await launchUrl(
+                          uri,
+                          mode: LaunchMode.externalApplication,
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ],
+            if (api != null && files.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              MicaMiuixSectionCard(
+                title: strings.t('details.files'),
+                insertDividers: true,
+                children: [
+                  for (final a in files)
+                    MiuixArrowPreference(
+                      title: a.displayName,
+                      summary: a.totalBytes > 0
+                          ? '${a.displayKind} · ${formatCompactBytes(a.totalBytes)}'
+                          : a.displayKind,
+                      startAction: wrapMiuixStartAction(
+                        Icon(
+                          a.isAudio
+                              ? Icons.graphic_eq_rounded
+                              : a.isLocation
+                              ? Icons.location_on_outlined
+                              : Icons.insert_drive_file_outlined,
+                          size: 20,
+                          color: mc.primary,
+                        ),
+                      ),
+                      onClick: () => showAttachmentActions(
+                        context,
+                        api: api,
+                        attachment: a,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+    if (glass && !isLinuxDesktop) {
+      final glassDetailsBody = Builder(
+        builder: (bodyContext) => SafeArea(
+          top: false,
+          bottom: false,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              micaGlassTopClearance(bodyContext, extra: 12),
+              16,
+              28 + insets + MediaQuery.paddingOf(bodyContext).bottom,
+            ),
+            children: [
+              // Apple iOS 27 Messages centered contact hero.
+              Column(
+                children: [
+                  HandleAvatar(
+                    title: widget.title,
+                    handle: widget.active.isGroup
+                        ? null
+                        : widget.active.chatIdentifier,
+                    participantHandles: widget.active.participants,
+                    isGroup: widget.active.isGroup,
+                    radius: 42,
+                    localAvatarPath: customAvatarPath,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  if (detailSubtitle != null && detailSubtitle.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      detailSubtitle,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      MicaGlassButton(
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        icon: const Icon(CupertinoIcons.photo, size: 16),
+                        label: customAvatarPath == null
+                            ? strings.t('details.setAvatar')
+                            : strings.t('details.changeAvatar'),
+                        onPressed: () => _pickCustomAvatar(avatarKey),
+                      ),
+                      if (customAvatarPath != null)
+                        MicaGlassButton(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          destructive: true,
+                          icon: const Icon(CupertinoIcons.trash, size: 16),
+                          label: strings.t('details.removeAvatar'),
+                          onPressed: () => _clearCustomAvatar(avatarKey),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              // Row of 3 floating Liquid Glass quick-action tiles.
+              Row(
+                children: [
+                  Expanded(
+                    child: MicaGlassQuickTile(
+                      active: muted,
+                      icon: Icon(
+                        muted
+                            ? CupertinoIcons.bell_slash_fill
+                            : CupertinoIcons.bell,
+                      ),
+                      label: strings.t('details.mute'),
+                      onPressed: () async {
+                        try {
+                          await app.setChatsMuted(routeGuids, !muted);
+                        } on ApiException catch (error) {
+                          if (context.mounted) {
+                            TopBanner.show(context, error.friendly);
+                          }
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: MicaGlassQuickTile(
+                      icon: const Icon(CupertinoIcons.arrow_clockwise),
+                      label: strings.t('details.refresh'),
+                      onPressed: () {
+                        widget.onRefresh();
+                        TopBanner.show(context, strings.t('details.refreshing'));
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: MicaGlassQuickTile(
+                      icon: const Icon(CupertinoIcons.clock),
+                      label: strings.t('details.fetchMore'),
+                      onPressed: () {
+                        widget.onLoadOlder();
+                        TopBanner.show(context, strings.t('details.fetching'));
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              // Routes / Group members inset-grouped card.
+              MicaGlassSectionCard(
+                title: isGroup
+                    ? strings.t('details.accounts')
+                    : strings.t('details.routes'),
+                dividerIndent: 52,
+                children: [
+                  if (isGroup) ...[
+                    if (participants.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          strings.t('details.noAccounts'),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      )
+                    else
+                      for (final handle in participants)
+                        ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 2,
+                          ),
+                          leading: HandleAvatar(
+                            title: widget.resolveName(handle) ?? handle,
+                            handle: handle,
+                            radius: 17,
+                          ),
+                          title: Text(widget.resolveName(handle) ?? handle),
+                          subtitle: widget.resolveName(handle) != null
+                              ? Text(handle)
+                              : null,
+                        ),
+                  ] else ...[
+                    for (final r in widget.merged.routes)
+                      ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 2,
+                        ),
+                        leading: Icon(
+                          r.service == ChatService.imessage
+                              ? CupertinoIcons.chat_bubble_fill
+                              : CupertinoIcons.chat_bubble_text_fill,
+                          size: 20,
+                          color: r.service == ChatService.imessage
+                              ? scheme.primary
+                              : const Color(0xFF34C759),
+                        ),
+                        title: Text(
+                          r.service.label,
+                          style: const TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                        subtitle: r.chatIdentifier != null
+                            ? Text(r.chatIdentifier!)
+                            : null,
+                        trailing: r.guid == _activeGuid
+                            ? Icon(
+                                CupertinoIcons.check_mark,
+                                size: 18,
+                                color: scheme.primary,
+                              )
+                            : null,
+                        onTap: () {
+                          setState(() => _activeGuid = r.guid);
+                          widget.onSwitchRoute(r);
+                        },
+                      ),
+                    if (imessageRoutes.length > 1)
+                      MicaGlassSwitchTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 2,
+                        ),
+                        title: Text(strings.t('details.mergedDisplay')),
+                        subtitle: Text(strings.t('details.mergedDisplayBody')),
+                        value: app.isMergedDisplayEnabled(mergedKey),
+                        onChanged: (value) async {
+                          await app.setMergedDisplayEnabled(mergedKey, value);
+                          widget.onMergedDisplayChanged();
+                        },
+                      ),
+                  ],
+                ],
+              ),
+              if (api != null && media.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                MicaGlassSectionCard(
+                  title: strings.t('chat.media'),
+                  padding: const EdgeInsets.all(10),
+                  insertDividers: false,
+                  children: [
+                    _DetailsMediaGrid(
+                      api: api,
+                      media: media,
+                      images: images,
+                      extraCount: _media.length - media.length,
+                      onShowAll: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => _AllMediaScreen(
+                            api: api,
+                            title: widget.title,
+                            media: _media,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (linkUrls.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                MicaGlassSectionCard(
+                  title: strings.t('details.links'),
+                  dividerIndent: 52,
+                  children: [
+                    for (final url in linkUrls)
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 2,
+                        ),
+                        leading: Icon(
+                          CupertinoIcons.link,
+                          size: 20,
+                          color: scheme.primary,
+                        ),
+                        title: Text(
+                          url,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Uri.tryParse(url)?.host.isNotEmpty == true
+                            ? Text(Uri.parse(url).host)
+                            : null,
+                        trailing: Icon(
+                          CupertinoIcons.chevron_forward,
+                          size: 16,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                        ),
+                        onTap: () async {
+                          final uri = Uri.tryParse(url);
+                          if (uri == null ||
+                              !(uri.scheme == 'http' ||
+                                  uri.scheme == 'https')) {
+                            return;
+                          }
+                          await launchUrl(
+                            uri,
+                            mode: LaunchMode.externalApplication,
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ],
+              if (api != null && files.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                MicaGlassSectionCard(
+                  title: strings.t('details.files'),
+                  dividerIndent: 52,
+                  children: [
+                    for (final a in files)
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 2,
+                        ),
+                        leading: Icon(
+                          a.isAudio
+                              ? CupertinoIcons.waveform
+                              : a.isLocation
+                              ? CupertinoIcons.location_solid
+                              : CupertinoIcons.doc_fill,
+                          size: 20,
+                          color: scheme.primary,
+                        ),
+                        title: Text(
+                          a.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          a.totalBytes > 0
+                              ? '${a.displayKind} · ${formatCompactBytes(a.totalBytes)}'
+                              : a.displayKind,
+                        ),
+                        trailing: Icon(
+                          CupertinoIcons.chevron_forward,
+                          size: 16,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                        ),
+                        onTap: () => showAttachmentActions(
+                          context,
+                          api: api,
+                          attachment: a,
+                        ),
+                        onLongPress: () => showAttachmentActions(
+                          context,
+                          api: api,
+                          attachment: a,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+      return MicaGlassScaffold(
+        backgroundColor: liquidGlassPageColor(context),
+        appBar: buildMicaGlassAppBar(
+          leading: Navigator.of(context).canPop()
+              ? MicaGlassNavButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(CupertinoIcons.back),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
+          title: Text(
+            MicaLocalizations.of(context).t('details.title'),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          actions: [
+            MicaGlassNavButton(
+              tooltip: MicaLocalizations.of(context).t('chat.search'),
+              icon: const Icon(CupertinoIcons.search),
+              onPressed: _showDetailsSearchSheet,
+            ),
+          ],
+        ),
+        body: glassDetailsBody,
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(MicaLocalizations.of(context).t('details.title')),
+        backgroundColor: headerBg,
+        surfaceTintColor: Colors.transparent,
+        actions: [
+          IconButton(
+            tooltip: MicaLocalizations.of(context).t('chat.search'),
+            icon: const Icon(Icons.search),
+            onPressed: _showDetailsSearchSheet,
+          ),
+        ],
+      ),
+      body: DecoratedBox(
+        decoration: BoxDecoration(color: headerBg),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          child: DecoratedBox(decoration: pageDecoration, child: detailsBody),
         ),
       ),
     );
@@ -6630,7 +8147,9 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
       context: context,
       isScrollControlled: true,
       builder: (context) => _ThreadSearchSheet(
-        messages: _detailMessages,
+        messages: () => _messages(search: true),
+        api: widget.api,
+        routes: widget.merged.routes.map((r) => r.guid).toList(),
         resolveName: widget.resolveName,
         onSelect: (guid) {
           Navigator.of(context).pop();
@@ -6680,12 +8199,16 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
 }
 
 class _ThreadSearchSheet extends StatefulWidget {
-  final List<MessageModel> messages;
+  final Stream<MessageModel> Function() messages;
+  final ApiClient? api;
+  final List<String> routes;
   final String? Function(String? handle) resolveName;
   final ValueChanged<String> onSelect;
 
   const _ThreadSearchSheet({
     required this.messages,
+    this.api,
+    this.routes = const [],
     required this.resolveName,
     required this.onSelect,
   });
@@ -6697,9 +8220,69 @@ class _ThreadSearchSheet extends StatefulWidget {
 class _ThreadSearchSheetState extends State<_ThreadSearchSheet> {
   final _search = TextEditingController();
   String _query = '';
+  List<MessageModel> results = const [];
+  StreamSubscription<MessageModel>? _searching;
+  int _searchGen = 0;
+
+  void _searchFor(String input) {
+    _searching?.cancel();
+    final gen = ++_searchGen;
+    final query = input.trim().toLowerCase();
+    setState(() {
+      _query = input;
+      results = const [];
+      _searching = null;
+    });
+    if (query.isEmpty) return;
+    final merged = <String, MessageModel>{};
+
+    void publish() {
+      if (!mounted || gen != _searchGen) return;
+      final list = merged.values.toList()
+        ..sort((a, b) => (b.dateCreated ?? 0).compareTo(a.dateCreated ?? 0));
+      setState(() => results = list);
+    }
+
+    _searching = widget
+        .messages()
+        .where(
+          (m) =>
+              (displayText(m) ?? m.text ?? '').toLowerCase().contains(query) ||
+              m.attachments.any(
+                (a) => a.displayName.toLowerCase().contains(query),
+              ),
+        )
+        .listen(
+          (m) => merged[m.serverKey] = m,
+          onDone: () {
+            if (!mounted || gen != _searchGen) return;
+            _searching = null;
+            publish();
+          },
+        );
+
+    final api = widget.api;
+    if (api != null) {
+      unawaited(() async {
+        try {
+          final page = await api.searchMessages(
+            input.trim(),
+            routes: widget.routes,
+            limit: 50,
+          );
+          if (!mounted || gen != _searchGen) return;
+          for (final m in page.messages) {
+            merged.putIfAbsent(m.serverKey, () => m);
+          }
+          publish();
+        } catch (_) {}
+      }());
+    }
+  }
 
   @override
   void dispose() {
+    _searching?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -6708,18 +8291,7 @@ class _ThreadSearchSheetState extends State<_ThreadSearchSheet> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final strings = MicaLocalizations.of(context);
-    final q = _query.trim().toLowerCase();
-    final results = q.isEmpty
-        ? const <MessageModel>[]
-        : (widget.messages
-              .where(
-                (m) =>
-                    (displayText(m) ?? m.text ?? '').toLowerCase().contains(q),
-              )
-              .toList(growable: false)
-            ..sort(
-              (a, b) => (b.dateCreated ?? 0).compareTo(a.dateCreated ?? 0),
-            ));
+    final q = _query.trim();
     final insets = activeKeyboardInset(context);
 
     final height = math.min(
@@ -6764,27 +8336,28 @@ class _ThreadSearchSheetState extends State<_ThreadSearchSheet> {
                             icon: const Icon(Icons.close),
                             onPressed: () {
                               _search.clear();
-                              setState(() => _query = '');
+                              _searchFor('');
                             },
                           ),
                   ),
-                  onChanged: (v) => setState(() => _query = v),
+                  onChanged: _searchFor,
                 ),
                 const SizedBox(height: 12),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: Text(
-                    q.isEmpty
-                        ? strings.t('chat.searchPrompt')
-                        : results.isEmpty
-                        ? strings.t('chat.searchNoMatches')
-                        : strings
-                              .t('chat.searchMatchCount')
-                              .replaceAll('{count}', '${results.length}'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
+                  child: _searching != null
+                      ? const LinearProgressIndicator()
+                      : Text(
+                          q.isEmpty
+                              ? strings.t('chat.searchPrompt')
+                              : results.isEmpty
+                              ? strings.t('chat.searchNoMatches')
+                              : strings
+                                    .t('chat.searchMatchCount')
+                                    .replaceAll('{count}', '${results.length}'),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
                 ),
                 const SizedBox(height: 8),
                 Expanded(
@@ -6853,6 +8426,7 @@ class _DetailsMediaGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final showAll = extraCount > 0;
     return GridView.builder(
+      padding: EdgeInsets.zero,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: media.length + (showAll ? 1 : 0),
@@ -6935,6 +8509,91 @@ class _AllMediaScreen extends StatelessWidget {
     final images = media
         .where((a) => a.canRenderInlineImage)
         .toList(growable: false);
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
+    if (miuix) {
+      return MicaMiuixScaffold(
+        containerColor: MiuixTheme.of(context).colors.surface,
+        topBar: MicaMiuixSmallAppBar(
+          title: '$title · ${MicaLocalizations.of(context).t('chat.media')}',
+          navigationIcon: Navigator.of(context).canPop()
+              ? MicaMiuixIconButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
+        ),
+        content: (contentPadding) => GridView.builder(
+          padding: EdgeInsets.fromLTRB(
+            8,
+            contentPadding.top + 8,
+            8,
+            contentPadding.bottom + 8,
+          ),
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 130,
+            mainAxisSpacing: 6,
+            crossAxisSpacing: 6,
+            childAspectRatio: 1,
+          ),
+          itemCount: media.length,
+          itemBuilder: (context, i) => _DetailsMediaTile(
+            api: api,
+            attachment: media[i],
+            images: images,
+            imageIndex: media[i].canRenderInlineImage
+                ? images.indexOf(media[i])
+                : 0,
+          ),
+        ),
+      );
+    }
+    if (glass) {
+      return MicaGlassScaffold(
+        backgroundColor: liquidGlassPageColor(context),
+        appBar: buildMicaGlassAppBar(
+          leading: Navigator.of(context).canPop()
+              ? MicaGlassNavButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(CupertinoIcons.back),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
+          title: Text(
+            '$title · ${MicaLocalizations.of(context).t('chat.media')}',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+        body: Builder(
+          builder: (bodyContext) => GridView.builder(
+            padding: EdgeInsets.fromLTRB(
+              8,
+              micaGlassTopClearance(bodyContext, extra: 6),
+              8,
+              MediaQuery.paddingOf(bodyContext).bottom + 8,
+            ),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 130,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
+              childAspectRatio: 1,
+            ),
+            itemCount: media.length,
+            itemBuilder: (context, i) => _DetailsMediaTile(
+              api: api,
+              attachment: media[i],
+              images: images,
+              imageIndex: media[i].canRenderInlineImage
+                  ? images.indexOf(media[i])
+                  : 0,
+            ),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(

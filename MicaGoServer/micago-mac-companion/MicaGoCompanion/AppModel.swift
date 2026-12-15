@@ -11,6 +11,9 @@ final class AppModel: ObservableObject {
     /// False also covers checks that could not complete; it does not imply 401.
     @Published var authValid = false
     @Published var status: ServerStatus?
+    @Published var stats: ServerStatsResponse?
+    @Published var statsDays: Int = 7
+    @Published var statsUnsupported = false
     @Published var devices: [DeviceInfo] = []
     @Published var activeConnections: [ActiveConnectionInfo] = []
     @Published var lastError: String?
@@ -26,24 +29,35 @@ final class AppModel: ObservableObject {
     @Published var publicCheckResult: PublicURLCheckResult?
     @Published var publicBusy = false
 
+    // Web UI
+    @Published var webUIConfig: WebUIConfig?
+    @Published var webUIBusy = false
+    @Published var webUIError: String?
+
     @Published var helperInstalling = false
     @Published var helperInstallMessage: String?
 
 
     /// 配对地址的隐藏偏好同步给后端，不改变监听接口。
+    @Published private var vpnOverrides = UserDefaults.standard.dictionary(forKey: "vpnOverrides") as? [String: Bool] ?? [:]
     @Published var hiddenLANBaseURLs: Set<String> =
         Set(UserDefaults.standard.stringArray(forKey: "hiddenLANEndpoints") ?? [])
 
     private var pollTask: Task<Void, Never>?
     private var startupRefreshTask: Task<Void, Never>?
     private var refreshing = false
+    private var lastStatsFetchAt: Date = .distantPast
+    private var testContactRestoredForSession = false
     private let pollInterval: UInt64 = 3 * 1_000_000_000 // 3s
     // 上次回填值用于识别未保存的编辑。
     private var lastSeededPublicURL = ""
 
     init() {
         developerModeEnabled = UserDefaults.standard.bool(forKey: "developerModeEnabled")
+        let savedDays = UserDefaults.standard.integer(forKey: "dashboard.statsDays")
+        statsDays = savedDays == 30 ? 30 : 7
         reloadConfig()
+        syncControl.updateEnvironment(reachable: reachable, lastSyncError: nil)
     }
 
     // Notifications / FCM config
@@ -56,24 +70,23 @@ final class AppModel: ObservableObject {
     @Published var firestoreURLSync = false
     @Published var notifBusy = false
     @Published var notifResult: String?
+    @Published var testPushBusy = false
+    @Published var testPushResult: String?
     @Published var firestoreSyncActive = false
     private var lastSeededNotifications: NotificationFormValues?
 
-    // Sync control
-    @Published var syncRules: SyncRulesResponse?
+    // Sync control (isolated store prevents 3s status polling from redrawing SyncControlPage)
+    let syncControl = SyncControlStore()
     let chatPreferences = ChatPreferenceStore()
-    @Published var chatsList: [ChatSummary] = []
-    @Published var syncBusy = false
-    @Published var syncSettings: SyncSettings = .defaults
-    /// Non-nil when `loadSyncControl` failed; drives the Sync Control error card
-    /// (Retry + Copy diagnostics) instead of a bare inline HTTP-status line.
-    @Published var syncControlError: String?
 
     // Live sync monitor
     @Published var syncNowBusy = false
     @Published var lastSyncDiagnostics: SyncDiagnostics?
+    @Published var contactSyncEnabled = true
+    @Published var contactSyncBusy = false
     private var lastSyncedContactCacheSignature: Int?
     private var latestContactEntries: [ServerContactEntry] = []
+    private var latestContactAvatars: [String: ContactAvatarUpload] = [:]
 
     /// Prefer the newest completed pass so manual snapshots cannot freeze the
     /// monitor once background polling has newer results.
@@ -85,13 +98,48 @@ final class AppModel: ObservableObject {
     func runSyncNow() async {
         guard let baseURL else { return }
         syncNowBusy = true
-        defer { syncNowBusy = false }
+        syncControl.setSyncNowBusy(true)
+        defer {
+            syncNowBusy = false
+            syncControl.setSyncNowBusy(false)
+        }
         let client = APIClient(baseURL: baseURL, token: token)
         do {
             lastSyncDiagnostics = try await client.runSyncNow()
+            lastStatsFetchAt = .distantPast
             await refresh()
         } catch {
             lastError = error.localizedDescription
+            syncControl.setActionError(error.localizedDescription)
+        }
+    }
+
+    func setStatsDays(_ days: Int) {
+        let normalized = days == 30 ? 30 : 7
+        guard statsDays != normalized else { return }
+        statsDays = normalized
+        UserDefaults.standard.set(normalized, forKey: "dashboard.statsDays")
+        Task { await refreshStats(force: true) }
+    }
+
+    func refreshStats(force: Bool = false) async {
+        guard let baseURL, reachable, authValid else { return }
+        if !force && Date().timeIntervalSince(lastStatsFetchAt) < 15 && stats?.days == statsDays {
+            return
+        }
+        let client = APIClient(baseURL: baseURL, token: token)
+        do {
+            let fetched = try await client.serverStats(days: statsDays)
+            stats = fetched
+            statsUnsupported = false
+            lastStatsFetchAt = Date()
+        } catch let error as APIError {
+            if case .status(let code, _) = error, code == 404 || code == 501 {
+                statsUnsupported = true
+                lastStatsFetchAt = Date()
+            }
+        } catch {
+            // Keep last known stats snapshot on transient poll errors.
         }
     }
 
@@ -122,6 +170,10 @@ final class AppModel: ObservableObject {
     }
 
     var token: String { config?.token ?? "" }
+
+    var apiClient: APIClient? {
+        baseURL.map { APIClient(baseURL: $0, token: token) }
+    }
 
     /// v4 配对邀请包含可见 LAN 地址、可选公网地址和连接配置版本。
     @Published var pairingCode = ""
@@ -156,7 +208,7 @@ final class AppModel: ObservableObject {
         guard pairingState == "active", !pairingCode.isEmpty,
               pairingExpiresAt > Int64(Date().timeIntervalSince1970 * 1000) else { return "{}" }
         let lan = visibleLANEndpoints.map {
-            ConnectionCandidate(kind: "lan", baseUrl: $0.baseUrl, wsUrl: $0.wsUrl)
+            ConnectionCandidate(kind: "lan", baseUrl: $0.baseUrl, wsUrl: $0.wsUrl, vpn: isVPN($0.baseUrl))
         }
         let publicCandidate = urls.flatMap { urls in
             urls.public.enabled
@@ -186,6 +238,16 @@ final class AppModel: ObservableObject {
 
     // MARK: - Hidden LAN endpoints
 
+    func isVPN(_ base: String) -> Bool {
+        vpnOverrides[base] ?? isVPNAddress(base)
+    }
+
+    func setVPN(_ base: String, enabled: Bool) {
+        vpnOverrides[base] = enabled == isVPNAddress(base) ? nil : enabled
+        UserDefaults.standard.set(vpnOverrides, forKey: "vpnOverrides")
+        Task { await refresh() }
+    }
+
     func isLANHidden(_ baseUrl: String) -> Bool { hiddenLANBaseURLs.contains(baseUrl) }
 
     func setLANHidden(_ baseUrl: String, hidden: Bool) {
@@ -204,9 +266,13 @@ final class AppModel: ObservableObject {
     }
 
     func reloadConfig() {
-        config = ConfigReader.read()
+        let next = ConfigReader.read()
+        if config != next {
+            config = next
+        }
         if config == nil {
-            lastError = L10n.localized( "Could not read \(ConfigReader.configPath). Start the server once to create it.")
+            let msg = L10n.localized( "Could not read \(ConfigReader.configPath). Start the server once to create it.")
+            if lastError != msg { lastError = msg }
         } else if lastError?.contains(ConfigReader.configPath) == true {
             lastError = nil
         }
@@ -245,9 +311,10 @@ final class AppModel: ObservableObject {
         defer { refreshing = false }
         reloadConfig()
         guard let baseURL else {
-            reachable = false
-            authValid = false
+            if reachable { reachable = false }
+            if authValid { authValid = false }
             clearServerSnapshot()
+            syncControl.updateEnvironment(reachable: false, lastSyncError: nil)
             return
         }
         var client = APIClient(baseURL: baseURL, token: token)
@@ -261,30 +328,30 @@ final class AppModel: ObservableObject {
                       let latest = ConfigReader.read(),
                       let latestURL = ConfigReader.baseURL(for: latest, launchedAddress: BackendController.shared.launchedBindAddress),
                       latest.token != client.token || latestURL != client.baseURL else { throw error }
-                config = latest
+                if config != latest { config = latest }
                 client = APIClient(baseURL: latestURL, token: latest.token)
                 try await client.checkAuth()
             }
-            reachable = true
-            authValid = true
+            if !reachable { reachable = true }
+            if !authValid { authValid = true }
         } catch {
             // An HTTP error proves an endpoint answered. A transport/decoding
             // failure cannot establish that its credentials were rejected.
             guard !Task.isCancelled else { return }
-            reachable = error is APIError
-            authValid = false
+            let nextReachable = error is APIError
+            if reachable != nextReachable { reachable = nextReachable }
+            if authValid { authValid = false }
             clearServerSnapshot()
-            lastError = error.localizedDescription
+            if lastError != error.localizedDescription { lastError = error.localizedDescription }
+            syncControl.updateEnvironment(reachable: reachable, lastSyncError: nil)
             return
         }
-        if pairingCode.isEmpty && pairingState == "idle" {
-            await refreshPairingCode()
-        } else {
+        if !pairingCode.isEmpty && pairingState == "active" {
             await refreshPairingStatus(client: client)
         }
-        await chatPreferences.sync(client: client)
+        await chatPreferences.sync(client: client, background: true)
         if !latestContactEntries.isEmpty {
-            await syncContactCache(latestContactEntries)
+            await syncContactCache(latestContactEntries, avatars: latestContactAvatars)
         }
 
         // 各接口独立处理错误，避免单次失败阻断地址发现。
@@ -292,6 +359,14 @@ final class AppModel: ObservableObject {
         do { status = try await client.status() } catch { pollError = error.localizedDescription }
         do { activeConnections = try await client.activeConnections() } catch { pollError = error.localizedDescription }
         do { devices = try await client.devices() } catch { pollError = error.localizedDescription }
+        do { webUIConfig = try await client.webUIConfig() } catch { /* older backend without web-ui */ }
+        if !contactSyncBusy {
+            if let settings = try? await client.contactSettings() {
+                if contactSyncEnabled != settings.syncEnabled {
+                    contactSyncEnabled = settings.syncEnabled
+                }
+            }
+        }
         do {
             var fetched = try await client.serverURLs()
             // Preserve hidden interfaces when upgrading from HTTP to TLS.
@@ -310,27 +385,50 @@ final class AppModel: ObservableObject {
                 UserDefaults.standard.set(Array(migratedHidden), forKey: "hiddenLANEndpoints")
             }
             let reportedHidden = Set(fetched.lan.filter { $0.hidden == true }.map(\.baseUrl))
-            if fetched.lan.contains(where: { $0.hidden == nil }) || reportedHidden != hiddenLANBaseURLs.intersection(Set(fetched.lan.map(\.baseUrl))) {
+            let changedVPN = fetched.lan.contains { $0.vpn != nil && $0.vpn != isVPN($0.baseUrl) }
+            if changedVPN || fetched.lan.contains(where: { $0.hidden == nil }) || reportedHidden != hiddenLANBaseURLs.intersection(Set(fetched.lan.map(\.baseUrl))) {
                 // Older backends keep the local pairing filter until upgraded.
-                if let updated = try? await client.setLANVisibility(hiddenLANBaseURLs) { fetched = updated }
+                let overrides = fetched.lan.first?.vpn == nil ? nil : vpnOverrides
+                if let updated = try? await client.setLANVisibility(hiddenLANBaseURLs, vpnOverrides: overrides) {
+                    fetched = updated
+                }
             }
             applyURLs(fetched)
         } catch {
             pollError = error.localizedDescription
         }
         seedNotificationsForm()
+        await refreshStats(force: false)
+        if !testContactRestoredForSession {
+            testContactRestoredForSession = true
+            if developerModeEnabled && UserDefaults.standard.bool(forKey: "debug.testContactEnabled") {
+                if let info = try? await client.testContactInfo(), !info.enabled {
+                    _ = try? await client.setTestContact(enabled: true)
+                }
+            }
+        }
         // 后台诊断错误只写入调试字段。
-        lastPollError = pollError
-        lastError = nil
+        if lastPollError != pollError { lastPollError = pollError }
+        if lastError != nil { lastError = nil }
+        syncControl.updateEnvironment(
+            reachable: reachable,
+            lastSyncError: syncDiagnostics?.lastSyncError
+        )
     }
 
     private func clearServerSnapshot() {
         status = nil
+        stats = nil
+        statsUnsupported = false
+        lastStatsFetchAt = .distantPast
         devices = []
         activeConnections = []
         urls = nil
+        webUIConfig = nil
+        webUIError = nil
         lastSyncDiagnostics = nil
         lastSyncedContactCacheSignature = nil
+        testContactRestoredForSession = false
     }
 
     // Mirror server changes without overwriting unsaved edits. File paths are
@@ -400,8 +498,71 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func syncContactCache(_ contacts: [ServerContactEntry]) async {
+    // MARK: - Web UI actions
+
+    func setWebUIEnabled(_ enabled: Bool) async {
+        guard let baseURL else { return }
+        webUIBusy = true
+        webUIError = nil
+        defer { webUIBusy = false }
+        let client = APIClient(baseURL: baseURL, token: token)
+        do {
+            webUIConfig = try await client.updateWebUIConfig(enabled: enabled)
+            devices = (try? await client.devices()) ?? devices
+        } catch {
+            webUIError = error.localizedDescription
+        }
+    }
+
+    func saveWebUIPassword(_ password: String, enable: Bool? = nil) async -> Bool {
+        guard let baseURL else { return false }
+        webUIBusy = true
+        webUIError = nil
+        defer { webUIBusy = false }
+        let client = APIClient(baseURL: baseURL, token: token)
+        do {
+            webUIConfig = try await client.updateWebUIConfig(enabled: enable, password: password, revokeSessions: true)
+            devices = (try? await client.devices()) ?? devices
+            return true
+        } catch {
+            webUIError = error.localizedDescription
+            return false
+        }
+    }
+
+    func revokeAllWebSessions() async {
+        guard let baseURL else { return }
+        webUIBusy = true
+        webUIError = nil
+        defer { webUIBusy = false }
+        let client = APIClient(baseURL: baseURL, token: token)
+        do {
+            webUIConfig = try await client.revokeAllWebSessions()
+            devices = (try? await client.devices()) ?? devices
+        } catch {
+            webUIError = error.localizedDescription
+        }
+    }
+
+    func setContactSyncEnabled(_ enabled: Bool) async {
+        guard let baseURL, !contactSyncBusy else { return }
+        contactSyncBusy = true
+        defer { contactSyncBusy = false }
+        let previous = contactSyncEnabled
+        contactSyncEnabled = enabled
+        let client = APIClient(baseURL: baseURL, token: token)
+        do {
+            let res = try await client.setContactSyncEnabled(enabled)
+            contactSyncEnabled = res.syncEnabled
+        } catch {
+            contactSyncEnabled = previous
+            lastError = error.localizedDescription
+        }
+    }
+
+    func syncContactCache(_ contacts: [ServerContactEntry], avatars: [String: ContactAvatarUpload] = [:]) async {
         latestContactEntries = contacts
+        latestContactAvatars = avatars
         guard let baseURL else { return }
         var hasher = Hasher()
         hasher.combine(contacts.count)
@@ -412,7 +573,24 @@ final class AppModel: ObservableObject {
         if lastSyncedContactCacheSignature == signature { return }
         let client = APIClient(baseURL: baseURL, token: token)
         do {
-            try await client.putContactCache(contacts)
+            let missingHashes = try await client.putContactCache(contacts)
+            if !missingHashes.isEmpty {
+                let toUpload = missingHashes.compactMap { avatars[$0] }
+                var batch: [ContactAvatarUpload] = []
+                var batchBytes = 0
+                for item in toUpload {
+                    if !batch.isEmpty && (batch.count >= 20 || batchBytes + item.data.count > 1_200_000) {
+                        try await client.putContactAvatars(batch)
+                        batch.removeAll(keepingCapacity: true)
+                        batchBytes = 0
+                    }
+                    batch.append(item)
+                    batchBytes += item.data.count
+                }
+                if !batch.isEmpty {
+                    try await client.putContactAvatars(batch)
+                }
+            }
             lastSyncedContactCacheSignature = signature
         } catch {
             lastPollError = "contact cache — \(error.localizedDescription)"
@@ -533,36 +711,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: - Sync control actions (v0.11.3)
-
-    func loadSyncControl() async {
-        guard let baseURL else {
-            syncControlError = "Not connected to a server yet."
-            return
-        }
-        let client = APIClient(baseURL: baseURL, token: token)
-        // Load each endpoint independently so one failing request doesn't blank
-        // the whole page, and so the error names exactly which call failed (the
-        // page previously collapsed every failure into one opaque HTTP status).
-        var failures: [String] = []
-        do { syncRules = try await client.syncRules() }
-        catch { failures.append("sync rules — \(error.localizedDescription)") }
-        do { syncSettings = try await client.syncSettings() }
-        catch { failures.append("sync settings — \(error.localizedDescription)") }
-        do { chatsList = try await client.chats() }
-        catch { failures.append("chats — \(error.localizedDescription)") }
-        // Clear any stale top-of-page error either way: on success there's nothing
-        // to show, and on failure the dedicated error card explains exactly which
-        // request failed — so a leftover "Server returned HTTP 500" header line
-        // (from an earlier poll/action) would only contradict it.
-        lastError = nil
-        if failures.isEmpty {
-            syncControlError = nil
-        } else {
-            syncControlError = L10n.tr("sync.requestsFailed") + "\n"
-                + failures.map { "• \($0)" }.joined(separator: "\n")
-        }
-    }
+    // MARK: - Sync control diagnostics
 
     /// Redaction-safe diagnostics for the Sync Control error card (no token, no
     /// message text) — what the Copy diagnostics button puts on the pasteboard.
@@ -570,73 +719,12 @@ final class AppModel: ObservableObject {
         var lines = ["micaGO Sync Control diagnostics"]
         lines.append("server: \(baseURL?.absoluteString ?? "—")")
         lines.append("reachable: \(reachable)  authValid: \(authValid)")
-        lines.append("loaded: chats \(chatsList.count) · rules \(syncRules?.rules.count ?? 0)")
-        lines.append("error: \(syncControlError ?? "none")")
+        lines.append("loaded: chats \(syncControl.chatsList.count) · rules \(syncControl.syncRules?.rules.count ?? 0)")
+        lines.append("error: \(syncControl.loadError ?? "none")")
         // Background-poll diagnostic failure (status/connections/devices/urls).
         // Captured here so it isn't swallowed, but never shown as a banner.
         lines.append("pollDiagnostic: \(lastPollError ?? "none")")
         return lines.joined(separator: "\n")
-    }
-
-    func saveSyncRule(targetKind: String, targetValue: String, syncMode: String, pushMode: String) async {
-        guard let baseURL else { return }
-        syncBusy = true
-        defer { syncBusy = false }
-        let client = APIClient(baseURL: baseURL, token: token)
-        do {
-            syncRules = try await client.putSyncRule(targetKind: targetKind, targetValue: targetValue,
-                                                     syncMode: syncMode, pushMode: pushMode)
-            lastError = nil
-        } catch {
-            lastError = L10n.localized( "Save rule: \(error.localizedDescription)")
-        }
-    }
-
-    func clearSyncRule(targetKind: String, targetValue: String) async {
-        guard let baseURL else { return }
-        syncBusy = true
-        defer { syncBusy = false }
-        let client = APIClient(baseURL: baseURL, token: token)
-        do {
-            syncRules = try await client.deleteSyncRule(targetKind: targetKind, targetValue: targetValue)
-            lastError = nil
-        } catch {
-            lastError = L10n.localized( "Clear rule: \(error.localizedDescription)")
-        }
-    }
-
-    func saveDefaultPolicy(sync: String, push: String) async {
-        guard let baseURL else { return }
-        syncBusy = true
-        defer { syncBusy = false }
-        let client = APIClient(baseURL: baseURL, token: token)
-        do {
-            syncRules = try await client.setSyncPolicy(defaultSync: sync, defaultPush: push)
-            lastError = nil
-        } catch {
-            lastError = L10n.localized( "Save policy: \(error.localizedDescription)")
-        }
-    }
-
-    func saveSyncSettings(_ settings: SyncSettings) async {
-        guard let baseURL else { return }
-        syncBusy = true
-        defer { syncBusy = false }
-        let client = APIClient(baseURL: baseURL, token: token)
-        do {
-            let resp = try await client.putSyncSettings(settings)
-            syncSettings = resp.settings
-            if let d = resp.diagnostics { lastSyncDiagnostics = d }
-            lastError = nil
-            await loadSyncControl()
-        } catch {
-            lastError = L10n.localized( "Save sync settings: \(error.localizedDescription)")
-        }
-    }
-
-    /// The stored rule for a target, if any (exact match; chat by GUID).
-    func storedRule(kind: String, value: String) -> SyncRule? {
-        syncRules?.rules.first { $0.targetKind == kind && $0.targetValue == value }
     }
 
     // MARK: - Notifications / FCM config actions (v0.12)
@@ -688,10 +776,10 @@ final class AppModel: ObservableObject {
 
     func testAllPushDevices() async {
         guard let baseURL else { return }
-        notifBusy = true
-        defer { notifBusy = false }
+        testPushBusy = true
+        defer { testPushBusy = false }
         let client = APIClient(baseURL: baseURL, token: token)
-        notifResult = await client.testNotifications()
+        testPushResult = await client.testNotifications()
         devices = (try? await client.devices()) ?? devices
     }
 
@@ -705,6 +793,25 @@ final class AppModel: ObservableObject {
             devices = (try? await client.devices()) ?? devices
         } catch {
             notifResult = "Could not revoke device: \(error.localizedDescription)"
+        }
+    }
+
+    /// Rename a paired device (persisted server-side across client reconnects).
+    @discardableResult
+    func renameDevice(deviceID: String, name: String) async -> Bool {
+        guard let baseURL else { return false }
+        let client = APIClient(baseURL: baseURL, token: token)
+        do {
+            let updated = try await client.renameDevice(deviceID: deviceID, name: name)
+            if let idx = devices.firstIndex(where: { $0.id == deviceID }) {
+                devices[idx] = updated
+            } else {
+                devices = (try? await client.devices()) ?? devices
+            }
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            return false
         }
     }
 }

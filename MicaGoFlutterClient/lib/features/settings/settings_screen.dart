@@ -3,12 +3,16 @@ import 'message_preference_status.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'chat_preference_status.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -25,7 +29,9 @@ import '../../core/storage/local_cache_store.dart';
 import '../../core/theme_controller.dart';
 import '../../core/platform/linux_desktop.dart';
 import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/miuix_theme_widgets.dart';
 import '../../core/ui/top_banner.dart';
+import '../../core/ui/update_dialog.dart';
 import '../chats/chat_service.dart';
 import '../chats/message_render.dart';
 import '../chats/models/chat_summary.dart';
@@ -33,7 +39,7 @@ import '../chats/models/message_model.dart';
 import '../contacts/contacts_service.dart';
 import 'contacts_matching_tile.dart';
 import '../debug/debug_log_panel.dart';
-import 'backup_restore_ui.dart';
+import 'message_display_controller.dart';
 import 'message_display_page.dart';
 import 'launcher_icon_picker.dart';
 import '../../core/ui/app_dialog.dart';
@@ -66,6 +72,39 @@ enum _DesktopSettingsSection {
 class _SettingsScreenState extends State<SettingsScreen> {
   Future<bool>? _compatibilityStatus;
   _DesktopSettingsSection _desktopSection = _DesktopSettingsSection.general;
+  final MiuixExitUntilCollapsedScrollBehavior _miuixScrollBehavior =
+      miuixScrollBehavior();
+
+  Widget _sectionHeader(
+    BuildContext context,
+    String text, {
+    required bool miuix,
+    required bool glass,
+  }) {
+    if (miuix) {
+      return MiuixSmallTitle(
+        text,
+        insideMargin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      );
+    }
+    if (glass) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.2,
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -79,13 +118,282 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final theme = context.watch<ThemeController>();
     final strings = MicaLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final headerBg = theme.useLiquidGlass
+    final glass = theme.useLiquidGlass;
+    final miuix = theme.useMiuix;
+    final headerBg = glass
         ? liquidGlassHeaderColor(context)
         : _settingsAccent1_100(scheme);
-    final pageDecoration = theme.useLiquidGlass
+    final pageDecoration = glass
         ? liquidGlassPageDecoration(context)
         : BoxDecoration(color: _settingsAccent1_50(scheme));
 
+    List<Widget> buildItems() => [
+      _sectionHeader(
+        context,
+        strings.t('settings.connection'),
+        miuix: miuix,
+        glass: glass,
+      ),
+      if (profile != null)
+        _RouteSwitcher(app: app, onEdit: () => context.push(Routes.connection))
+      else
+        Card(
+          child: _SettingsNavRow(
+            icon: Icons.link_off_outlined,
+            title: strings.t('settings.connection'),
+            subtitle: strings.t('settings.testContactUnreachable'),
+            onTap: () => context.push(Routes.connection),
+          ),
+        ),
+      if (profile != null)
+        FutureBuilder<bool>(
+          future: _compatibilityStatus,
+          builder: (context, snapshot) => snapshot.data == true
+              ? Card(
+                  child: miuix
+                      ? MicaMiuixInfoRow(
+                          leading: _leadingIcon(Icons.security_outlined),
+                          title: strings.t('settings.credentialCompatibility'),
+                          summary: strings.t(
+                            'settings.credentialCompatibilityDetail',
+                          ),
+                        )
+                      : ListTile(
+                          leading: _leadingIcon(Icons.security_outlined),
+                          title: Text(
+                            strings.t('settings.credentialCompatibility'),
+                          ),
+                          subtitle: Text(
+                            strings.t('settings.credentialCompatibilityDetail'),
+                          ),
+                        ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      const SizedBox(height: 20),
+      _sectionHeader(
+        context,
+        strings.t('settings.general'),
+        miuix: miuix,
+        glass: glass,
+      ),
+      _GeneralSettingsCard(app: app, push: _push),
+      const SizedBox(height: 20),
+      _sectionHeader(
+        context,
+        strings.t('settings.notifications'),
+        miuix: miuix,
+        glass: glass,
+      ),
+      _NotificationsCard(app: app),
+      const SizedBox(height: 20),
+      _sectionHeader(
+        context,
+        strings.t('settings.hiddenItems'),
+        miuix: miuix,
+        glass: glass,
+      ),
+      _HiddenItemsCard(app: app),
+      const SizedBox(height: 20),
+      _sectionHeader(
+        context,
+        strings.t('settings.more'),
+        miuix: miuix,
+        glass: glass,
+      ),
+      Card(
+        child: Column(
+          children: [
+            if (testingAndDebugUnlocked) ...[
+              _SettingsNavRow(
+                icon: Icons.developer_mode,
+                title: strings.t('settings.developerMode'),
+                onTap: () => _push(
+                  context,
+                  strings.t('settings.developerMode'),
+                  _DeveloperModeBody(app: app),
+                ),
+              ),
+              const Divider(height: 1),
+            ],
+            _SettingsNavRow(
+              icon: Icons.info_outline,
+              title: strings.t('settings.about'),
+              trailingBadge: app.hasUnignoredUpdate
+                  ? Badge(
+                      label: Text('v${app.latestUpdateCheck!.latestVersion}'),
+                    )
+                  : null,
+              onTap: () => _push(
+                context,
+                strings.t('settings.about'),
+                const _AboutBody(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      // C76: one destructive action, styled as such. "Edit
+      // connection" was removed — it opened the same page as the
+      // connection card above, so two equal-looking buttons led to
+      // very different places (one reversible, one wiping the
+      // pairing + local cache).
+      if (profile != null) ...[
+        const SizedBox(height: 20),
+        SizedBox(
+          width: double.infinity,
+          child: miuix
+              ? MiuixButton(
+                  onPressed: () => _confirmDisconnect(context, app),
+                  colors: MiuixButtonColors(
+                    color: MiuixTheme.of(context).colors.errorContainer,
+                    disabledColor: MiuixTheme.of(
+                      context,
+                    ).colors.disabledSecondaryVariant,
+                    contentColor: MiuixTheme.of(context).colors.error,
+                    disabledContentColor: MiuixTheme.of(
+                      context,
+                    ).colors.disabledOnSecondaryVariant,
+                  ),
+                  minHeight: 48,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.link_off, size: 18),
+                      const SizedBox(width: 8),
+                      Text(strings.t('settings.unpair')),
+                    ],
+                  ),
+                )
+              : glass
+              ? MicaGlassButton(
+                  destructive: true,
+                  expand: true,
+                  height: 48,
+                  icon: const Icon(CupertinoIcons.link),
+                  label: strings.t('settings.unpair'),
+                  onPressed: () => _confirmDisconnect(context, app),
+                )
+              : OutlinedButton.icon(
+                  onPressed: () => _confirmDisconnect(context, app),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: scheme.error,
+                    side: BorderSide(
+                      color: scheme.error.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  icon: const Icon(Icons.link_off),
+                  label: Text(strings.t('settings.unpair')),
+                ),
+        ),
+      ],
+      const SizedBox(height: 24),
+      Center(
+        child: Column(
+          children: [
+            Text(
+              strings
+                  .t('settings.versionFooter')
+                  .replaceAll('{version}', kAppVersion),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Built with ♥️ for everyone.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    ];
+
+    if (miuix) {
+      return Material(
+        color: MiuixTheme.of(context).colors.surface,
+        child: MiuixScaffold(
+          topBar: MiuixTopAppBar(
+            title: strings.t('nav.settings'),
+            scrollBehavior: _miuixScrollBehavior,
+            blurred: true,
+            navigationIcon: Navigator.of(context).canPop()
+                ? MicaMiuixIconButton(
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).backButtonTooltip,
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      size: 20,
+                    ),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  )
+                : null,
+          ),
+          content: (contentPadding) => MiuixScrollBehaviorListener(
+            behavior: _miuixScrollBehavior,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                12,
+                contentPadding.top + 8,
+                12,
+                contentPadding.bottom + 16,
+              ),
+              children: buildItems(),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (glass) {
+      return MicaGlassScaffold(
+        backgroundColor: liquidGlassPageColor(context),
+        appBar: buildMicaGlassAppBar(
+          leading: Navigator.of(context).canPop()
+              ? MicaGlassNavButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(CupertinoIcons.back),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
+          title: Text(
+            strings.t('nav.settings'),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+        body: Builder(
+          builder: (bodyContext) => SafeArea(
+            top: false,
+            bottom: false,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                micaGlassTopClearance(bodyContext, extra: 8),
+                16,
+                16 + MediaQuery.paddingOf(bodyContext).bottom,
+              ),
+              children: buildItems(),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final listContent = ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: buildItems(),
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text(strings.t('nav.settings')),
@@ -98,182 +406,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           child: DecoratedBox(
             decoration: pageDecoration,
-            child: SafeArea(
-              top: false,
-              bottom: false,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  16,
-                  16,
-                  16 + MediaQuery.paddingOf(context).bottom,
-                ),
-                children: [
-                  Text(
-                    strings.t('settings.connection'),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  if (profile != null)
-                    _RouteSwitcher(
-                      app: app,
-                      onEdit: () => context.push(Routes.connection),
-                    )
-                  else
-                    Card(
-                      child: ListTile(
-                        leading: _leadingIcon(Icons.link_off_outlined),
-                        title: Text(strings.t('settings.connection')),
-                        subtitle: Text(
-                          strings.t('settings.testContactUnreachable'),
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push(Routes.connection),
-                      ),
-                    ),
-                  if (profile != null)
-                    FutureBuilder<bool>(
-                      future: _compatibilityStatus,
-                      builder: (context, snapshot) => snapshot.data == true
-                          ? Card(
-                              child: ListTile(
-                                leading: _leadingIcon(Icons.security_outlined),
-                                title: Text(
-                                  strings.t('settings.credentialCompatibility'),
-                                ),
-                                subtitle: Text(
-                                  strings.t(
-                                    'settings.credentialCompatibilityDetail',
-                                  ),
-                                ),
-                              ),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                  const SizedBox(height: 20),
-                  Text(
-                    strings.t('settings.general'),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  _GeneralSettingsCard(app: app, push: _push),
-                  if (isLinuxDesktop) ...[
-                    const SizedBox(height: 12),
-                    Card(child: _LinuxTrayTile(app: app)),
-                    const SizedBox(height: 12),
-                    Card(
-                      child: ListTile(
-                        leading: _leadingIcon(Icons.exit_to_app),
-                        title: Text(strings.t('desktop.quit')),
-                        subtitle: Text(strings.t('desktop.closeHint')),
-                        onTap: LinuxDesktop.quit,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 20),
-                  Text(
-                    strings.t('settings.notifications'),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  _NotificationsCard(app: app),
-                  const SizedBox(height: 20),
-                  Text(
-                    strings.t('settings.backupRestore'),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  const _BackupRestoreCard(),
-                  const SizedBox(height: 20),
-                  Text(
-                    strings.t('settings.hiddenItems'),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  _HiddenItemsCard(app: app),
-                  const SizedBox(height: 20),
-                  Text(
-                    strings.t('settings.more'),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: Column(
-                      children: [
-                        if (testingAndDebugUnlocked) ...[
-                          ListTile(
-                            leading: _leadingIcon(Icons.developer_mode),
-                            title: Text(strings.t('settings.developerMode')),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _push(
-                              context,
-                              strings.t('settings.developerMode'),
-                              _DeveloperModeBody(app: app),
-                            ),
-                          ),
-                          const Divider(height: 1),
-                        ],
-                        ListTile(
-                          leading: _leadingIcon(Icons.info_outline),
-                          title: Text(strings.t('settings.about')),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _push(
-                            context,
-                            strings.t('settings.about'),
-                            const _AboutBody(),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // C76: one destructive action, styled as such. "Edit
-                  // connection" was removed — it opened the same page as the
-                  // connection card above, so two equal-looking buttons led to
-                  // very different places (one reversible, one wiping the
-                  // pairing + local cache).
-                  if (profile != null) ...[
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () => _confirmDisconnect(context, app),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: scheme.error,
-                          side: BorderSide(
-                            color: scheme.error.withValues(alpha: 0.5),
-                          ),
-                        ),
-                        icon: const Icon(Icons.link_off),
-                        label: Text(strings.t('settings.unpair')),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 24),
-                  Center(
-                    child: Column(
-                      children: [
-                        Text(
-                          strings
-                              .t('settings.versionFooter')
-                              .replaceAll('{version}', kAppVersion),
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Built with ♥️ for everyone.',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            child: SafeArea(top: false, bottom: false, child: listContent),
           ),
         ),
       ),
@@ -351,7 +484,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       for (final section in sections)
                         ListTile(
-                          leading: Icon(section.icon, size: 20),
+                          leading: section == _DesktopSettingsSection.about
+                              ? Badge(
+                                  isLabelVisible: app.hasUnignoredUpdate,
+                                  child: Icon(section.icon, size: 20),
+                                )
+                              : Icon(section.icon, size: 20),
                           title: Text(strings.t(section.labelKey)),
                           selected: section == selected,
                           selectedTileColor: Theme.of(
@@ -451,12 +589,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return _desktopSettingsList([_NotificationsCard(app: app)]);
       case _DesktopSettingsSection.contacts:
         return _desktopSettingsList([
-          const Card(child: ContactsMatchingTile()),
+          const Card(
+            child: Column(
+              children: [
+                ServerContactsSyncTile(),
+                Divider(height: 1),
+                ContactsMatchingTile(),
+              ],
+            ),
+          ),
         ]);
       case _DesktopSettingsSection.data:
         return _desktopSettingsList([
-          const _BackupRestoreCard(),
-          const SizedBox(height: 16),
           _HiddenItemsCard(app: app),
         ]);
       case _DesktopSettingsSection.about:
@@ -636,6 +780,69 @@ class _RouteSwitcherState extends State<_RouteSwitcher> {
           };
         }
 
+        final miuix =
+            !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
+        String statusLabel(String url, RouteRowStatus s) {
+          final ms = app.routeProbes[url]?.latency?.inMilliseconds;
+          String withMs(String label) => ms == null ? label : '$label · $ms ms';
+          return switch (s) {
+            RouteRowStatus.switching => strings.t('settings.routeSwitching'),
+            RouteRowStatus.connected => withMs(
+              strings.t('settings.routeConnected'),
+            ),
+            RouteRowStatus.connecting => strings.t('settings.routeConnecting'),
+            RouteRowStatus.checking => strings.t('settings.routeChecking'),
+            RouteRowStatus.available => withMs(
+              strings.t('settings.routeReachable'),
+            ),
+            RouteRowStatus.unavailable => strings.t(
+              'settings.routeUnreachable',
+            ),
+          };
+        }
+
+        if (miuix) {
+          return Card(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  child: Text(
+                    strings.t('settings.route'),
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                for (final c in routes)
+                  MiuixRadioButtonPreference(
+                    title: c.isVpn || c.isTailnetHost
+                        ? '${c.label} · ${c.baseUrl}'
+                        : c.baseUrl,
+                    summary: statusLabel(c.baseUrl, statuses[c.baseUrl]!),
+                    selected: c.baseUrl == inUse,
+                    enabled:
+                        c.baseUrl == inUse ||
+                        statuses[c.baseUrl] == RouteRowStatus.available,
+                    radioButtonLocation: MiuixRadioButtonLocation.end,
+                    onClick: () {
+                      if (c.baseUrl == inUse) return;
+                      if (statuses[c.baseUrl] != RouteRowStatus.available) {
+                        return;
+                      }
+                      unawaited(_switchTo(c.baseUrl));
+                    },
+                  ),
+                const Divider(height: 1),
+                _SettingsNavRow(
+                  icon: Icons.edit_outlined,
+                  title: strings.t('settings.editConnection'),
+                  onTap: widget.onEdit,
+                ),
+              ],
+            ),
+          );
+        }
+
         return Card(
           child: RadioGroup<String>(
             groupValue: inUse,
@@ -660,15 +867,18 @@ class _RouteSwitcherState extends State<_RouteSwitcher> {
                     enabled:
                         c.baseUrl == inUse ||
                         statuses[c.baseUrl] == RouteRowStatus.available,
-                    title: Text(c.baseUrl),
+                    title: Text(
+                      c.isVpn || c.isTailnetHost
+                          ? '${c.label} · ${c.baseUrl}'
+                          : c.baseUrl,
+                    ),
                     subtitle: statusText(c.baseUrl, statuses[c.baseUrl]!),
                     dense: true,
                   ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: _leadingIcon(Icons.edit_outlined),
-                  title: Text(strings.t('settings.editConnection')),
-                  trailing: const Icon(Icons.chevron_right),
+                _SettingsNavRow(
+                  icon: Icons.edit_outlined,
+                  title: strings.t('settings.editConnection'),
                   onTap: widget.onEdit,
                 ),
               ],
@@ -743,13 +953,32 @@ class _DeviceRegisterDebugState extends State<_DeviceRegisterDebug> {
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: SelectableText(
-              _diagnostics,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 12,
-                height: 1.5,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(
+                  _diagnostics,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: Text(
+                    MicaLocalizations.of(context).t('notif.copyDiagnostics'),
+                  ),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: _diagnostics));
+                    TopBanner.show(
+                      context,
+                      MicaLocalizations.of(context).t('notif.diagnosticsCopied'),
+                    );
+                  },
+                ),
+              ],
             ),
           ),
         ),
@@ -766,47 +995,74 @@ class _DeveloperModeBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = MicaLocalizations.of(context);
+    final displayController = context.watch<MessageDisplayController>();
+    final topPad = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true)
+        ? micaGlassTopClearance(context, extra: 8)
+        : 16.0;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        topPad,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         _TestContactCard(app: app),
         const SizedBox(height: 12),
         Card(
           child: Column(
             children: [
-              ListTile(
-                leading: _leadingIcon(Icons.terminal),
-                title: Text(strings.t('settings.realtimeEvents')),
-                trailing: const Icon(Icons.chevron_right),
+              MicaGlassSwitchTile(
+                secondary: _leadingIcon(Icons.bug_report_outlined),
+                title: Text(strings.t('display.debugChats')),
+                subtitle: Text(strings.t('display.debugChatsBody')),
+                value: displayController.prefs.showDebugChats,
+                onChanged: (v) => displayController.update(
+                  displayController.prefs.copyWith(showDebugChats: v),
+                ),
+              ),
+              const Divider(height: 1),
+              _SettingsNavRow(
+                icon: Icons.terminal,
+                title: strings.t('settings.realtimeEvents'),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => Scaffold(
                       appBar: AppBar(
                         title: Text(strings.t('settings.realtimeEvents')),
                       ),
-                      body: SafeArea(child: DebugLogPanel(app: app)),
+                      body: SafeArea(
+                        top: false,
+                        bottom: false,
+                        child: DebugLogPanel(app: app),
+                      ),
                     ),
                   ),
                 ),
               ),
               const Divider(height: 1),
-              ListTile(
-                leading: _leadingIcon(Icons.devices_other_outlined),
-                title: Text(strings.t('settings.deviceRegistration')),
-                trailing: const Icon(Icons.chevron_right),
+              _SettingsNavRow(
+                icon: Icons.devices_other_outlined,
+                title: strings.t('settings.deviceRegistration'),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => Scaffold(
                       appBar: AppBar(
                         title: Text(strings.t('settings.deviceRegistration')),
                       ),
-                      body: const SafeArea(child: _DeviceRegisterDebug()),
+                      body: const SafeArea(
+                        top: false,
+                        bottom: false,
+                        child: _DeviceRegisterDebug(),
+                      ),
                     ),
                   ),
                 ),
               ),
-              const Divider(height: 1),
-              _NotificationDiagnosticsTile(app: app),
+              if (!isLinuxDesktop) ...[
+                const Divider(height: 1),
+                _NotificationDiagnosticsTile(app: app),
+              ],
             ],
           ),
         ),
@@ -825,23 +1081,36 @@ class _NotificationsCard extends StatefulWidget {
 
 class _NotificationsCardState extends State<_NotificationsCard> {
   String _pushServiceSummary(AppController app, MicaLocalizations strings) {
-    if (!app.pushConfigured) return strings.t('notif.notConfiguredBody');
-    final host = app.pushEndpointHost;
-    if (host != null) {
-      return strings.t('notif.pushServiceVia').replaceAll('{host}', host);
+    if (app.pushConfigured) {
+      final host = app.pushEndpointHost;
+      if (host != null) {
+        if (host == 'fcm.googleapis.com') {
+          return strings.t('notif.pushServiceGoogleWebPush');
+        }
+        return strings.t('notif.pushServiceVia').replaceAll('{host}', host);
+      }
+      if (app.pushProvider == 'fcm') return strings.t('notif.pushServiceFcm');
+      return strings.t('notif.registered');
     }
-    if (app.pushProvider == 'fcm') return strings.t('notif.pushServiceFcm');
-    return strings.t('notif.registered');
+    final selected = app.selectedPushTransport;
+    if (selected != null && selected.startsWith('up:')) {
+      return distributorLabel(selected.substring(3));
+    }
+    if (selected == 'fcm') return strings.t('notif.pushServiceFcm');
+    return strings.t('notif.pushServiceOff');
   }
 
-  /// DAVx5-style picker: installed UnifiedPush distributors (the bundled
-  /// embedded FCM distributor shows as "FCM (Google Play)"), the legacy
-  /// Firebase project path, or off.
+  /// Picker for Android push transport: installed UnifiedPush distributors
+  /// (including the bundled Google Play Web Push distributor), self-hosted
+  /// Firebase (FCM), or off.
   Future<void> _choosePushService(BuildContext context) async {
     final app = widget.app;
     final strings = MicaLocalizations.of(context);
     final distributors = await unifiedPushDistributors();
-    final current = await app.store.readValue(pushTransportKey) ?? 'fcm';
+    final stored =
+        app.selectedPushTransport ?? await app.store.readValue(pushTransportKey);
+    final current =
+        stored ?? (app.pushProvider == 'fcm' && app.pushConfigured ? 'fcm' : 'off');
     if (!context.mounted) return;
     final options = <MapEntry<String, String>>[
       for (final id in distributors) MapEntry('up:$id', distributorLabel(id)),
@@ -863,20 +1132,11 @@ class _NotificationsCardState extends State<_NotificationsCard> {
               title: Text(option.value),
               onTap: () => Navigator.of(context).pop(option.key),
             ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-            child: Text(
-              distributors.isEmpty
-                  ? strings.t('notif.pushServiceNoDistributor')
-                  : strings.t('notif.pushServiceEncrypted'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
         ],
       ),
     );
-    if (choice == null || choice == current) return;
-    await app.store.writeValue(pushTransportKey, choice);
+    if (choice == null || (stored != null && choice == current)) return;
+    await app.setSelectedPushTransport(choice);
     await UnifiedPushBridge.restart?.call();
   }
 
@@ -897,31 +1157,51 @@ class _NotificationsCardState extends State<_NotificationsCard> {
     final app = context.watch<AppController>();
     final strings = MicaLocalizations.of(context);
     final configured = app.pushConfigured;
+    final selectedTransport = app.selectedPushTransport;
+    final pushActive =
+        configured ||
+        (selectedTransport != null && selectedTransport != 'off');
     final scheme = Theme.of(context).colorScheme;
     final isLinux = !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+    final miuix = !isLinux && maybeIsMiuixTheme(context, listen: true);
+    final pushIcon = _leadingIcon(
+      pushActive
+          ? Icons.notifications_active_outlined
+          : Icons.notifications_off_outlined,
+      color: pushActive ? scheme.primary : scheme.onSurfaceVariant,
+    );
     return Card(
       child: Column(
         children: [
           if (!isLinux) ...[
-            ListTile(
-              leading: _leadingIcon(
-                configured
-                    ? Icons.notifications_active_outlined
-                    : Icons.notifications_off_outlined,
-                color: configured ? scheme.primary : scheme.onSurfaceVariant,
+            if (miuix)
+              unifiedPushSupported
+                  ? MiuixArrowPreference(
+                      title: strings.t('notif.pushService'),
+                      summary: _pushServiceSummary(app, strings),
+                      startAction: wrapMiuixStartAction(pushIcon),
+                      onClick: () => _choosePushService(context),
+                    )
+                  : MicaMiuixInfoRow(
+                      leading: pushIcon,
+                      title: strings.t('notif.pushService'),
+                      summary: _pushServiceSummary(app, strings),
+                    )
+            else
+              ListTile(
+                leading: pushIcon,
+                title: Text(strings.t('notif.pushService')),
+                subtitle: Text(_pushServiceSummary(app, strings)),
+                trailing: unifiedPushSupported
+                    ? const Icon(Icons.chevron_right)
+                    : null,
+                onTap: unifiedPushSupported
+                    ? () => _choosePushService(context)
+                    : null,
               ),
-              title: Text(strings.t('notif.pushService')),
-              subtitle: Text(_pushServiceSummary(app, strings)),
-              trailing: unifiedPushSupported
-                  ? const Icon(Icons.chevron_right)
-                  : null,
-              onTap: unifiedPushSupported
-                  ? () => _choosePushService(context)
-                  : null,
-            ),
             const Divider(height: 1),
           ],
-          SwitchListTile(
+          MicaGlassSwitchTile(
             secondary: _leadingIcon(Icons.subject_outlined),
             title: Text(strings.t('notif.showMessageText')),
             value: app.notificationShowsMessageText,
@@ -930,7 +1210,7 @@ class _NotificationsCardState extends State<_NotificationsCard> {
                 : (v) => app.setNotificationShowsMessageText(v),
           ),
           const Divider(height: 1),
-          SwitchListTile(
+          MicaGlassSwitchTile(
             secondary: _leadingIcon(Icons.web_asset_outlined),
             title: Text(strings.t('notif.inApp')),
             value: app.inAppNotificationsEnabled,
@@ -942,23 +1222,38 @@ class _NotificationsCardState extends State<_NotificationsCard> {
               !kIsWeb &&
               app.notificationPermission == 'denied') ...[
             const Divider(height: 1),
-            ListTile(
-              leading: _leadingIcon(
-                Icons.warning_amber_outlined,
-                color: scheme.error,
+            if (miuix)
+              MicaMiuixInfoRow(
+                leading: _leadingIcon(
+                  Icons.warning_amber_outlined,
+                  color: scheme.error,
+                ),
+                title: strings.t('notif.permOff'),
+                endActions: [
+                  TextButton(
+                    onPressed: _enableNotifications,
+                    child: Text(strings.t('notif.turnOn')),
+                  ),
+                ],
+              )
+            else
+              ListTile(
+                leading: _leadingIcon(
+                  Icons.warning_amber_outlined,
+                  color: scheme.error,
+                ),
+                title: Text(strings.t('notif.permOff')),
+                trailing: TextButton(
+                  onPressed: _enableNotifications,
+                  child: Text(strings.t('notif.turnOn')),
+                ),
               ),
-              title: Text(strings.t('notif.permOff')),
-              trailing: TextButton(
-                onPressed: _enableNotifications,
-                child: Text(strings.t('notif.turnOn')),
-              ),
-            ),
           ],
           // C29: advanced opt-in keep-alive (Android only). Default off. Works
           // even without Firebase — a foreground service holds the connection.
           if (defaultTargetPlatform == TargetPlatform.android && !kIsWeb) ...[
             const Divider(height: 1),
-            SwitchListTile(
+            MicaGlassSwitchTile(
               secondary: _leadingIcon(Icons.bolt_outlined),
               title: Text(strings.t('notif.keepAlive')),
               value: app.keepAliveEnabled,
@@ -985,12 +1280,21 @@ class _NotificationDiagnosticsTile extends StatelessWidget {
       'denied' => 'denied',
       _ => 'unknown',
     };
+    final pushLabel = switch (app.pushProvider) {
+      'unifiedpush' => app.pushEndpointHost == 'fcm.googleapis.com'
+          ? 'Google Play Web Push'
+          : (app.pushEndpointHost != null
+              ? 'UnifiedPush (${app.pushEndpointHost})'
+              : 'UnifiedPush'),
+      'fcm' => 'Self-hosted Firebase (FCM)',
+      _ => 'off',
+    };
     return [
       if (!isLinux) ...[
-        MapEntry('FCM', app.pushConfigured ? 'enabled' : 'off'),
+        MapEntry('Push service', app.pushConfigured ? pushLabel : 'off'),
         MapEntry(
-          'FCM token available',
-          app.pushConfigured ? 'yes (${app.pushProvider})' : 'no',
+          'Push token',
+          app.pushConfigured ? 'registered (${app.pushProvider})' : 'none',
         ),
       ],
       MapEntry(
@@ -1033,20 +1337,36 @@ class _NotificationDiagnosticsTile extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            icon: const Icon(Icons.copy, size: 18),
-            label: Text(strings.t('notif.copyDiagnostics')),
-            onPressed: () {
-              final text = [
-                'micaGO notification diagnostics',
-                for (final r in rows) '${r.key}: ${r.value}',
-              ].join('\n');
-              Clipboard.setData(ClipboardData(text: text));
-              TopBanner.show(context, strings.t('notif.diagnosticsCopied'));
-            },
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (unifiedPushSupported)
+              TextButton.icon(
+                icon: const Icon(Icons.refresh, size: 18),
+                label: Text(strings.t('notif.restartPush')),
+                onPressed: () async {
+                  final granted = await systemNotificationsEnabled();
+                  app.noteNotificationPermission(granted);
+                  await UnifiedPushBridge.restart?.call();
+                  if (context.mounted) {
+                    TopBanner.show(context, strings.t('notif.pushRestarted'));
+                  }
+                },
+              ),
+            TextButton.icon(
+              icon: const Icon(Icons.copy, size: 18),
+              label: Text(strings.t('notif.copyDiagnostics')),
+              onPressed: () {
+                final text = [
+                  'micaGO notification diagnostics',
+                  for (final r in rows) '${r.key}: ${r.value}',
+                ].join('\n');
+                Clipboard.setData(ClipboardData(text: text));
+                TopBanner.show(context, strings.t('notif.diagnosticsCopied'));
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -1087,6 +1407,64 @@ class _LinuxTrayTile extends StatelessWidget {
 /// writes the server's sync settings — the client never guesses. Default off:
 /// SMS chats stay read-only until the user turns this on (and the server's
 /// Messages can actually send SMS).
+class _SettingsNavRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget? trailingBadge;
+  final VoidCallback? onTap;
+
+  const _SettingsNavRow({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailingBadge,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
+    if (miuix) {
+      return MiuixArrowPreference(
+        title: title,
+        summary: subtitle,
+        startAction: wrapMiuixStartAction(_leadingIcon(icon)),
+        endActions: trailingBadge == null ? null : [trailingBadge!],
+        onClick: onTap,
+      );
+    }
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final chevron = glass
+        ? Icon(
+            CupertinoIcons.chevron_forward,
+            size: 16,
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
+          )
+        : const Icon(Icons.chevron_right);
+    return ListTile(
+      leading: _leadingIcon(icon),
+      title: Text(title),
+      subtitle: subtitle != null ? Text(subtitle!) : null,
+      trailing: trailingBadge == null
+          ? chevron
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: trailingBadge!,
+                ),
+                chevron,
+              ],
+            ),
+      onTap: onTap,
+    );
+  }
+}
+
 class _GeneralSettingsCard extends StatelessWidget {
   final AppController app;
   final void Function(BuildContext context, String title, Widget body) push;
@@ -1099,10 +1477,9 @@ class _GeneralSettingsCard extends StatelessWidget {
     return Card(
       child: Column(
         children: [
-          ListTile(
-            leading: _leadingIcon(Icons.palette_outlined),
-            title: Text(strings.t('settings.appearance')),
-            trailing: const Icon(Icons.chevron_right),
+          _SettingsNavRow(
+            icon: Icons.palette_outlined,
+            title: strings.t('settings.appearance'),
             onTap: () => push(
               context,
               strings.t('settings.appearance'),
@@ -1110,16 +1487,17 @@ class _GeneralSettingsCard extends StatelessWidget {
             ),
           ),
           const Divider(height: 1),
-          ListTile(
-            leading: _leadingIcon(Icons.chat_bubble_outline),
-            title: Text(strings.t('settings.messageDisplay')),
-            trailing: const Icon(Icons.chevron_right),
+          _SettingsNavRow(
+            icon: Icons.chat_bubble_outline,
+            title: strings.t('settings.messageDisplay'),
             onTap: () => push(
               context,
               strings.t('settings.messageDisplay'),
               const MessageDisplayPage(),
             ),
           ),
+          const Divider(height: 1),
+          const ServerContactsSyncTile(),
           const Divider(height: 1),
           if (context.watch<ContactsService>().isSupported) ...[
             const ContactsMatchingTile(),
@@ -1185,7 +1563,7 @@ class _SmsSendingTileState extends State<_SmsSendingTile> {
     final app = context.watch<AppController>();
     final strings = MicaLocalizations.of(context);
     final unreachable = app.syncSettings == null;
-    return SwitchListTile(
+    return MicaGlassSwitchTile(
       secondary: _leadingIcon(Icons.sms_outlined),
       title: Text(strings.t('settings.allowSms')),
       subtitle: unreachable ? Text(strings.t('settings.smsUnavailable')) : null,
@@ -1209,11 +1587,10 @@ class _TestContactCardState extends State<_TestContactCard> {
   @override
   void initState() {
     super.initState();
-    // Pull the current server value when the screen opens. Best-effort.
+    // Pull the current server value when the screen opens so state stays in
+    // sync if the test contact was toggled from Mac Companion.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (widget.app.testContactEnabled == null) {
-        widget.app.refreshTestContact();
-      }
+      widget.app.refreshTestContact();
     });
   }
 
@@ -1249,7 +1626,7 @@ class _TestContactCardState extends State<_TestContactCard> {
     final unreachable = app.api == null || app.testContactEnabled == null;
     final enabled = app.testContactEnabled ?? false;
     return Card(
-      child: SwitchListTile(
+      child: MicaGlassSwitchTile(
         secondary: _leadingIcon(Icons.science_outlined),
         title: Text(strings.t('settings.testContactTitle')),
         subtitle: Text(
@@ -1280,6 +1657,7 @@ class _SettingsSubPage extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final theme = context.watch<ThemeController>();
     final glass = theme.useLiquidGlass;
+    final miuix = theme.useMiuix && !isLinuxDesktop;
     final headerBg = glass
         ? liquidGlassHeaderColor(context)
         : theme.useLinuxTheme
@@ -1292,6 +1670,48 @@ class _SettingsSubPage extends StatelessWidget {
                 ? scheme.surface
                 : _settingsAccent1_50(scheme),
           );
+    if (miuix) {
+      return MicaMiuixScaffold(
+        containerColor: MiuixTheme.of(context).colors.surface,
+        topBar: MicaMiuixSmallAppBar(
+          title: title,
+          navigationIcon: Navigator.of(context).canPop()
+              ? MicaMiuixIconButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
+          actions: actions,
+        ),
+        content: (contentPadding) => Padding(
+          padding: EdgeInsets.only(top: contentPadding.top),
+          child: child,
+        ),
+      );
+    }
+    if (glass && !isLinuxDesktop) {
+      return MicaGlassScaffold(
+        backgroundColor: liquidGlassPageColor(context),
+        appBar: buildMicaGlassAppBar(
+          leading: Navigator.of(context).canPop()
+              ? MicaGlassNavButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(CupertinoIcons.back),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
+          title: Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          actions: actions,
+        ),
+        body: SafeArea(top: false, bottom: false, child: child),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(title),
@@ -1308,12 +1728,7 @@ class _SettingsSubPage extends StatelessWidget {
             child: SafeArea(
               top: false,
               bottom: false,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.paddingOf(context).bottom,
-                ),
-                child: child,
-              ),
+              child: child,
             ),
           ),
         ),
@@ -1393,27 +1808,21 @@ class _HiddenItemsCardState extends State<_HiddenItemsCard> {
     return Card(
       child: Column(
         children: [
-          ListTile(
-            leading: _leadingIcon(Icons.chat_bubble_outline),
-            title: Text(strings.t('settings.hiddenMessages')),
-            subtitle: Text(
-              strings
-                  .t('settings.hiddenMessagesCount')
-                  .replaceAll('{n}', '$_hiddenMessages'),
-            ),
-            trailing: const Icon(Icons.chevron_right),
+          _SettingsNavRow(
+            icon: Icons.chat_bubble_outline,
+            title: strings.t('settings.hiddenMessages'),
+            subtitle: strings
+                .t('settings.hiddenMessagesCount')
+                .replaceAll('{n}', '$_hiddenMessages'),
             onTap: _openMessages,
           ),
           const Divider(height: 1),
-          ListTile(
-            leading: _leadingIcon(Icons.forum_outlined),
-            title: Text(strings.t('settings.hiddenChats')),
-            subtitle: Text(
-              strings
-                  .t('settings.hiddenChatsCount')
-                  .replaceAll('{n}', '$_hiddenChats'),
-            ),
-            trailing: const Icon(Icons.chevron_right),
+          _SettingsNavRow(
+            icon: Icons.forum_outlined,
+            title: strings.t('settings.hiddenChats'),
+            subtitle: strings
+                .t('settings.hiddenChatsCount')
+                .replaceAll('{n}', '$_hiddenChats'),
             onTap: _openChats,
           ),
           ChatPreferenceStatus(preferences: widget.app.chatPreferences),
@@ -1647,7 +2056,12 @@ class _HiddenItemsPageState<T> extends State<_HiddenItemsPage<T>> {
                 ),
                 if (widget.footer != null)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      0,
+                      16,
+                      16 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     child: widget.footer,
                   ),
               ],
@@ -1662,8 +2076,16 @@ class _HiddenItemsPageState<T> extends State<_HiddenItemsPage<T>> {
   }
 
   Widget _list(MicaLocalizations strings) {
+    final topPad = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true)
+        ? micaGlassTopClearance(context, extra: 8)
+        : 16.0;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        topPad,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Text(
           strings.t(widget.countKey).replaceAll('{n}', '${_items.length}'),
@@ -1726,25 +2148,67 @@ class _HiddenItemsPageState<T> extends State<_HiddenItemsPage<T>> {
     final label = _selected.isEmpty
         ? strings.t('settings.restoreSelected')
         : '${strings.t('settings.restoreSelected')} (${_selected.length})';
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
         child: SizedBox(
           width: double.infinity,
-          child: FilledButton.icon(
-            onPressed: _busy || _selected.isEmpty
-                ? null
-                : () => _restore(_selected),
-            icon: _busy
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.restore),
-            label: Text(label),
-          ),
+          child: glass
+              ? MicaGlassButton(
+                  prominent: true,
+                  expand: true,
+                  height: 48,
+                  onPressed: _busy || _selected.isEmpty
+                      ? null
+                      : () => _restore(_selected),
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(CupertinoIcons.arrow_counterclockwise),
+                  label: label,
+                )
+              : miuix
+              ? MicaMiuixButton(
+                  primary: true,
+                  expand: true,
+                  minHeight: 48,
+                  onPressed: _busy || _selected.isEmpty
+                      ? null
+                      : () => _restore(_selected),
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.restore_rounded),
+                  label: label,
+                )
+              : FilledButton.icon(
+                  onPressed: _busy || _selected.isEmpty
+                      ? null
+                      : () => _restore(_selected),
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.restore),
+                  label: Text(label),
+                ),
         ),
       ),
     );
@@ -1804,35 +2268,6 @@ void _toastRestore(BuildContext context, int n, String key) {
       ? strings.t('settings.nothingHidden')
       : strings.t(key).replaceAll('{n}', '$n');
   TopBanner.show(context, msg);
-}
-
-/// C54: export/import a `.micagobak` settings backup.
-class _BackupRestoreCard extends StatelessWidget {
-  const _BackupRestoreCard();
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = MicaLocalizations.of(context);
-    return Card(
-      child: Column(
-        children: [
-          ListTile(
-            leading: _leadingIcon(Icons.ios_share),
-            title: Text(strings.t('settings.exportBackup')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => exportSettingsBackup(context),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: _leadingIcon(Icons.restore),
-            title: Text(strings.t('settings.importBackup')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => importSettingsBackup(context),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _ChatBackgroundPicker extends StatelessWidget {
@@ -1900,42 +2335,107 @@ class _ChatBackgroundPicker extends StatelessWidget {
         const SizedBox(height: 10),
         if (exists)
           _TwoActionRow(
-            primary: FilledButton.icon(
-              onPressed: () => _pick(context),
-              icon: const Icon(Icons.photo_library_outlined),
-              label: Text(
-                MicaLocalizations.of(context).t('settings.changeImage'),
-              ),
-            ),
-            secondary: OutlinedButton.icon(
-              onPressed: () => theme.clearChatBackground(),
-              icon: const Icon(Icons.delete_outline),
-              label: Text(MicaLocalizations.of(context).t('common.remove')),
-            ),
+            primary: theme.useLiquidGlass && !isLinuxDesktop
+                ? MicaGlassButton(
+                    prominent: true,
+                    expand: true,
+                    icon: const Icon(CupertinoIcons.photo),
+                    label: MicaLocalizations.of(
+                      context,
+                    ).t('settings.changeImage'),
+                    onPressed: () => _pick(context),
+                  )
+                : theme.useMiuix && !isLinuxDesktop
+                ? MicaMiuixButton(
+                    primary: true,
+                    expand: true,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: MicaLocalizations.of(
+                      context,
+                    ).t('settings.changeImage'),
+                    onPressed: () => _pick(context),
+                  )
+                : FilledButton.icon(
+                    onPressed: () => _pick(context),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(
+                      MicaLocalizations.of(context).t('settings.changeImage'),
+                    ),
+                  ),
+            secondary: theme.useLiquidGlass && !isLinuxDesktop
+                ? MicaGlassButton(
+                    destructive: true,
+                    expand: true,
+                    icon: const Icon(CupertinoIcons.trash),
+                    label: MicaLocalizations.of(context).t('common.remove'),
+                    onPressed: () => theme.clearChatBackground(),
+                  )
+                : theme.useMiuix && !isLinuxDesktop
+                ? MicaMiuixButton(
+                    destructive: true,
+                    expand: true,
+                    icon: const Icon(Icons.delete_outline),
+                    label: MicaLocalizations.of(context).t('common.remove'),
+                    onPressed: () => theme.clearChatBackground(),
+                  )
+                : OutlinedButton.icon(
+                    onPressed: () => theme.clearChatBackground(),
+                    icon: const Icon(Icons.delete_outline),
+                    label: Text(
+                      MicaLocalizations.of(context).t('common.remove'),
+                    ),
+                  ),
           )
         else
           SizedBox(
             width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () => _pick(context),
-              icon: const Icon(Icons.photo_library_outlined),
-              label: Text(
-                MicaLocalizations.of(context).t('settings.chooseImage'),
-              ),
-            ),
+            child: theme.useLiquidGlass && !isLinuxDesktop
+                ? MicaGlassButton(
+                    prominent: true,
+                    expand: true,
+                    icon: const Icon(CupertinoIcons.photo),
+                    label: MicaLocalizations.of(
+                      context,
+                    ).t('settings.chooseImage'),
+                    onPressed: () => _pick(context),
+                  )
+                : theme.useMiuix && !isLinuxDesktop
+                ? MicaMiuixButton(
+                    primary: true,
+                    expand: true,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: MicaLocalizations.of(
+                      context,
+                    ).t('settings.chooseImage'),
+                    onPressed: () => _pick(context),
+                  )
+                : FilledButton.icon(
+                    onPressed: () => _pick(context),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(
+                      MicaLocalizations.of(context).t('settings.chooseImage'),
+                    ),
+                  ),
           ),
       ],
     );
   }
 
   Future<void> _pick(BuildContext context) async {
-    final image = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 95,
-    );
-    if (image == null) return;
+    String? pickedPath;
+    if (isLinuxDesktop) {
+      final result = await FilePicker.platform.pickFiles(type: FileType.image);
+      pickedPath = result?.files.singleOrNull?.path;
+    } else {
+      final image = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 95,
+      );
+      pickedPath = image?.path;
+    }
+    if (pickedPath == null || pickedPath.isEmpty) return;
     try {
-      await theme.setChatBackgroundFromFile(image.path);
+      await theme.setChatBackgroundFromFile(pickedPath);
       if (!context.mounted) return;
       TopBanner.show(
         context,
@@ -1957,15 +2457,21 @@ class _AppearanceSettingsBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activeTheme = context.watch<ThemeController>();
+    final topPad = !isLinuxDesktop && activeTheme.useLiquidGlass
+        ? micaGlassTopClearance(context, extra: 8)
+        : 16.0;
+    final horizontal = isLinuxDesktop
+        ? ((MediaQuery.sizeOf(context).width - 820) / 2).clamp(
+            16.0,
+            double.infinity,
+          )
+        : 16.0;
     return ListView(
-      padding: EdgeInsets.symmetric(
-        horizontal: isLinuxDesktop
-            ? ((MediaQuery.sizeOf(context).width - 820) / 2).clamp(
-                16,
-                double.infinity,
-              )
-            : 16,
-        vertical: 16,
+      padding: EdgeInsets.fromLTRB(
+        horizontal,
+        topPad,
+        horizontal,
+        16 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [_AppearanceCard(theme: activeTheme)],
     );
@@ -1981,8 +2487,10 @@ class _AppearanceCard extends StatelessWidget {
     final strings = MicaLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final useGlass = theme.useLiquidGlass;
-    final selectedBg = useGlass ? scheme.primary : null;
-    final selectedFg = useGlass ? scheme.onPrimary : null;
+    final useMiuix = theme.useMiuix && !theme.useLinuxTheme;
+    final highlightSelectedChip = useGlass || useMiuix;
+    final selectedBg = highlightSelectedChip ? scheme.primary : null;
+    final selectedFg = highlightSelectedChip ? scheme.onPrimary : null;
 
     return Card(
       child: Padding(
@@ -2013,87 +2521,206 @@ class _AppearanceCard extends StatelessWidget {
               const LauncherIconPicker(),
               const Divider(height: 28),
             ],
+            // --- Default light/dark appearance ---
+            Text(
+              strings.t('settings.defaultColor'),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: 8),
+            if (useMiuix)
+              MicaMiuixSegmentedControl<ThemeMode>(
+                items: [
+                  (value: ThemeMode.system, label: strings.t('settings.system')),
+                  (value: ThemeMode.light, label: strings.t('settings.light')),
+                  (value: ThemeMode.dark, label: strings.t('settings.dark')),
+                ],
+                selected: theme.themeMode,
+                onChanged: theme.setThemeMode,
+              )
+            else if (useGlass)
+              MicaGlassSegmentedControl<ThemeMode>(
+                items: [
+                  (value: ThemeMode.system, label: strings.t('settings.system')),
+                  (value: ThemeMode.light, label: strings.t('settings.light')),
+                  (value: ThemeMode.dark, label: strings.t('settings.dark')),
+                ],
+                selected: theme.themeMode,
+                onChanged: theme.setThemeMode,
+              )
+            else
+              SegmentedButton<ThemeMode>(
+                segments: [
+                  ButtonSegment(
+                    value: ThemeMode.system,
+                    label: Text(strings.t('settings.system')),
+                  ),
+                  ButtonSegment(
+                    value: ThemeMode.light,
+                    label: Text(strings.t('settings.light')),
+                  ),
+                  ButtonSegment(
+                    value: ThemeMode.dark,
+                    label: Text(strings.t('settings.dark')),
+                  ),
+                ],
+                selected: {theme.themeMode},
+                onSelectionChanged: (s) => theme.setThemeMode(s.first),
+              ),
+            Divider(height: useGlass ? 22 : 28),
+
+            // --- Visual theme style (MD3 / Liquid glass / Miuix) ---
             Text(
               strings.t('settings.theme'),
               style: Theme.of(context).textTheme.labelLarge,
             ),
             const SizedBox(height: 8),
-            SegmentedButton<ThemeMode>(
-              segments: [
-                ButtonSegment(
-                  value: ThemeMode.system,
-                  label: Text(strings.t('settings.system')),
-                ),
-                ButtonSegment(
-                  value: ThemeMode.light,
-                  label: Text(strings.t('settings.light')),
-                ),
-                ButtonSegment(
-                  value: ThemeMode.dark,
-                  label: Text(strings.t('settings.dark')),
-                ),
-              ],
-              selected: {theme.themeMode},
-              style: useGlass
-                  ? ButtonStyle(
-                      backgroundColor: WidgetStateProperty.resolveWith(
-                        (states) => states.contains(WidgetState.selected)
-                            ? selectedBg
-                            : null,
-                      ),
-                      foregroundColor: WidgetStateProperty.resolveWith(
-                        (states) => states.contains(WidgetState.selected)
-                            ? selectedFg
-                            : null,
-                      ),
-                      iconColor: WidgetStateProperty.resolveWith(
-                        (states) => states.contains(WidgetState.selected)
-                            ? selectedFg
-                            : null,
-                      ),
-                    )
-                  : null,
-              onSelectionChanged: (s) => theme.setThemeMode(s.first),
-            ),
-            const Divider(height: 28),
-
-            // --- Liquid glass surface ---
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(strings.t('settings.liquidGlass')),
-              subtitle: Text(strings.t('settings.liquidGlassBody')),
-              value: theme.useLiquidGlass,
-              onChanged: theme.setLiquidGlassEnabled,
-            ),
-            const Divider(height: 28),
-
-            // --- Color ---
-            Text(
-              strings.t('settings.color'),
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final c in theme.availableColorChoices)
-                  ChoiceChip(
-                    selected: theme.colorChoice == c,
-                    onSelected: (_) => theme.setColorChoice(c),
-                    selectedColor: useGlass ? selectedBg : null,
-                    checkmarkColor: selectedFg,
-                    labelStyle: theme.colorChoice == c && useGlass
-                        ? TextStyle(color: selectedFg)
-                        : null,
-                    avatar: c == ThemeColorChoice.system
-                        ? const Icon(Icons.auto_awesome, size: 16)
-                        : CircleAvatar(radius: 8, backgroundColor: _seedFor(c)),
-                    label: Text(_colorLabel(c, strings)),
+            if (useMiuix)
+              MicaMiuixSegmentedControl<AppThemeStyle>(
+                items: [
+                  (
+                    value: AppThemeStyle.md3,
+                    label: strings.t('settings.themeMd3'),
                   ),
-              ],
-            ),
-            const Divider(height: 28),
+                  (
+                    value: AppThemeStyle.liquidGlass,
+                    label: strings.t('settings.liquidGlass'),
+                  ),
+                  (
+                    value: AppThemeStyle.miuix,
+                    label: strings.t('settings.themeMiuix'),
+                  ),
+                ],
+                selected: theme.themeStyle,
+                onChanged: theme.setThemeStyle,
+              )
+            else if (useGlass)
+              MicaGlassSegmentedControl<AppThemeStyle>(
+                items: [
+                  (
+                    value: AppThemeStyle.md3,
+                    label: strings.t('settings.themeMd3'),
+                  ),
+                  (
+                    value: AppThemeStyle.liquidGlass,
+                    label: strings.t('settings.liquidGlass'),
+                  ),
+                  (
+                    value: AppThemeStyle.miuix,
+                    label: strings.t('settings.themeMiuix'),
+                  ),
+                ],
+                selected: theme.themeStyle,
+                onChanged: theme.setThemeStyle,
+              )
+            else
+              SegmentedButton<AppThemeStyle>(
+                segments: [
+                  ButtonSegment(
+                    value: AppThemeStyle.md3,
+                    label: Text(strings.t('settings.themeMd3')),
+                  ),
+                  ButtonSegment(
+                    value: AppThemeStyle.liquidGlass,
+                    label: Text(strings.t('settings.liquidGlass')),
+                  ),
+                  ButtonSegment(
+                    value: AppThemeStyle.miuix,
+                    label: Text(strings.t('settings.themeMiuix')),
+                  ),
+                ],
+                selected: {theme.themeStyle},
+                onSelectionChanged: (s) => theme.setThemeStyle(s.first),
+              ),
+            if (useGlass) ...[
+              const SizedBox(height: 14),
+              Text(
+                strings.t('settings.liquidGlassMaterial'),
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 8),
+              MicaGlassSegmentedControl<GlassQuality>(
+                items: [
+                  (
+                    value: GlassQuality.premium,
+                    label: strings.t('settings.glassPremium'),
+                  ),
+                  (
+                    value: GlassQuality.standard,
+                    label: strings.t('settings.glassStandard'),
+                  ),
+                  (
+                    value: GlassQuality.minimal,
+                    label: strings.t('settings.glassMinimal'),
+                  ),
+                ],
+                selected: theme.liquidGlassQuality,
+                onChanged: theme.setLiquidGlassQuality,
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    strings.t('settings.liquidGlassOpacity'),
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  Text(
+                    '${(theme.liquidGlassOpacity * 100).round()}%',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              GlassSlider(
+                value: theme.liquidGlassOpacity,
+                min: 0.0,
+                max: 0.90,
+                useOwnLayer: true,
+                quality: theme.liquidGlassQuality,
+                activeColor: scheme.primary,
+                onChanged: (value) =>
+                    theme.setLiquidGlassOpacity(value, save: false),
+                onChangeEnd: theme.setLiquidGlassOpacity,
+              ),
+            ],
+            Divider(height: useGlass ? 22 : 28),
+
+            // --- Color (only available under MD3; Liquid Glass & Miuix use their defaults) ---
+            if (!useGlass && !useMiuix) ...[
+              Text(
+                strings.t('settings.color'),
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final c in theme.availableColorChoices)
+                    ChoiceChip(
+                      selected: theme.colorChoice == c,
+                      onSelected: (_) => theme.setColorChoice(c),
+                      selectedColor: highlightSelectedChip ? selectedBg : null,
+                      checkmarkColor: selectedFg,
+                      labelStyle:
+                          theme.colorChoice == c && highlightSelectedChip
+                          ? TextStyle(color: selectedFg)
+                          : null,
+                      avatar: c == ThemeColorChoice.system
+                          ? const Icon(Icons.auto_awesome, size: 16)
+                          : CircleAvatar(
+                              radius: 8,
+                              backgroundColor: _seedFor(c),
+                            ),
+                      label: Text(_colorLabel(c, strings)),
+                    ),
+                ],
+              ),
+              const Divider(height: 28),
+            ],
 
             Text(
               MicaLocalizations.of(context).t('settings.chatBackground'),
@@ -2228,16 +2855,23 @@ class _AboutBodyState extends State<_AboutBody> {
 
   int _versionTapCount = 0;
 
-  /// Shows the outcome of the last check; tapping runs a new one.
+  /// Shows the outcome of the last check; tapping runs a new one or opens the
+  /// update details dialog when a newer build is already known.
   String _updateValueLabel(AppController app, MicaLocalizations strings) {
     if (app.checkingUpdate) return strings.t('settings.updateChecking');
     final result = app.latestUpdateCheck;
     if (result == null) return strings.t('settings.updateCheckNow');
     switch (result.status) {
       case UpdateCheckStatus.updateAvailable:
+        final version = result.latestVersion ?? '';
+        if (app.skippedUpdateVersion == version && version.isNotEmpty) {
+          return strings
+              .t('settings.updateSkippedHint')
+              .replaceAll('{version}', version);
+        }
         return strings
             .t('settings.updateAvailable')
-            .replaceAll('{version}', result.latestVersion ?? '');
+            .replaceAll('{version}', version);
       case UpdateCheckStatus.upToDate:
         return strings.t('settings.updateUpToDate');
       case UpdateCheckStatus.unknown:
@@ -2249,9 +2883,8 @@ class _AboutBodyState extends State<_AboutBody> {
     final app = context.read<AppController>();
     final result = await app.checkForUpdates(manual: true);
     if (!mounted) return;
-    // A newer build is the only outcome worth interrupting for.
-    if (result.status == UpdateCheckStatus.updateAvailable) {
-      await _openExternal(result.releaseUrl);
+    if (result.isUpdateAvailable) {
+      await showAppUpdateDialog(context, app, result: result);
     }
   }
 
@@ -2264,8 +2897,16 @@ class _AboutBodyState extends State<_AboutBody> {
     final strings = MicaLocalizations.of(context);
     // Rebuild when developer mode or update check state changes.
     final app = context.watch<AppController>();
+    final topPad = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true)
+        ? micaGlassTopClearance(context, extra: 8)
+        : 16.0;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        topPad,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           child: Padding(
@@ -2316,16 +2957,89 @@ class _AboutBodyState extends State<_AboutBody> {
                 onTap: _debugUnlocked ? _confirmDisableDebugMode : null,
               ),
               const Divider(height: 1),
-              // C74: actually checks GitHub for a newer release instead of just
-              // opening the releases page.
+              // C74: checks GitHub for a newer release and opens the unified
+              // update dialog when a newer build is available.
               _AboutInfoTile(
                 icon: Icons.system_update_alt_outlined,
                 title: strings.t('settings.checkUpdates'),
                 value: _updateValueLabel(app, strings),
                 onTap: app.checkingUpdate ? null : _runUpdateCheck,
               ),
+              if (app.latestUpdateCheck?.isUpdateAvailable == true) ...[
+                const Divider(height: 1),
+                if (!isLinuxDesktop && maybeIsMiuixTheme(context, listen: true))
+                  MicaMiuixInfoRow(
+                    leading: _leadingIcon(Icons.download_for_offline_outlined),
+                    title: strings.t('settings.updateDialogTitle'),
+                    summary: strings
+                        .t('settings.updateVersionDiff')
+                        .replaceAll('{current}', kAppVersion)
+                        .replaceAll(
+                          '{latest}',
+                          app.latestUpdateCheck!.latestVersion ?? '',
+                        ),
+                    endActions: [
+                      MicaMiuixButton(
+                        primary: true,
+                        minHeight: 36,
+                        insideMargin: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        label: strings.t('settings.updateView'),
+                        onPressed: () => unawaited(
+                          showAppUpdateDialog(
+                            context,
+                            app,
+                            result: app.latestUpdateCheck,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  ListTile(
+                    leading: _leadingIcon(Icons.download_for_offline_outlined),
+                    title: Text(strings.t('settings.updateDialogTitle')),
+                    subtitle: Text(
+                      strings
+                          .t('settings.updateVersionDiff')
+                          .replaceAll('{current}', kAppVersion)
+                          .replaceAll(
+                            '{latest}',
+                            app.latestUpdateCheck!.latestVersion ?? '',
+                          ),
+                    ),
+                    trailing:
+                        !isLinuxDesktop &&
+                            maybeIsGlassTheme(context, listen: true)
+                        ? MicaGlassButton(
+                            prominent: true,
+                            height: 36,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            label: strings.t('settings.updateView'),
+                            onPressed: () => unawaited(
+                              showAppUpdateDialog(
+                                context,
+                                app,
+                                result: app.latestUpdateCheck,
+                              ),
+                            ),
+                          )
+                        : FilledButton.tonal(
+                            onPressed: () => unawaited(
+                              showAppUpdateDialog(
+                                context,
+                                app,
+                                result: app.latestUpdateCheck,
+                              ),
+                            ),
+                            child: Text(strings.t('settings.updateView')),
+                          ),
+                  ),
+              ],
               const Divider(height: 1),
-              SwitchListTile(
+              MicaGlassSwitchTile(
                 secondary: _leadingIcon(Icons.autorenew_rounded),
                 title: Text(strings.t('settings.autoCheckUpdates')),
                 subtitle: Text(strings.t('settings.autoCheckUpdatesSubtitle')),
@@ -2610,6 +3324,14 @@ class _AboutInfoTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!isLinuxDesktop && maybeIsMiuixTheme(context, listen: true)) {
+      return MicaMiuixInfoRow(
+        leading: _leadingIcon(icon),
+        title: title,
+        summary: value,
+        onClick: onTap,
+      );
+    }
     return ListTile(
       leading: _leadingIcon(icon),
       title: Text(title),

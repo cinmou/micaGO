@@ -46,6 +46,8 @@ public sealed partial class MessageBubble : UserControl
 
     /// <summary>Raised when a full-screen send effect should play; payload is the effect id.</summary>
     public static event EventHandler<string>? ScreenEffectRequested;
+    /// <summary>Raised when a media/audio tile is tapped so the host can supply merged chat routes.</summary>
+    public static event EventHandler<(Message Message, Attachment Attachment)>? MediaViewerRequested;
 
     private static event EventHandler? AppearanceChanged;
     private bool _customColorsApplied;
@@ -87,6 +89,12 @@ public sealed partial class MessageBubble : UserControl
             MessageContextRequested.Invoke(BodyText, args);
         };
         DataContextChanged += OnDataContextChanged;
+        SizeChanged += (_, args) =>
+        {
+            if (args.NewSize.Width <= 0) return;
+            var target = Math.Min(560.0, Math.Max(220.0, args.NewSize.Width * 0.76));
+            if (Math.Abs(ContentColumn.MaxWidth - target) > 2.0) ContentColumn.MaxWidth = target;
+        };
         Loaded += (_, _) => AppearanceChanged += OnAppearanceChanged;
         Unloaded += (_, _) => AppearanceChanged -= OnAppearanceChanged;
     }
@@ -387,12 +395,15 @@ public sealed partial class MessageBubble : UserControl
     /// </summary>
     private FrameworkElement CreateVisualTile(Message message, Attachment attachment)
     {
+        var initialSize = attachment.Width > 0 && attachment.Height > 0
+            ? MessageSemantics.ComputeChatImageSize(attachment.Width, attachment.Height)
+            : (Width: 240.0, Height: 170.0, IsLongImage: false);
         var surface = new Rectangle
         {
             RadiusX = 14,
             RadiusY = 14,
-            Width = 240,
-            Height = 170,
+            Width = initialSize.Width,
+            Height = initialSize.Height,
             Fill = ThemeBrush("MicaGoChatChipBrush"),
         };
         var placeholderIcon = new FontIcon
@@ -595,6 +606,11 @@ public sealed partial class MessageBubble : UserControl
         {
             return;
         }
+        if (MediaViewerRequested is { } handler)
+        {
+            handler.Invoke(this, (message, attachment));
+            return;
+        }
         try
         {
             await MediaViewerService.ShowAsync(XamlRoot, message, attachment);
@@ -609,8 +625,7 @@ public sealed partial class MessageBubble : UserControl
         {
             return;
         }
-        var path = AppServices.Current.Media.TryGetPath(attachment.Id)
-            ?? await AppServices.Current.Media.GetAsync(api, attachment.Id);
+        var path = await AppServices.Current.Media.GetLaunchablePathAsync(api, attachment.Id, attachment.FileName);
         await Windows.System.Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(path));
     }
 

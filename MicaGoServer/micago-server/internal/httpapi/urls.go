@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -62,6 +63,7 @@ func (r *Reachability) UnmarshalJSON(b []byte) error {
 
 // EndpointInfo is one reachable connection endpoint.
 type EndpointInfo struct {
+	VPN       bool         `json:"vpn"`
 	Hidden    *bool        `json:"hidden,omitempty"`
 	Kind      string       `json:"kind"` // loopback | lan
 	Label     string       `json:"label"`
@@ -300,8 +302,10 @@ func (h *Handlers) buildServerURLs() ServerURLsResponse {
 			resp.Public = PublicEndpoint{}
 		}
 	}
+	var overrides map[string]bool
 	if h.lanVisibility != nil {
-		hidden, err := h.lanVisibility.HiddenLANEndpoints(context.Background())
+		hidden, vpn, err := h.lanVisibility.LANPreferences(context.Background())
+		overrides = vpn
 		if err == nil && hidden != nil {
 			excluded := map[string]bool{}
 			for _, base := range hidden {
@@ -321,8 +325,29 @@ func (h *Handlers) buildServerURLs() ServerURLsResponse {
 			}
 		}
 	}
+	for i := range resp.LAN {
+		route := &resp.LAN[i]
+		route.VPN = vpnRoute(route.BaseURL, overrides)
+		if route.VPN {
+			route.Label = "VPN"
+		}
+	}
 	resp.ConnectionRevision = connectionRevision(resp)
 	return resp
+}
+
+var sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+func vpnRoute(base string, overrides map[string]bool) bool {
+	if vpn, ok := overrides[base]; ok {
+		return vpn
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return err == nil && sharedSpace.Contains(ip)
 }
 
 // connectionRevision is a short stable hash of the connection-relevant fields.
@@ -334,6 +359,11 @@ func connectionRevision(resp ServerURLsResponse) string {
 		b.WriteString(e.BaseURL)
 		b.WriteByte('|')
 		b.WriteString(e.WSURL)
+		if e.VPN {
+			b.WriteString("|vpn")
+		} else {
+			b.WriteString("|lan")
+		}
 		if e.Hidden != nil {
 			if *e.Hidden {
 				b.WriteString("|hidden")

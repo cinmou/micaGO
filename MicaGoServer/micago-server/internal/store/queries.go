@@ -470,6 +470,60 @@ func (q *Queries) ListSyncRecentMessagesForChat(ctx context.Context, chatGUID st
 	return messages, nil
 }
 
+// ListSyncMessagesBeforeForChats reads up to [limit] historical messages for
+// [chatGUIDs] strictly older than the given (beforeDateUnixMilli, beforeRowID)
+// cursor directly from chat.db, newest first, for on-demand relay backfill.
+func (q *Queries) ListSyncMessagesBeforeForChats(
+	ctx context.Context,
+	chatGUIDs []string,
+	beforeDateUnixMilli *int64,
+	beforeRowID *int64,
+	limit int,
+) ([]SyncMessageRow, error) {
+	if len(chatGUIDs) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	present := presentSemanticColumns(q.messageColumns)
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(chatGUIDs)), ",")
+	extraWhere := "  AND c.guid IN (" + placeholders + ")\n"
+	args := make([]any, 0, len(chatGUIDs)+4)
+	for _, guid := range chatGUIDs {
+		args = append(args, guid)
+	}
+	if beforeDateUnixMilli != nil && beforeRowID != nil {
+		beforeApple := timeutil.UnixMilliToAppleNanos(*beforeDateUnixMilli)
+		// Account for sub-millisecond nanoseconds stored in chat.db so two rows
+		// in the same millisecond are ordered cleanly by ROWID without skipping.
+		extraWhere += "  AND (m.date < ? OR (m.date < ? AND m.ROWID < ?))\n"
+		args = append(args, beforeApple, beforeApple+1_000_000, *beforeRowID)
+	}
+	args = append(args, limit)
+	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], extraWhere, "ORDER BY m.date DESC, m.ROWID DESC\nLIMIT ?;\n")
+	rows, err := q.db.QueryContext(ctx, sqlText, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var messages []SyncMessageRow
+	for rows.Next() {
+		row, sem, err := scanSyncRowSemantic(rows, present)
+		if err != nil {
+			return nil, err
+		}
+		if row.SourceRowID == nil {
+			continue
+		}
+		if msg, ok := syncMessageFromRow(row, sem); ok {
+			messages = append(messages, msg)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return messages, nil
+}
+
 // ListSyncRecentMessagesByDate returns renderable messages created on/after
 // [afterUnixMilli], newest first, up to [limit] (C11 bounded date lookback).
 // Unlike the ROWID query, this is resilient to WAL/rowid races: it re-scans a

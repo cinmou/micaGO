@@ -96,6 +96,14 @@ type deviceService interface {
 	DeleteDevice(ctx context.Context, id string) error
 }
 
+type deviceRenamer interface {
+	SetDeviceCustomName(ctx context.Context, id, customName string) (*store.DeviceRecord, error)
+}
+
+type messageStatsService interface {
+	GetMessageStats(ctx context.Context, days int) (relaydb.ServerMessageStats, error)
+}
+
 type eventBroadcaster interface {
 	Broadcast(context.Context, realtime.Event) error
 }
@@ -212,7 +220,12 @@ type Handlers struct {
 	rules                   ruleService
 	notifyConfig            notificationConfigurator
 	contactCache            contactCacheReceiver
+	macContacts             macContactsStore
+	macContactsEvents       eventBroadcaster
 	debug                   debugQueryService
+	historyBackfiller       func(ctx context.Context, routes []string, beforeDate, beforeRowID *int64, limit int) (int, error)
+	outgoingCleanupMu       sync.Mutex
+	lastOutgoingCleanup     time.Time
 	debugColumns            map[string]bool
 	syncNow                 func(context.Context) (store.ServerSyncDiagnostics, error)
 	syncSettings            syncSettingsService
@@ -230,6 +243,11 @@ func (h *Handlers) SetRuleService(rs ruleService) { h.rules = rs }
 func (h *Handlers) SetNotificationConfigurator(c notificationConfigurator) { h.notifyConfig = c }
 
 func (h *Handlers) SetContactCacheReceiver(c contactCacheReceiver) { h.contactCache = c }
+
+func (h *Handlers) SetMacContactsService(store macContactsStore, events eventBroadcaster) {
+	h.macContacts = store
+	h.macContactsEvents = events
+}
 
 func (h *Handlers) SetSyncNow(fn func(context.Context) (store.ServerSyncDiagnostics, error)) {
 	h.syncNow = fn
@@ -1276,6 +1294,7 @@ func (h *Handlers) writeOutgoingTempFile(filename string, src io.Reader) (string
 	if err != nil {
 		return "", err
 	}
+	h.maybeCleanupOutgoingTempDirs(root)
 	dir := filepath.Join(root, hex.EncodeToString(randBytes[:]))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -1293,6 +1312,39 @@ func (h *Handlers) writeOutgoingTempFile(filename string, src io.Reader) (string
 		return "", err
 	}
 	return path, nil
+}
+
+func (h *Handlers) SetHistoryBackfiller(fn func(ctx context.Context, routes []string, beforeDate, beforeRowID *int64, limit int) (int, error)) {
+	h.historyBackfiller = fn
+}
+
+func (h *Handlers) maybeCleanupOutgoingTempDirs(root string) {
+	now := time.Now()
+	h.outgoingCleanupMu.Lock()
+	if now.Sub(h.lastOutgoingCleanup) < time.Hour {
+		h.outgoingCleanupMu.Unlock()
+		return
+	}
+	h.lastOutgoingCleanup = now
+	h.outgoingCleanupMu.Unlock()
+
+	go func() {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			return
+		}
+		cutoff := now.Add(-24 * time.Hour)
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil || !info.ModTime().Before(cutoff) {
+				continue
+			}
+			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+		}
+	}()
 }
 
 func messagesOutgoingAttachmentRoot() (string, error) {
@@ -1424,7 +1476,7 @@ func attachmentIsVideo(meta *store.AttachmentMeta) bool {
 // than the raw attachment.
 func (h *Handlers) servePlayableVideo(w http.ResponseWriter, r *http.Request, guid string, meta *store.AttachmentMeta, source string) {
 	playablePath := filepath.Join(os.TempDir(), "micago-attachment-video", safePreviewName(guid)+".mp4")
-	file, err := cachedMedia(r.Context(), playablePath, func(tmp string) error {
+	file, err := cachedSlowMedia(r.Context(), playablePath, func(tmp string) error {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 		defer cancel()
 		return exec.CommandContext(ctx, "avconvert", "--preset", "Preset1920x1080", "--source", source, "--output", tmp, "--replace").Run()
@@ -1673,8 +1725,36 @@ func (h *Handlers) PatchDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	onlyRename := req.Name != nil && req.PushProvider == nil && req.PushToken == nil && req.PushEnabled == nil
+	if onlyRename {
+		trimmed := strings.TrimSpace(*req.Name)
+		if len([]rune(trimmed)) > 80 {
+			writeBadRequest(w, "name must be 80 characters or fewer")
+			return
+		}
+		if renamer, ok := h.devices.(deviceRenamer); ok {
+			saved, err := renamer.SetDeviceCustomName(r.Context(), id, trimmed)
+			if err != nil {
+				h.logInternal("rename device", err)
+				writeInternalError(w)
+				return
+			}
+			if saved == nil {
+				writeNotFound(w, "device not found")
+				return
+			}
+			writeJSON(w, http.StatusOK, store.DeviceResponse{Data: deviceToJSON(*saved)})
+			return
+		}
+	}
+
 	if req.Name != nil {
-		current.Name = strings.TrimSpace(*req.Name)
+		trimmed := strings.TrimSpace(*req.Name)
+		if len([]rune(trimmed)) > 80 {
+			writeBadRequest(w, "name must be 80 characters or fewer")
+			return
+		}
+		current.Name = trimmed
 	}
 	if req.PushProvider != nil {
 		current.PushProvider = strings.TrimSpace(*req.PushProvider)
@@ -1703,7 +1783,39 @@ func (h *Handlers) PatchDevice(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
+	if req.Name != nil {
+		if renamer, ok := h.devices.(deviceRenamer); ok {
+			renamed, err := renamer.SetDeviceCustomName(r.Context(), id, *req.Name)
+			if err == nil && renamed != nil {
+				saved = renamed
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, store.DeviceResponse{Data: deviceToJSON(*saved)})
+}
+
+func (h *Handlers) GetServerStats(w http.ResponseWriter, r *http.Request) {
+	statsSvc, ok := h.queries.(messageStatsService)
+	if !ok || statsSvc == nil {
+		writeAPIError(w, http.StatusNotImplemented, "stats_unavailable", "message stats are not available for this store")
+		return
+	}
+	days := 7
+	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			writeBadRequest(w, "days must be a positive integer")
+			return
+		}
+		days = parsed
+	}
+	stats, err := statsSvc.GetMessageStats(r.Context(), days)
+	if err != nil {
+		h.logInternal("get server stats", err)
+		writeInternalError(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }
 
 func (h *Handlers) DeviceHeartbeat(w http.ResponseWriter, r *http.Request) {

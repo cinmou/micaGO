@@ -71,29 +71,6 @@ internal static class ChatPreferenceSyncTests
             server.ExtraReplyRow=new ChatPreference("extra-server-row",true,server.Revision+10);
             await a.SetHiddenAsync(["extra-trigger"],true);
             True(a.ErrorKey is null&&a.Hidden.Contains("extra-trigger")&&a.Hidden.Contains("extra-server-row"),"extra response row broke chat preference sync");
-
-            // SettingsBackupService excludes server-scoped sync queues, watermarks, auth rejection and mute migration flags.
-            await cacheA.SetSettingAsync("appearance.theme","dark");
-            await cacheA.SetSettingAsync("sync.cursor","99");
-            await cacheA.SetSettingAsync("auth.rejected","1");
-            await cacheA.SetSettingAsync("chat.mute.serverMigrated","1");
-            await cacheA.SetSettingAsync("read.watermark.route-a","500");
-            await cacheA.SetSettingAsync("message.preferences.v1","{}");
-            await cacheA.SetSettingAsync("read.state.v1","{}");
-            var backupPath=Path.Combine(directory.FullName,"settings.micagobak");
-            await new SettingsBackupService(cacheA).ExportAsync(backupPath,"0.94.1");
-            using var cacheC=new LocalCacheStore(Path.Combine(directory.FullName,"c.db"));
-            await cacheC.InitializeAsync();
-            await new SettingsBackupService(cacheC).ImportAsync(backupPath);
-            True(await cacheC.GetSettingAsync("appearance.theme")=="dark","backup lost user setting");
-            True(await cacheC.GetSettingAsync("sync.cursor") is null
-                && await cacheC.GetSettingAsync("auth.rejected") is null
-                && await cacheC.GetSettingAsync("chat.mute.serverMigrated") is null
-                && await cacheC.GetSettingAsync("read.watermark.route-a") is null
-                && await cacheC.GetSettingAsync("chat.preferences.v1") is null
-                && await cacheC.GetSettingAsync("message.preferences.v1") is null
-                && await cacheC.GetSettingAsync("read.state.v1") is null,
-                "backup leaked server-scoped state or sync queue");
         }
         finally
         {

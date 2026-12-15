@@ -16,7 +16,7 @@ HttpClient secureIoClient(String baseUrl, {String? fingerprint}) {
   final pin = fingerprint?.toLowerCase() ?? '';
   final client = HttpClient(
     context: pin.isEmpty ? null : SecurityContext(withTrustedRoots: false),
-  );
+  )..connectionTimeout = const Duration(seconds: 8);
   if (pin.isNotEmpty) {
     client.badCertificateCallback = (cert, host, port) {
       final now = DateTime.now();

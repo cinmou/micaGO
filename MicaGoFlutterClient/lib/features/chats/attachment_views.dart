@@ -2,6 +2,7 @@ import '../../core/ui/app_dialog.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -1830,71 +1831,90 @@ class _FileAttachment extends StatelessWidget {
         api: api,
         attachment: attachment,
       ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minWidth: 260,
-          maxWidth: _fileCardMaxWidth(context),
-          minHeight: 84,
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: scheme.surface.withValues(alpha: 0.70),
-                  child: Icon(_iconFor(attachment), color: fg, size: 28),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        attachment.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(color: fg, fontWeight: FontWeight.w700),
-                      ),
-                      if (meta.isNotEmpty)
-                        Text(
-                          meta,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (!isLinuxDesktop)
-                  IconButton(
-                    tooltip: MicaLocalizations.of(
-                      context,
-                    ).t('chat.attachmentActions'),
-                    color: scheme.onSurfaceVariant,
-                    onPressed: () => showAttachmentActions(
-                      context,
-                      api: api,
-                      attachment: attachment,
-                    ),
-                    icon: const Icon(Icons.more_vert),
-                  ),
-              ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxW = constraints.maxWidth.isFinite
+              ? math.min(constraints.maxWidth, 340.0)
+              : _fileCardMaxWidth(context);
+          final minW = math.min(210.0, maxW);
+          return ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: minW,
+              maxWidth: maxW,
+              minHeight: 58,
             ),
-          ),
-        ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: scheme.surface.withValues(alpha: 0.78),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(_iconFor(attachment), color: fg, size: 22),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            attachment.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(
+                                  color: fg,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                          if (meta.isNotEmpty) ...[
+                            const SizedBox(height: 1),
+                            Text(
+                              meta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (!isLinuxDesktop)
+                      IconButton(
+                        tooltip: MicaLocalizations.of(
+                          context,
+                        ).t('chat.attachmentActions'),
+                        color: scheme.onSurfaceVariant,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => showAttachmentActions(
+                          context,
+                          api: api,
+                          attachment: attachment,
+                        ),
+                        icon: const Icon(Icons.more_vert, size: 18),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

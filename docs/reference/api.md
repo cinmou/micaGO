@@ -15,7 +15,9 @@
 | 配对 | `POST /api/pairing/create`、`POST /api/pairing/status`、`POST /api/pairing/redeem` |
 | 状态和地址 | `GET /api/server/info`、`GET /api/server/status`、`GET /api/server/urls` |
 | 聊天列表 | `GET /api/chats` |
-| 统一历史 | `GET /api/messages/history` |
+| 统一历史 | `GET /api/messages/history`（支持 `before` 游标与 `around` 上下文定位） |
+| 消息搜索 | `GET /api/messages/search` |
+| 会话媒体/文件/链接 | `GET /api/chats/media`（`kind=media\|files\|links`） |
 | 增量同步 | `GET /api/messages/delta` |
 | 发送文本 | `POST /api/chats/{guid}/send` |
 | 附件发送 | `POST /api/chats/{guid}/send-attachment`、`POST /api/chats/{guid}/send-attachments` |
@@ -24,6 +26,7 @@
 | 已读和手动未读 | `GET` / `PATCH /api/read-state` |
 | 隐藏偏好 | `GET` / `PATCH /api/chat-preferences`、`GET` / `PATCH /api/message-preferences` |
 | 同步控制 | `/api/sync/settings`、`/api/sync/rules`、`/api/sync/policy`、`POST /api/sync/now` |
+| 联系人与头像 | `GET /api/contacts`、`GET /api/contacts/avatars/{hash}`（客户端按 Sync Control 过滤后只读获取）；本机管理员通过 `PUT /api/server/contacts/cache`、`PUT /api/server/contacts/avatars`、`GET`/`PUT /api/server/contacts/settings` 维护 |
 | 设备 | `POST /api/devices/register`、设备自身 heartbeat；管理员可以列出与撤销设备 |
 | FCM 配置 | `GET /api/fcm/client`；只返回客户端配置，不返回服务账号 |
 | UnifiedPush 配置 | `GET /api/push/unifiedpush`；返回 `configured` 与 VAPID 公钥 |

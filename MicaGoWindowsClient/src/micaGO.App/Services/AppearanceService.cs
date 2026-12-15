@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using MicaGo.Core.Models;
 using MicaGo.Infrastructure.Storage;
 using Windows.UI;
 using Microsoft.UI.Xaml.Media;
@@ -11,15 +14,24 @@ public sealed class AppearanceService(LocalCacheStore cache)
     private const string BubbleColorKey = "appearance.bubbleColor";
     private const string TwemojiFlagsKey = "appearance.twemojiFlags";
     private const string BackgroundStretchKey = "appearance.chatBackgroundStretch";
+    private const string AvatarKeyPrefix = "appearance.avatar.";
+    private const string HideUnsupportedKey = "display.hideUnsupported";
+    private const string MergeSystemKey = "display.mergeSystem";
+    private const string MergeTapbacksKey = "display.mergeTapbacks";
+    private const string EffectHintsKey = "display.effectHints";
+    private const string DebugChatsKey = "display.debugChats";
+    private readonly Dictionary<string, string> _customAvatars = new(StringComparer.OrdinalIgnoreCase);
     private bool _initialized;
 
     public event EventHandler? AppearanceChanged;
+    public event EventHandler? DisplayOptionsChanged;
 
     public string? ChatBackgroundPath { get; private set; }
     public Stretch ChatBackgroundStretch { get; private set; } = Stretch.UniformToFill;
     public bool BubbleFollowsSystem { get; private set; } = true;
     public Color BubbleColor { get; private set; } = Color.FromArgb(0xFF, 0x0A, 0x84, 0xFF);
     public bool TwemojiFlagsEnabled { get; private set; }
+    public MessageDisplayOptions DisplayOptions { get; private set; } = MessageDisplayOptions.Default;
 
     /// <summary>W-UI8: bubble colour presets — the Flutter client's theme colours.</summary>
     public static IReadOnlyList<(string Key, Color Color)> BubbleColorPresets { get; } =
@@ -38,25 +50,98 @@ public sealed class AppearanceService(LocalCacheStore cache)
         ("amber", Color.FromArgb(0xFF, 0xB8, 0x79, 0x2B)),
     ];
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync(bool forceReload = false)
     {
-        if (_initialized) return;
+        if (_initialized && !forceReload) return;
         await cache.InitializeAsync();
-        ChatBackgroundPath = await cache.GetSettingAsync(BackgroundKey);
-        ChatBackgroundStretch = await cache.GetSettingAsync(BackgroundStretchKey) switch
+        var allSettings = await cache.GetAllSettingsAsync();
+        ChatBackgroundPath = allSettings.GetValueOrDefault(BackgroundKey);
+        ChatBackgroundStretch = allSettings.GetValueOrDefault(BackgroundStretchKey) switch
         {
             "None" => Stretch.None,
             "Fill" => Stretch.Fill,
             "Uniform" => Stretch.Uniform,
             _ => Stretch.UniformToFill
         };
-        BubbleFollowsSystem = !string.Equals(await cache.GetSettingAsync(BubbleModeKey), "custom", StringComparison.Ordinal);
-        if (TryParseColor(await cache.GetSettingAsync(BubbleColorKey), out var color)) BubbleColor = color;
+        BubbleFollowsSystem = !string.Equals(allSettings.GetValueOrDefault(BubbleModeKey), "custom", StringComparison.Ordinal);
+        if (TryParseColor(allSettings.GetValueOrDefault(BubbleColorKey), out var color)) BubbleColor = color;
         // Windows ships no flag glyphs at all (regional indicators render as
         // bare letters), so the Twemoji flag fallback defaults to ON; the
         // toggle remains an opt-out.
-        TwemojiFlagsEnabled = !string.Equals(await cache.GetSettingAsync(TwemojiFlagsKey), "false", StringComparison.Ordinal);
+        TwemojiFlagsEnabled = !string.Equals(allSettings.GetValueOrDefault(TwemojiFlagsKey), "false", StringComparison.Ordinal);
+        DisplayOptions = new MessageDisplayOptions(
+            HideUnsupportedRows: !string.Equals(allSettings.GetValueOrDefault(HideUnsupportedKey), "false", StringComparison.Ordinal),
+            MergeConsecutiveSystem: !string.Equals(allSettings.GetValueOrDefault(MergeSystemKey), "false", StringComparison.Ordinal),
+            MergeTapbacks: !string.Equals(allSettings.GetValueOrDefault(MergeTapbacksKey), "false", StringComparison.Ordinal),
+            ShowEffectHints: !string.Equals(allSettings.GetValueOrDefault(EffectHintsKey), "false", StringComparison.Ordinal),
+            ShowDebugChats: string.Equals(allSettings.GetValueOrDefault(DebugChatsKey), "true", StringComparison.Ordinal));
+        _customAvatars.Clear();
+        foreach (var (key, value) in allSettings)
+        {
+            if (key.StartsWith(AvatarKeyPrefix, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(value) && File.Exists(value))
+                _customAvatars[key[AvatarKeyPrefix.Length..]] = value;
+        }
         _initialized = true;
+    }
+
+    public string? GetCustomAvatarPath(string conversationKey)
+    {
+        if (string.IsNullOrWhiteSpace(conversationKey)) return null;
+        return _customAvatars.TryGetValue(conversationKey, out var path) && File.Exists(path) ? path : null;
+    }
+
+    public async Task SetCustomAvatarAsync(string conversationKey, string sourcePath)
+    {
+        await InitializeAsync();
+        if (string.IsNullOrWhiteSpace(conversationKey) || string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return;
+        var extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(extension)) extension = ".png";
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "micaGO", "appearance", "avatars");
+        Directory.CreateDirectory(directory);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(conversationKey.Trim().ToLowerInvariant())))[..24];
+        var destination = Path.Combine(directory, hash + extension);
+        foreach (var oldFile in Directory.EnumerateFiles(directory, hash + ".*"))
+        {
+            if (!string.Equals(oldFile, destination, StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(oldFile); } catch { }
+            }
+        }
+        if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
+            File.Copy(sourcePath, destination, overwrite: true);
+        _customAvatars[conversationKey] = destination;
+        await cache.SetSettingAsync(AvatarKeyPrefix + conversationKey, destination);
+        AppearanceChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task ClearCustomAvatarAsync(string conversationKey)
+    {
+        await InitializeAsync();
+        if (string.IsNullOrWhiteSpace(conversationKey)) return;
+        _customAvatars.Remove(conversationKey, out var oldPath);
+        await cache.SetSettingAsync(AvatarKeyPrefix + conversationKey, string.Empty);
+        if (!string.IsNullOrWhiteSpace(oldPath) && File.Exists(oldPath))
+        {
+            var avatarsRoot = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "micaGO", "appearance", "avatars"));
+            if (Path.GetFullPath(oldPath).StartsWith(avatarsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(oldPath); } catch { }
+            }
+        }
+        AppearanceChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task SetDisplayOptionsAsync(MessageDisplayOptions options)
+    {
+        await InitializeAsync();
+        if (DisplayOptions == options) return;
+        DisplayOptions = options;
+        await cache.SetSettingAsync(HideUnsupportedKey, options.HideUnsupportedRows ? "true" : "false");
+        await cache.SetSettingAsync(MergeSystemKey, options.MergeConsecutiveSystem ? "true" : "false");
+        await cache.SetSettingAsync(MergeTapbacksKey, options.MergeTapbacks ? "true" : "false");
+        await cache.SetSettingAsync(EffectHintsKey, options.ShowEffectHints ? "true" : "false");
+        await cache.SetSettingAsync(DebugChatsKey, options.ShowDebugChats ? "true" : "false");
+        DisplayOptionsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public async Task SetChatBackgroundAsync(string sourcePath)

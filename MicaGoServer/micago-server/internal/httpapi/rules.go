@@ -153,6 +153,11 @@ func (h *Handlers) respondSyncRules(w http.ResponseWriter, r *http.Request) {
 	if h.send != nil && h.send.Events != nil {
 		_ = h.send.Events.Broadcast(context.WithoutCancel(r.Context()), realtime.Event{Type: "sync:rules", Data: resp})
 	}
+	if h.macContacts != nil {
+		if rev, syncEnabled, err := h.macContacts.BumpMacContactsRevision(r.Context()); err == nil {
+			h.broadcastContactsUpdated(r.Context(), rev, syncEnabled)
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

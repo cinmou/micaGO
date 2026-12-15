@@ -182,6 +182,7 @@ class ThreadController extends ChangeNotifier {
       if (_disposed) return;
       if (cached.isNotEmpty) {
         _col.mergeServerPage(cached);
+        hasMore = cached.length >= _pageSize;
         state = ThreadState.loaded;
         error = null;
       } else {
@@ -211,15 +212,26 @@ class ThreadController extends ChangeNotifier {
       if (_disposed) return;
       await _cacheHistory(page.messages);
       if (_disposed) return;
-      _col.mergeServerPage(
-        page.messages,
-        baseline: baseline,
-        allowNewAttachmentFallback: true,
-      );
-      if (!_historyLoaded) {
+      final detectedGap = _hasOfflineMiddleGap(baseline.values, page.messages);
+      if (detectedGap && page.hasMore) {
+        // Avoid stitching a stale pre-offline slice directly against the latest
+        // server page with an invisible hole in between; scrolling up will now
+        // walk cleanly back across the missing middle messages.
+        _col.replaceServerRows(page.messages, baseline: baseline);
         _historyCursor = page.nextCursor;
         hasMore = page.hasMore;
         _historyLoaded = true;
+      } else {
+        _col.mergeServerPage(
+          page.messages,
+          baseline: baseline,
+          allowNewAttachmentFallback: true,
+        );
+        if (!_historyLoaded) {
+          _historyCursor = page.nextCursor;
+          hasMore = page.hasMore;
+          _historyLoaded = true;
+        }
       }
       _sweepAttachmentSendBookkeeping();
       state = _col.isEmpty ? ThreadState.empty : ThreadState.loaded;
@@ -242,6 +254,32 @@ class ThreadController extends ChangeNotifier {
       }
     }
     _notify();
+  }
+
+  static bool _hasOfflineMiddleGap(
+    Iterable<MessageModel> existing,
+    List<MessageModel> latestPage,
+  ) {
+    if (existing.isEmpty || latestPage.isEmpty) return false;
+    final latestGuids = {for (final m in latestPage) m.serverKey};
+    int? newestExisting;
+    for (final m in existing) {
+      if (latestGuids.contains(m.serverKey)) return false;
+      final ts = m.dateCreated;
+      if (ts != null && (newestExisting == null || ts > newestExisting)) {
+        newestExisting = ts;
+      }
+    }
+    int? oldestLatest;
+    for (final m in latestPage) {
+      final ts = m.dateCreated;
+      if (ts != null && (oldestLatest == null || ts < oldestLatest)) {
+        oldestLatest = ts;
+      }
+    }
+    return newestExisting != null &&
+        oldestLatest != null &&
+        oldestLatest > newestExisting;
   }
 
   Future<void> _cacheHistory(List<MessageModel> messages) async {
@@ -272,11 +310,19 @@ class ThreadController extends ChangeNotifier {
   }
 
   Future<void> loadOlder() async {
-    if (_disposed || loadingOlder || !hasMore || !_historyLoaded) return;
+    if (_disposed || loadingOlder || !hasMore) return;
     final api = app.api;
-    if (api == null) return;
     loadingOlder = true;
     _notify();
+    if (api == null || !_historyLoaded) {
+      try {
+        await _loadOlderFromCache();
+      } finally {
+        loadingOlder = false;
+        _notify();
+      }
+      return;
+    }
     final baseline = _col.snapshot();
     final generation = app.foregroundGeneration;
     try {
@@ -294,14 +340,119 @@ class ThreadController extends ChangeNotifier {
       error = null;
     } on ApiException catch (e) {
       if (!_disposed) {
-        error = app.suppressReadFailure(e, requestGeneration: generation)
-            ? null
-            : e.localizedMessage(forMessages: true);
+        // Keep `hasMore` true on transient server errors so scrolling up can
+        // retry once connectivity returns instead of getting permanently stuck.
+        final loadedLocal = await _loadOlderFromCache(updateHasMore: false);
+        if (!loadedLocal) {
+          error = app.suppressReadFailure(e, requestGeneration: generation)
+              ? null
+              : e.localizedMessage(forMessages: true);
+        }
       }
     } finally {
       loadingOlder = false;
       _notify();
     }
+  }
+
+  Future<bool> _loadOlderFromCache({bool updateHasMore = true}) async {
+    int? oldestTs;
+    for (final m in _col.ordered) {
+      final ts = m.dateCreated;
+      if (ts != null && (oldestTs == null || ts < oldestTs)) {
+        oldestTs = ts;
+      }
+    }
+    if (oldestTs == null) {
+      if (updateHasMore) hasMore = false;
+      return false;
+    }
+    final boundaryGuids = _col.ordered
+        .where((m) => m.dateCreated == oldestTs && m.guid.isNotEmpty)
+        .map((m) => m.guid)
+        .toList(growable: false);
+    final older = await app.cache.listMessagesBefore(
+      threadGuids,
+      beforeDateCreated: oldestTs,
+      excludeGuids: boundaryGuids,
+      limit: _pageSize,
+    );
+    if (_disposed) return false;
+    if (older.isEmpty) {
+      if (updateHasMore) hasMore = false;
+      return false;
+    }
+    _col.mergeServerPage(older);
+    if (updateHasMore) hasMore = older.length >= _pageSize;
+    return true;
+  }
+
+  /// Loads a context window centered on [messageGuid] from the server (or local
+  /// SQLite cache if offline), enabling reply & search jumps into older pages.
+  Future<bool> loadAroundMessage(String messageGuid) async {
+    final trimmed = messageGuid.trim();
+    if (trimmed.isEmpty || _disposed) return false;
+    final cleanGuid = trimmed.contains('\u001f')
+        ? trimmed.split('\u001f').last
+        : trimmed;
+    if (_col.ordered.any((m) => m.guid == cleanGuid || m.serverKey == trimmed)) {
+      return true;
+    }
+    final api = app.api;
+    if (api != null) {
+      final baseline = _col.snapshot();
+      try {
+        final page = await api.getMessageHistory(
+          threadGuids,
+          limit: _pageSize,
+          around: cleanGuid,
+        );
+        if (_disposed) return false;
+        if (page.messages.isNotEmpty) {
+          await _cacheHistory(page.messages);
+          if (_disposed) return false;
+          final existingKeys = {
+            for (final m in baseline.values) m.serverKey,
+          };
+          final overlaps = page.messages.any(
+            (m) => existingKeys.contains(m.serverKey),
+          );
+          if (overlaps || baseline.isEmpty) {
+            _col.mergeServerPage(page.messages, baseline: baseline);
+          } else {
+            // Avoid stitching a disjoint historical window directly onto the
+            // live tail with an invisible gap; keep cursor consistent with the
+            // window now displayed.
+            _col.replaceServerRows(page.messages, baseline: baseline);
+          }
+          _historyCursor = page.nextCursor;
+          hasMore = page.hasMore;
+          _historyLoaded = true;
+          state = ThreadState.loaded;
+          _notify();
+          return _col.ordered.any(
+            (m) => m.guid == cleanGuid || m.serverKey == trimmed,
+          );
+        }
+      } catch (_) {}
+    }
+    // Local SQLite fallback when offline or against older servers.
+    for (final route in threadGuids) {
+      final all = await app.cache.listMessages(route, limit: 1000);
+      if (_disposed) return false;
+      final hitIndex = all.indexWhere(
+        (m) => m.guid == cleanGuid || m.serverKey == trimmed,
+      );
+      if (hitIndex >= 0) {
+        final start = (hitIndex - 25).clamp(0, all.length);
+        final end = (hitIndex + 25).clamp(0, all.length);
+        _col.mergeServerPage(all.sublist(start, end));
+        state = ThreadState.loaded;
+        _notify();
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> send(String text) async {
@@ -331,11 +482,31 @@ class ThreadController extends ChangeNotifier {
       await app.cache.confirmPending(chatGuid, tempId, confirmed);
     } on ApiException catch (e) {
       if (app.tokenRejected.value || app.api == null) return;
-      _col.setPendingState(tempId, e.sendState);
-      await app.cache.setPendingState(tempId, e.sendState);
-      _scheduleReload();
+      final nextState = _sendStateForError(e);
+      _col.setPendingState(tempId, nextState);
+      await app.cache.setPendingState(tempId, nextState);
+      if (nextState != LocalSendState.failed) {
+        _scheduleReload();
+      }
+    } catch (_) {
+      if (app.tokenRejected.value || app.api == null) return;
+      _col.setPendingState(tempId, LocalSendState.failed);
+      await app.cache.setPendingState(tempId, LocalSendState.failed);
     }
     _notify();
+  }
+
+  LocalSendState _sendStateForError(ApiException e) {
+    final base = e.sendState;
+    // When the app already knows the server link is down (e.g. tunnel/proxy
+    // returning 502 because the Mac origin is offline), mark failed for retry
+    // rather than leaving messages stuck on "waiting for confirmation".
+    if (base == LocalSendState.pending &&
+        e.statusCode == 502 &&
+        !app.connectionHealthy.value) {
+      return LocalSendState.failed;
+    }
+    return base;
   }
 
   Future<void> retry(String tempId) async {
@@ -354,8 +525,14 @@ class ThreadController extends ChangeNotifier {
     }
     final removed = _col.removePending(tempId);
     final text = removed?.text;
-    if (text == null) return;
     await app.cache.deletePending(tempId);
+    if (text == null) {
+      // Unrecoverable reopened attachment pending row (staged bytes were
+      // cleared on dispose): clean it out cleanly instead of leaving a zombie.
+      state = _col.isEmpty ? ThreadState.empty : ThreadState.loaded;
+      _notify();
+      return;
+    }
     _notify();
     await send(text);
   }
@@ -445,6 +622,7 @@ class ThreadController extends ChangeNotifier {
         );
       }
       _col.addPending(optimistic);
+      unawaited(app.cache.addPending(chatGuid, optimistic));
       _attachmentUploadQueue.add((
         tempId: tempId,
         item: item,
@@ -468,6 +646,10 @@ class ThreadController extends ChangeNotifier {
         final activeApi = app.api;
         if (activeApi == null) {
           _col.setPendingState(tempId, LocalSendState.failed);
+          final failedRow = _col.pendingByTempId(tempId);
+          if (failedRow != null) {
+            unawaited(app.cache.addPending(chatGuid, failedRow));
+          }
           _notify();
           continue;
         }
@@ -514,20 +696,34 @@ class ThreadController extends ChangeNotifier {
               ],
             );
           }
-          _col.replacePending(tempId, updated);
-          _notify();
+          if (_col.pendingByTempId(tempId) != null) {
+            _col.replacePending(tempId, updated);
+            unawaited(app.cache.addPending(chatGuid, updated));
+            _notify();
+          }
         } on ApiException catch (e) {
           if (_col.pendingByTempId(tempId) != null) {
-            attachmentError = e.sendState == LocalSendState.failed
+            final nextState = _sendStateForError(e);
+            attachmentError = nextState == LocalSendState.failed
                 ? e.friendly
                 : null;
-            _col.setPendingState(tempId, e.sendState);
+            _col.setPendingState(tempId, nextState);
+            final updatedRow = _col.pendingByTempId(tempId);
+            if (updatedRow != null) {
+              unawaited(app.cache.addPending(chatGuid, updatedRow));
+            }
+            if (nextState != LocalSendState.failed) {
+              _scheduleReload();
+            }
           }
-          _scheduleReload();
           _notify();
         } catch (e) {
           attachmentError = '$e';
           _col.setPendingState(tempId, LocalSendState.failed);
+          final failedRow = _col.pendingByTempId(tempId);
+          if (failedRow != null) {
+            unawaited(app.cache.addPending(chatGuid, failedRow));
+          }
           _notify();
         }
       }
@@ -559,6 +755,7 @@ class ThreadController extends ChangeNotifier {
     _pendingAttachmentSends.remove(tempId);
     _uploadProgress.remove(tempId)?.dispose();
     MediaCache.instance.unpinLocal(MessageModel.localAttachmentGuid(tempId));
+    unawaited(app.cache.deletePending(tempId));
   }
 
   void clearAttachmentError() {

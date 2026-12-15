@@ -239,8 +239,37 @@ public sealed class OutgoingSendService(IMicaGoApi api, LocalCacheStore cache, M
         var safe=Path.GetFileName(name.Replace('\\','/'));
         return string.IsNullOrWhiteSpace(safe)||safe is "." or ".."?"attachment":string.Concat(safe.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
     }
-    public static string MimeFor(string path)=>Path.GetExtension(path).ToLowerInvariant() switch {
-        ".jpg" or ".jpeg"=>"image/jpeg",".png"=>"image/png",".gif"=>"image/gif",".webp"=>"image/webp",".heic" or ".heif"=>"image/heic",".mov"=>"video/quicktime",".mp4" or ".m4v"=>"video/mp4",".m4a"=>"audio/mp4",".caf"=>"audio/x-caf",".mp3"=>"audio/mpeg",".wav"=>"audio/wav",_=>"application/octet-stream"};
+    public static string MimeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".png" => "image/png",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".heic" or ".heif" or ".heics" => "image/heic",
+        ".bmp" => "image/bmp",
+        ".svg" => "image/svg+xml",
+        ".tif" or ".tiff" => "image/tiff",
+        ".mov" => "video/quicktime",
+        ".mp4" or ".m4v" => "video/mp4",
+        ".3gp" => "video/3gpp",
+        ".mkv" => "video/x-matroska",
+        ".webm" => "video/webm",
+        ".avi" => "video/x-msvideo",
+        ".m4a" => "audio/mp4",
+        ".caf" => "audio/x-caf",
+        ".mp3" => "audio/mpeg",
+        ".wav" => "audio/wav",
+        ".aac" => "audio/aac",
+        ".aiff" => "audio/aiff",
+        ".ogg" => "audio/ogg",
+        ".opus" => "audio/opus",
+        ".flac" => "audio/flac",
+        ".pdf" => "application/pdf",
+        ".txt" => "text/plain",
+        ".vcf" => "text/vcard",
+        ".zip" => "application/zip",
+        _ => "application/octet-stream",
+    };
     private static string NewId()=>"local-"+Guid.NewGuid().ToString("N");
     private static long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     private sealed class InlineProgress(Action<double> report):IProgress<double>{public void Report(double value)=>report(value);}

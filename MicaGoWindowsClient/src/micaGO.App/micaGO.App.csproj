@@ -31,6 +31,7 @@
   <ItemGroup>
     <Content Include="Assets\micaGO.Windows.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\micaGO.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\test_contact_avatar.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\TwemojiFlags\*.svg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\TwemojiEmoji17\*.svg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />

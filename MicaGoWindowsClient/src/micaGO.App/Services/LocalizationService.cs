@@ -9,9 +9,9 @@ public sealed class LocalizationService
 {
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> VcfStrings = new Dictionary<string, IReadOnlyDictionary<string, string>>
     {
-        ["en"] = new Dictionary<string, string> { ["contactsHint"]="Match message addresses with one or more vCard files. Photos inside the cards are saved on this PC.", ["importVcf"]="Import contacts from vCard (.vcf)", ["chooseVcf"]="Choose files…", ["clearContacts"]="Clear all", ["clearContactsTitle"]="Clear imported contacts?", ["clearContactsConfirm"]="All names and photos imported from vCard files will be removed from this PC.", ["contactsCleared"]="Imported contacts and photos cleared.", ["cancel"]="Cancel", ["importingVcf"]="Importing vCard contacts…", ["vcfImported"]="Imported {0} contacts across {1} addresses; skipped {2} cards.", ["vcfImportFailed"]="vCard import failed: {0}" },
-        ["zh-Hans"] = new Dictionary<string, string> { ["contactsHint"]="用一个或多个 vCard 文件匹配消息地址，名片里的头像会保存在这台电脑上。", ["importVcf"]="从 vCard（.vcf）导入联系人", ["chooseVcf"]="选择文件…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已导入的联系人？", ["clearContactsConfirm"]="从 vCard 导入的所有姓名和头像都将从这台电脑移除。", ["contactsCleared"]="已清除导入的联系人和头像。", ["cancel"]="取消", ["importingVcf"]="正在导入 vCard 联系人…", ["vcfImported"]="已导入 {0} 位联系人、{1} 个地址；跳过 {2} 张名片。", ["vcfImportFailed"]="vCard 导入失败：{0}" },
-        ["zh-Hant"] = new Dictionary<string, string> { ["contactsHint"]="用一個或多個 vCard 檔案比對訊息地址，名片裡的頭像會儲存在這台電腦上。", ["importVcf"]="從 vCard（.vcf）匯入聯絡人", ["chooseVcf"]="選擇檔案…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已匯入的聯絡人？", ["clearContactsConfirm"]="從 vCard 匯入的所有姓名與頭像都會從這台電腦移除。", ["contactsCleared"]="已清除匯入的聯絡人與頭像。", ["cancel"]="取消", ["importingVcf"]="正在匯入 vCard 聯絡人…", ["vcfImported"]="已匯入 {0} 位聯絡人、{1} 個地址；略過 {2} 張名片。", ["vcfImportFailed"]="vCard 匯入失敗：{0}" },
+        ["en"] = new Dictionary<string, string> { ["contactsHint"]="Match message addresses with Mac synced contacts or local vCard files. Local imports always take priority.", ["macContactsSync"]="Sync contacts from Mac", ["macContactsSyncCount"]="{0} contacts synced from Mac. Local vCard imports take priority.", ["macContactsSyncEmpty"]="One-way sync of names and thumbnails from Mac.", ["macContactsSyncOff"]="Only local vCard contacts are used on this PC.", ["macContactsSyncDisabledOnMac"]="Disabled in micaGO Companion on Mac.", ["importVcf"]="Import contacts from vCard (.vcf)", ["chooseVcf"]="Choose files…", ["clearContacts"]="Clear all", ["clearContactsTitle"]="Clear imported contacts?", ["clearContactsConfirm"]="All names and photos imported from vCard files will be removed from this PC.", ["contactsCleared"]="Imported contacts and photos cleared.", ["cancel"]="Cancel", ["importingVcf"]="Importing vCard contacts…", ["vcfImported"]="Imported {0} contacts across {1} addresses; skipped {2} cards.", ["vcfImportFailed"]="vCard import failed: {0}" },
+        ["zh-Hans"] = new Dictionary<string, string> { ["contactsHint"]="可使用 Mac 单向同步的联系人，或导入本地 vCard 文件匹配消息地址；本地导入始终优先显示。", ["macContactsSync"]="从 Mac 同步联系人与头像", ["macContactsSyncCount"]="已从 Mac 同步 {0} 位联系人，本地导入优先显示。", ["macContactsSyncEmpty"]="单向同步 Mac 联系人姓名与缩略头像。", ["macContactsSyncOff"]="已关闭，仅使用本机导入的 vCard 联系人。", ["macContactsSyncDisabledOnMac"]="已在 Mac 端 micaGO Companion 中关闭同步。", ["importVcf"]="从 vCard（.vcf）导入联系人", ["chooseVcf"]="选择文件…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已导入的联系人？", ["clearContactsConfirm"]="从 vCard 导入的所有姓名和头像都将从这台电脑移除。", ["contactsCleared"]="已清除导入的联系人和头像。", ["cancel"]="取消", ["importingVcf"]="正在导入 vCard 联系人…", ["vcfImported"]="已导入 {0} 位联系人、{1} 个地址；跳过 {2} 张名片。", ["vcfImportFailed"]="vCard 导入失败：{0}" },
+        ["zh-Hant"] = new Dictionary<string, string> { ["contactsHint"]="可使用 Mac 單向同步的聯絡人，或匯入本機 vCard 檔案比對訊息地址；本機匯入始終優先顯示。", ["macContactsSync"]="從 Mac 同步聯絡人與頭像", ["macContactsSyncCount"]="已從 Mac 同步 {0} 位聯絡人，本機匯入優先顯示。", ["macContactsSyncEmpty"]="單向同步 Mac 聯絡人姓名與縮圖頭像。", ["macContactsSyncOff"]="已關閉，僅使用本機匯入的 vCard 聯絡人。", ["macContactsSyncDisabledOnMac"]="已在 Mac 端 micaGO Companion 中關閉同步。", ["importVcf"]="從 vCard（.vcf）匯入聯絡人", ["chooseVcf"]="選擇檔案…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已匯入的聯絡人？", ["clearContactsConfirm"]="從 vCard 匯入的所有姓名與頭像都會從這台電腦移除。", ["contactsCleared"]="已清除匯入的聯絡人與頭像。", ["cancel"]="取消", ["importingVcf"]="正在匯入 vCard 聯絡人…", ["vcfImported"]="已匯入 {0} 位聯絡人、{1} 個地址；略過 {2} 張名片。", ["vcfImportFailed"]="vCard 匯入失敗：{0}" },
     };
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Tables = new Dictionary<string, IReadOnlyDictionary<string, string>>
     {
@@ -199,10 +199,80 @@ public sealed class LocalizationService
         values["updateAvailable"] = traditional ? "有新版本 {0}" : chinese ? "有新版本 {0}" : "Version {0} is available";
         values["updateUnknown"] = traditional ? "檢查失敗，請稍後再試" : chinese ? "检查失败，请稍后重试" : "Check failed. Try again later.";
         values["updateOpen"] = traditional ? "開啟發行頁" : chinese ? "打开发布页" : "Open release";
+        values["updateBanner"] = traditional ? "發現新版本 micaGO {0}" : chinese ? "发现新版本 micaGO {0}" : "micaGO {0} is available";
+        values["updateView"] = traditional ? "檢視" : chinese ? "查看" : "View";
+        values["updateDialogTitle"] = traditional ? "發現新版本" : chinese ? "发现新版本" : "Update available";
+        values["updateVersionDiff"] = "v{0} → v{1}";
+        values["updateReleaseNotes"] = traditional ? "更新內容" : chinese ? "更新内容" : "What's new";
+        values["updateNoReleaseNotes"] = traditional ? "可前往 GitHub 發行頁檢視完整更新說明。" : chinese ? "可前往 GitHub 发布页查看完整更新说明。" : "Open the release page on GitHub to see full details.";
+        values["updateDownloadInstall"] = traditional ? "下載並安裝" : chinese ? "下载并安装" : "Download & install";
+        values["updateLater"] = traditional ? "稍後提醒" : chinese ? "稍后提醒" : "Later";
+        values["updateSkipVersion"] = traditional ? "略過此版本" : chinese ? "跳过此版本" : "Skip this version";
+        values["updateDownloading"] = traditional ? "正在下載更新… {0}%" : chinese ? "正在下载更新… {0}%" : "Downloading update… {0}%";
+        values["updateDownloadingUnknown"] = traditional ? "正在下載更新…" : chinese ? "正在下载更新…" : "Downloading update…";
+        values["updateVerifying"] = traditional ? "正在驗證安裝包完整性…" : chinese ? "正在校验安装包完整性…" : "Verifying installer integrity…";
+        values["updateChecksumFailed"] = traditional ? "安裝包驗證失敗，請重試或前往 GitHub 手動下載。" : chinese ? "安装包校验失败，请重试或前往 GitHub 手动下载。" : "Installer verification failed. Please retry or download from GitHub.";
+        values["updateDownloadFailed"] = traditional ? "下載失敗，請重試或開啟發行頁手動下載。" : chinese ? "下载失败，请重试或打开发布页手动下载。" : "Download failed. You can retry or open the release page.";
+        values["updateAssetUnavailable"] = traditional ? "新版本已發行，但 Windows 安裝包尚未上傳。" : chinese ? "新版本已发布，但 Windows 安装包尚未上传。" : "This release is published, but the Windows installer is not attached yet.";
+        values["updateSkippedHint"] = traditional ? "已略過版本 {0}" : chinese ? "已跳过版本 {0}" : "Version {0} skipped";
         values["autoCheckUpdates"] = traditional ? "自動檢查更新" : chinese ? "自动检查更新" : "Auto check for updates";
         values["autoCheckUpdatesDescription"] = traditional ? "每天靜默檢查一次 GitHub 新版本" : chinese ? "每天静默检查一次 GitHub 新版本" : "Quietly check GitHub releases once a day";
         values["longImage"] = traditional ? "長圖" : chinese ? "长图" : "Long";
         values["attachmentTooLarge"] = traditional ? "「{0}」超過 100 MB 大小限制。" : chinese ? "“{0}”超过 100 MB 大小限制。" : "\"{0}\" exceeds the 100 MB limit.";
+        // Thread & global search, conversation details enrichment, media viewer, staging, multi-select, display options, and diagnostics.
+        values["searchConversation"] = traditional ? "搜尋對話內容" : chinese ? "搜索会话内容" : "Search in conversation";
+        values["searchPrompt"] = traditional ? "輸入關鍵字搜尋此對話的歷史訊息與附件。" : chinese ? "输入关键词搜索此会话的历史消息与附件。" : "Type to search messages and attachments in this conversation.";
+        values["searchNoMatches"] = traditional ? "找不到符合的訊息" : chinese ? "未找到匹配的消息" : "No matching messages";
+        values["searchMatchCount"] = traditional ? "找到 {0} 則符合的訊息" : chinese ? "找到 {0} 条匹配的消息" : "{0} matching messages";
+        values["searching"] = traditional ? "正在搜尋…" : chinese ? "正在搜索…" : "Searching…";
+        values["quotedNotLoaded"] = traditional ? "未能定位到該則歷史訊息。" : chinese ? "未能定位到该条历史消息。" : "Could not locate that message.";
+        values["returnToLatest"] = traditional ? "回到最新訊息" : chinese ? "回到最新消息" : "Back to latest";
+        values["sharedFiles"] = traditional ? "共享檔案" : chinese ? "共享文件" : "Shared files";
+        values["sharedLinks"] = traditional ? "共享連結" : chinese ? "共享链接" : "Shared links";
+        values["showAllMedia"] = traditional ? "檢視全部 ({0})" : chinese ? "查看全部 ({0})" : "Show all ({0})";
+        values["allMediaTitle"] = traditional ? "{0} · 共享媒體" : chinese ? "{0} · 共享媒体" : "{0} · Shared media";
+        values["setAvatar"] = traditional ? "設定頭像" : chinese ? "设置头像" : "Set photo";
+        values["changeAvatar"] = traditional ? "更換頭像" : chinese ? "更换头像" : "Change photo";
+        values["removeAvatar"] = traditional ? "移除頭像" : chinese ? "移除头像" : "Remove photo";
+        values["refresh"] = traditional ? "重新整理" : chinese ? "刷新" : "Refresh";
+        values["fetchMore"] = traditional ? "載入更早訊息" : chinese ? "加载更早消息" : "Load older";
+        values["copyImage"] = traditional ? "複製圖片" : chinese ? "复制图片" : "Copy image";
+        values["imageCopied"] = traditional ? "已複製圖片" : chinese ? "已复制图片" : "Image copied";
+        values["previous"] = traditional ? "上一張" : chinese ? "上一张" : "Previous";
+        values["next"] = traditional ? "下一張" : chinese ? "下一张" : "Next";
+        values["pinAction"] = traditional ? "置頂" : chinese ? "置顶" : "Pin";
+        values["unpinAction"] = traditional ? "取消置頂" : chinese ? "取消置顶" : "Unpin";
+        values["muteAction"] = traditional ? "靜音" : chinese ? "静音" : "Mute";
+        values["unmuteAction"] = traditional ? "取消靜音" : chinese ? "取消静音" : "Unmute";
+        values["chatsSelectedCount"] = traditional ? "已選取 {0} 個對話" : chinese ? "已选择 {0} 个会话" : "{0} selected";
+        values["chatsHiddenCount"] = traditional ? "已隱藏 {0} 個對話" : chinese ? "已隐藏 {0} 个会话" : "Hidden {0} conversations";
+        values["messageHidden"] = traditional ? "已隱藏訊息" : chinese ? "已隐藏消息" : "Message hidden";
+        values["messagesHiddenCount"] = traditional ? "已隱藏 {0} 則訊息" : chinese ? "已隐藏 {0} 条消息" : "Hidden {0} messages";
+        values["copySelected"] = traditional ? "複製" : chinese ? "复制" : "Copy";
+        values["messagesCopied"] = traditional ? "已複製到剪貼簿" : chinese ? "已复制到剪贴板" : "Copied to clipboard";
+        values["clearStaged"] = traditional ? "清空" : chinese ? "清空" : "Clear";
+        values["removeAttachment"] = traditional ? "移除附件" : chinese ? "移除附件" : "Remove attachment";
+        values["previewVoice"] = traditional ? "試聽" : chinese ? "试听" : "Listen";
+        values["stopPreview"] = traditional ? "停止" : chinese ? "停止" : "Stop";
+        values["stopRecording"] = traditional ? "完成錄音" : chinese ? "完成录音" : "Stop recording";
+        values["messageDisplay"] = traditional ? "訊息顯示" : chinese ? "消息显示" : "Message display";
+        values["hideUnsupported"] = traditional ? "隱藏不支援的空白項目" : chinese ? "隐藏不支持的空白项目" : "Hide unsupported empty items";
+        values["hideUnsupportedBody"] = traditional ? "隱藏沒有文字或附件的空系統記錄。" : chinese ? "隐藏没有正文或附件的空系统记录。" : "Hide blank system rows that have no text or attachments.";
+        values["mergeSystem"] = traditional ? "合併連續系統提示" : chinese ? "合并连续系统提示" : "Merge consecutive system notices";
+        values["mergeTapbacks"] = traditional ? "將回應合併到原訊息氣泡" : chinese ? "将回应合并到原消息气泡" : "Attach tapbacks to messages";
+        values["mergeTapbacksBody"] = traditional ? "關閉後，愛心與按讚回應會獨立顯示。" : chinese ? "关闭后，爱心和点赞回应会单独显示。" : "When off, reactions are shown as separate rows.";
+        values["effectHints"] = traditional ? "顯示訊息特效提示" : chinese ? "显示消息特效提示" : "Show message effect hints";
+        values["effectHintsBody"] = traditional ? "在套用特效的氣泡下方顯示重播提示。" : chinese ? "在带有特效的气泡下方显示重播提示。" : "Show replay hints below bubbles sent with effects.";
+        values["debugChats"] = traditional ? "顯示偵錯對話" : chinese ? "显示调试会话" : "Show debug chats";
+        values["debugChatsBody"] = traditional ? "在側欄顯示伺服器標記為僅供偵錯的對話。" : chinese ? "在侧栏显示服务器标记为仅供调试的会话。" : "Show server debug-only chats in the sidebar.";
+        values["realtimeDiagnostics"] = traditional ? "即時連線診斷" : chinese ? "实时连接诊断" : "Realtime diagnostics";
+        values["syncNow"] = traditional ? "立即同步" : chinese ? "立即同步" : "Sync now";
+        values["reconnect"] = traditional ? "重新連線" : chinese ? "重新连接" : "Reconnect";
+        values["copyLog"] = traditional ? "複製日誌" : chinese ? "复制日志" : "Copy log";
+        values["clearLog"] = traditional ? "清空日誌" : chinese ? "清空日志" : "Clear log";
+        values["logCopied"] = traditional ? "已複製診斷日誌" : chinese ? "已复制诊断日志" : "Diagnostics log copied";
+        values["syncDone"] = traditional ? "已完成增量同步" : chinese ? "已完成增量同步" : "Delta sync finished";
+        values["reconnected"] = traditional ? "已觸發重新連線" : chinese ? "已触发重新连接" : "Reconnect triggered";
         return values;
     }
 

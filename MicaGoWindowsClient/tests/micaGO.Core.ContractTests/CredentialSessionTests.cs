@@ -113,14 +113,41 @@ internal static class CredentialSessionTests
         var directory = Directory.CreateTempSubdirectory("micago-media-lock-");
         try
         {
-            var media = new MediaCache(directory.FullName);
-            var source = Path.Combine(directory.FullName, "source"); await File.WriteAllBytesAsync(source, [1, 2]);
+            var media = new MediaCache(directory.FullName, maxBytes: 4);
+            var source = Path.Combine(directory.FullName, "source");
+            await File.WriteAllBytesAsync(source, [1, 2]);
             await media.SeedAsync("private", source);
+            var old = media.TryGetPath("private")!;
+            File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-2));
+            using var api = new DownloadApi();
+            var preview = await media.GetAsync(api, "second", preview: true);
+            File.SetLastWriteTimeUtc(preview, DateTime.UtcNow.AddDays(-1));
+            if (media.TryGetPath("private", preview: true) != old) throw new Exception("Preview fallback lost.");
+            var playable = await media.GetAsync(api, "third", playable: true);
+            if (File.Exists(preview) || !File.Exists(old) || !File.Exists(source) || new FileInfo(playable).Length != 2)
+                throw new Exception("Cache eviction did not preserve recent hits and source.");
+            try { await media.GetAsync(api, "broken"); throw new Exception("Expected interrupted transfer."); }
+            catch (IOException error) when (error.Message == "Interrupted") { }
+            if (media.TryGetPath("broken") != null || directory.EnumerateFiles("*.part").Any())
+                throw new Exception("Interrupted download left partial content.");
+            File.SetLastWriteTimeUtc(playable, DateTime.UtcNow.AddDays(-31));
+            media = new MediaCache(directory.FullName);
+            if (File.Exists(playable)) throw new Exception("Expired cache entry survived restart.");
             media.AccessAllowed = false;
             try { media.TryGetPath("private"); throw new Exception("Rejected media cache remained readable."); }
             catch (MicaGoApiException error) when (error.StatusCode == 401) { }
         }
         finally { directory.Delete(true); }
+    }
+
+    private sealed class DownloadApi : RealtimeSyncTests.FakeApi
+    {
+        public override async Task CopyAttachmentAsync(string attachmentId, Stream destination, bool preview = false, bool playable = false, CancellationToken cancellationToken = default)
+        {
+            if (destination is not FileStream) throw new Exception("Expected a streaming file destination.");
+            await destination.WriteAsync(new byte[] { 3, 4 }, cancellationToken);
+            if (attachmentId == "broken") throw new IOException("Interrupted");
+        }
     }
 
     private static async Task Rejects(Task task)

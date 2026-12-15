@@ -3,10 +3,15 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../../core/l10n/app_localizations.dart';
+import '../../core/platform/linux_desktop.dart';
+import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/miuix_theme_widgets.dart';
 import 'image_input_helpers.dart';
 
 /// One attachment staged for sending (selected but not yet sent). [sourceId] is
@@ -117,6 +122,24 @@ class StagedAttachment {
     final raw = bytes;
     return raw != null && detectImageMimeType(raw) != null;
   }
+
+  bool get isVideo {
+    final n = filename.toLowerCase();
+    return n.endsWith('.mov') ||
+        n.endsWith('.mp4') ||
+        n.endsWith('.m4v') ||
+        n.endsWith('.3gp') ||
+        n.endsWith('.webm') ||
+        n.endsWith('.mkv') ||
+        n.endsWith('.avi');
+  }
+
+  String get extensionBadge {
+    final dot = filename.lastIndexOf('.');
+    if (dot <= 0 || dot == filename.length - 1) return 'FILE';
+    final ext = filename.substring(dot + 1).trim().toUpperCase();
+    return ext.length > 5 ? ext.substring(0, 5) : ext;
+  }
 }
 
 /// BlueBubbles-style attachment panel (adapted from
@@ -150,7 +173,7 @@ class AttachmentPanel extends StatefulWidget {
   /// The panel's on-screen height, so the thread can reserve matching bottom
   /// space in the message list (C50). Kept in sync with [build].
   static double panelHeightFor(BuildContext context) =>
-      (MediaQuery.sizeOf(context).height * 0.50).clamp(300.0, 460.0);
+      (MediaQuery.sizeOf(context).height * 0.34).clamp(248.0, 310.0);
 
   @override
   State<AttachmentPanel> createState() => _AttachmentPanelState();
@@ -285,7 +308,161 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
     final height = AttachmentPanel.panelHeightFor(context);
+    final inner = Column(
+      children: [
+        SizedBox(
+          height: 20,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : CustomScrollView(
+                  scrollDirection: Axis.horizontal,
+                  slivers: [
+                    // Leading action tiles (always available).
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 0, 8),
+                      sliver: SliverGrid(
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisExtent: 108,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                            ),
+                        delegate: SliverChildListDelegate([
+                          // C21: Camera + Files only. The standalone "Video" tile was
+                          // removed — recent videos are pickable straight from the
+                          // grid below (they carry a play badge and send like any
+                          // other attachment).
+                          if (_hasNativeGallery)
+                            _ActionTile(
+                              icon: glass
+                                  ? CupertinoIcons.camera
+                                  : Icons.photo_camera_outlined,
+                              label: MicaLocalizations.of(
+                                context,
+                              ).t('chat.camera'),
+                              onTap: _pickCamera,
+                            ),
+                          if (!_hasNativeGallery)
+                            _ActionTile(
+                              icon: glass
+                                  ? CupertinoIcons.photo_on_rectangle
+                                  : Icons.photo_library_outlined,
+                              label: MicaLocalizations.of(
+                                context,
+                              ).t('chat.photos'),
+                              onTap: _pickMoreImages,
+                            ),
+                          _ActionTile(
+                            icon: glass
+                                ? CupertinoIcons.folder
+                                : Icons.folder_open_outlined,
+                            label: MicaLocalizations.of(
+                              context,
+                            ).t('chat.files'),
+                            onTap: _pickFiles,
+                          ),
+                          if (_permission == PermissionState.limited)
+                            _ActionTile(
+                              icon: Icons.add_photo_alternate_outlined,
+                              label: MicaLocalizations.of(
+                                context,
+                              ).t('chat.morePhotos'),
+                              onTap: () => PhotoManager.presentLimited(),
+                            ),
+                        ]),
+                      ),
+                    ),
+                    const SliverPadding(padding: EdgeInsets.only(left: 8)),
+                    // Recent gallery media grid (the BlueBubbles hallmark).
+                    if (_permission?.hasAccess ?? false)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(0, 0, 8, 8),
+                        sliver: SliverGrid(
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                mainAxisSpacing: 8,
+                                crossAxisSpacing: 8,
+                              ),
+                          delegate: SliverChildBuilderDelegate((context, i) {
+                            if (i == _recent.length) {
+                              return _MorePhotosTile(onTap: _pickMoreImages);
+                            }
+                            final asset = _recent[i];
+                            final selectedList = widget.selectedAssetIds
+                                .toList(growable: false);
+                            final orderIndex = selectedList.indexOf(asset.id);
+                            return _MediaTile(
+                              asset: asset,
+                              selected: orderIndex >= 0,
+                              selectionOrder: orderIndex >= 0
+                                  ? orderIndex + 1
+                                  : null,
+                              onTap: () => widget.onToggleAsset(asset),
+                            );
+                          }, childCount: _recent.length + 1),
+                        ),
+                      )
+                    else if (_hasNativeGallery)
+                      SliverToBoxAdapter(
+                        child: _PermissionPrompt(
+                          state: _permission,
+                          onPickPhotos: _pickMoreImages,
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+    if (glass) {
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+          child: SizedBox(
+            height: height,
+            child: MicaGlassSurface(
+              borderRadius: 26,
+              useOwnLayer: true,
+              child: inner,
+            ),
+          ),
+        ),
+      );
+    }
+    if (miuix) {
+      final colors = MiuixTheme.of(context).colors;
+      return Container(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          border: Border(
+            top: BorderSide(color: colors.dividerLine, width: 0.5),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(height: height, child: inner),
+        ),
+      );
+    }
+    // MD3: original flush bottom drawer extending behind the gesture bar.
     return Container(
       height: height,
       decoration: BoxDecoration(
@@ -295,130 +472,8 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
           topRight: Radius.circular(18),
         ),
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            SizedBox(
-              height: 20,
-              child: Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : CustomScrollView(
-                      scrollDirection: Axis.horizontal,
-                      slivers: [
-                        // Leading action tiles (always available).
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(8, 0, 0, 8),
-                          sliver: SliverGrid(
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  mainAxisExtent: 118,
-                                  mainAxisSpacing: 8,
-                                  crossAxisSpacing: 8,
-                                ),
-                            delegate: SliverChildListDelegate([
-                              // C21: Camera + Files only. The standalone "Video" tile was
-                              // removed — recent videos are pickable straight from the
-                              // grid below (they carry a play badge and send like any
-                              // other attachment).
-                              if (_hasNativeGallery)
-                                _ActionTile(
-                                  icon: Icons.photo_camera_outlined,
-                                  label: MicaLocalizations.of(
-                                    context,
-                                  ).t('chat.camera'),
-                                  onTap: _pickCamera,
-                                ),
-                              if (!_hasNativeGallery)
-                                _ActionTile(
-                                  icon: Icons.photo_library_outlined,
-                                  label: MicaLocalizations.of(
-                                    context,
-                                  ).t('chat.photos'),
-                                  onTap: _pickMoreImages,
-                                ),
-                              _ActionTile(
-                                icon: Icons.folder_open_outlined,
-                                label: MicaLocalizations.of(
-                                  context,
-                                ).t('chat.files'),
-                                onTap: _pickFiles,
-                              ),
-                              if (_permission == PermissionState.limited)
-                                _ActionTile(
-                                  icon: Icons.add_photo_alternate_outlined,
-                                  label: MicaLocalizations.of(
-                                    context,
-                                  ).t('chat.morePhotos'),
-                                  onTap: () => PhotoManager.presentLimited(),
-                                ),
-                            ]),
-                          ),
-                        ),
-                        const SliverPadding(padding: EdgeInsets.only(left: 8)),
-                        // Recent gallery media grid (the BlueBubbles hallmark).
-                        if (_permission?.hasAccess ?? false)
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(0, 0, 8, 8),
-                            sliver: SliverGrid(
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 2,
-                                    mainAxisSpacing: 8,
-                                    crossAxisSpacing: 8,
-                                  ),
-                              delegate: SliverChildBuilderDelegate((
-                                context,
-                                i,
-                              ) {
-                                if (i == _recent.length) {
-                                  return _MorePhotosTile(
-                                    onTap: _pickMoreImages,
-                                  );
-                                }
-                                final asset = _recent[i];
-                                final selectedList = widget.selectedAssetIds
-                                    .toList(growable: false);
-                                final orderIndex = selectedList.indexOf(
-                                  asset.id,
-                                );
-                                return _MediaTile(
-                                  asset: asset,
-                                  selected: orderIndex >= 0,
-                                  selectionOrder: orderIndex >= 0
-                                      ? orderIndex + 1
-                                      : null,
-                                  onTap: () => widget.onToggleAsset(asset),
-                                );
-                              }, childCount: _recent.length + 1),
-                            ),
-                          )
-                        else if (_hasNativeGallery)
-                          SliverToBoxAdapter(
-                            child: _PermissionPrompt(
-                              state: _permission,
-                              onPickPhotos: _pickMoreImages,
-                            ),
-                          ),
-                      ],
-                    ),
-            ),
-          ],
-        ),
-      ),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(top: false, child: inner),
     );
   }
 }
@@ -437,7 +492,7 @@ class _ActionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      width: 118,
+      width: 108,
       child: Material(
         color: scheme.primary,
         borderRadius: BorderRadius.circular(18),
@@ -655,117 +710,350 @@ class StagedAttachmentStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final totalBytes = items.fold<int>(0, (sum, item) => sum + item.size);
-    return SizedBox(
-      height: 76,
-      child: Row(
-        children: [
-          Expanded(
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              itemCount: items.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (context, i) {
-          final item = items[i];
-          final preview = ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child:
-                item.isImage && (item.thumbnail != null || item.bytes != null)
-                ? Image.memory(
-                    item.thumbnail ?? item.bytes!,
-                    width: 60,
-                    height: 60,
-                    cacheWidth:
-                        (60 * MediaQuery.devicePixelRatioOf(context)).ceil(),
-                    errorBuilder: (_, _, _) => const SizedBox(
-                      width: 60,
-                      height: 60,
-                      child: Icon(Icons.broken_image_outlined),
-                    ),
-                    fit: BoxFit.cover,
-                  )
-                : item.isImage && item.path != null
-                ? Image.file(
-                    File(item.path!),
-                    width: 60,
-                    height: 60,
-                    cacheWidth:
-                        (60 * MediaQuery.devicePixelRatioOf(context)).ceil(),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const SizedBox(
-                      width: 60,
-                      height: 60,
-                      child: Icon(Icons.broken_image_outlined),
-                    ),
-                  )
-                : Container(
-                    width: 60,
-                    height: 60,
-                    color: scheme.surfaceContainerHighest,
-                    alignment: Alignment.center,
-                    child: const Icon(Icons.insert_drive_file_outlined),
-                  ),
-          );
-          return Stack(
-            children: [
-              item.isImage
-                  ? GestureDetector(
-                      onTap: () => _previewStagedImage(context, item),
-                      child: preview,
-                    )
-                  : preview,
-              Positioned(
-                top: -6,
-                right: -6,
-                child: IconButton(
-                  iconSize: 16,
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.cancel),
-                  color: scheme.onSurfaceVariant,
-                  onPressed: () => onRemove(i),
-                ),
-              ),
-            ],
-          );
-        },
-            ),
-          ),
-          if (items.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.85),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 5,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        '${items.length}',
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: scheme.onSurface,
-                            ),
-                      ),
-                      Text(
-                        formatCompactBytes(totalBytes),
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
+    final row = Row(
+      children: [
+        Expanded(
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, i) {
+              final item = items[i];
+              final isVisual = item.isImage || item.isVideo;
+              final Widget tile;
+              if (item.isImage) {
+                tile = _buildVisualTile(
+                  context,
+                  scheme,
+                  item,
+                  isVideo: false,
+                );
+              } else if (item.isVideo) {
+                tile = _buildVisualTile(context, scheme, item, isVideo: true);
+              } else {
+                tile = _buildFileTile(context, scheme, item);
+              }
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  item.isImage
+                      ? GestureDetector(
+                          onTap: () => _previewStagedImage(context, item),
+                          child: tile,
+                        )
+                      : tile,
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onRemove(i),
+                        child: const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 14,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
-                    ],
+                    ),
+                  ),
+                  if (isVisual && item.isVideo)
+                    Positioned(
+                      left: 5,
+                      bottom: 5,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.64),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.play_arrow_rounded,
+                                size: 12,
+                                color: Colors.white,
+                              ),
+                              SizedBox(width: 2),
+                              Text(
+                                'VIDEO',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        if (items.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(right: 10, left: 4),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${items.length}',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                    Text(
+                      formatCompactBytes(totalBytes),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSecondaryContainer.withValues(
+                          alpha: 0.8,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    if (glass) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+        child: SizedBox(
+          height: 88,
+          child: MicaGlassSurface(
+            borderRadius: 22,
+            useOwnLayer: true,
+            child: row,
+          ),
+        ),
+      );
+    }
+    if (miuix) {
+      final colors = MiuixTheme.of(context).colors;
+      return Container(
+        height: 88,
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          border: Border(
+            top: BorderSide(color: colors.dividerLine, width: 0.5),
+          ),
+        ),
+        child: row,
+      );
+    }
+    if (isLinuxDesktop) {
+      return Container(
+        height: 88,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLow,
+          border: Border(
+            top: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: 0.45),
+              width: 0.75,
+            ),
+          ),
+        ),
+        child: row,
+      );
+    }
+    // MD3: opaque concentric rounded-rectangle floating island above the composer.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+      child: Container(
+        height: 88,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.14),
+              blurRadius: 12,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: row,
+      ),
+    );
+  }
+
+  Widget _buildVisualTile(
+    BuildContext context,
+    ColorScheme scheme,
+    StagedAttachment item, {
+    required bool isVideo,
+  }) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cachePx = (72 * dpr).ceil();
+    Widget media;
+    if (item.thumbnail != null || (item.isImage && item.bytes != null)) {
+      media = Image.memory(
+        item.thumbnail ?? item.bytes!,
+        width: 72,
+        height: 72,
+        cacheWidth: cachePx,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _visualFallback(scheme, isVideo),
+      );
+    } else if (item.isImage && item.path != null) {
+      media = Image.file(
+        File(item.path!),
+        width: 72,
+        height: 72,
+        cacheWidth: cachePx,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _visualFallback(scheme, isVideo),
+      );
+    } else {
+      media = _visualFallback(scheme, isVideo);
+    }
+    return Container(
+      width: 72,
+      height: 72,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.55),
+          width: 0.8,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          media,
+          if (isVideo && item.thumbnail != null)
+            Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  shape: BoxShape.circle,
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    size: 18,
+                    color: Colors.white,
                   ),
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _visualFallback(ColorScheme scheme, bool isVideo) => Container(
+    width: 72,
+    height: 72,
+    color: isVideo
+        ? scheme.inverseSurface.withValues(alpha: 0.82)
+        : scheme.surfaceContainerHighest,
+    alignment: Alignment.center,
+    child: Icon(
+      isVideo ? Icons.videocam_rounded : Icons.broken_image_outlined,
+      color: isVideo ? scheme.onInverseSurface : scheme.onSurfaceVariant,
+      size: 26,
+    ),
+  );
+
+  Widget _buildFileTile(
+    BuildContext context,
+    ColorScheme scheme,
+    StagedAttachment item,
+  ) {
+    return Container(
+      width: 164,
+      height: 72,
+      padding: const EdgeInsets.fromLTRB(10, 8, 28, 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.55),
+          width: 0.8,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              item.extensionBadge,
+              maxLines: 1,
+              style: TextStyle(
+                color: scheme.onPrimaryContainer,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.filename,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${item.extensionBadge} · ${formatCompactBytes(item.size)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

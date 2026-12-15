@@ -4,15 +4,20 @@ import '../../core/ui/top_banner.dart';
 import '../../core/ui/app_dialog.dart';
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_miuix/miuix.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_controller.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/platform/incoming_share_service.dart';
 import '../../core/platform/scroll_capture_service.dart';
+import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/miuix_theme_widgets.dart';
 import '../contacts/contacts_service.dart';
 import '../settings/message_display_controller.dart';
 import 'avatar.dart';
@@ -22,6 +27,277 @@ import 'message_render.dart' show chatListPreviewText, chatTimestampLabel;
 import 'models/chat_summary.dart';
 import 'models/merged_chat.dart';
 
+/// Snapshot of chat-list multi-select state surfaced to the enclosing shell
+/// (phone AppBar, tablet/desktop sidebar header, or inline fallback bar).
+class ChatSelectionBarState {
+  final int count;
+  final int totalCount;
+  final bool allPinned;
+  final bool allMuted;
+  final bool anyUnread;
+  final VoidCallback onClose;
+  final VoidCallback onTogglePin;
+  final VoidCallback onToggleMute;
+  final VoidCallback onToggleRead;
+  final VoidCallback onHide;
+  final VoidCallback onSelectAll;
+
+  const ChatSelectionBarState({
+    required this.count,
+    required this.totalCount,
+    required this.allPinned,
+    required this.allMuted,
+    required this.anyUnread,
+    required this.onClose,
+    required this.onTogglePin,
+    required this.onToggleMute,
+    required this.onToggleRead,
+    required this.onHide,
+    required this.onSelectAll,
+  });
+
+  bool sameSummary(ChatSelectionBarState? other) =>
+      other != null &&
+      count == other.count &&
+      totalCount == other.totalCount &&
+      allPinned == other.allPinned &&
+      allMuted == other.allMuted &&
+      anyUnread == other.anyUnread;
+}
+
+/// Material 3 / Google Messages contextual action bar for multi-selected chats.
+class ChatSelectionBar extends StatelessWidget implements PreferredSizeWidget {
+  final ChatSelectionBarState state;
+  final Color? backgroundColor;
+  final bool asAppBar;
+  final bool compact;
+  final bool glass;
+  final bool miuix;
+  final double height;
+
+  const ChatSelectionBar({
+    super.key,
+    required this.state,
+    this.backgroundColor,
+    this.asAppBar = false,
+    this.compact = false,
+    this.glass = false,
+    this.miuix = false,
+    this.height = kToolbarHeight,
+  });
+
+  @override
+  Size get preferredSize => Size.fromHeight(
+    asAppBar && miuix
+        ? MiuixTopAppBarDefaults.smallTopAppBarCenterHeight
+        : asAppBar && glass
+        ? 52.0
+        : height,
+  );
+
+  List<Widget> _buildActions(BuildContext context, {bool dense = false}) {
+    final strings = MicaLocalizations.of(context);
+    final density = dense ? VisualDensity.compact : VisualDensity.standard;
+    return [
+      IconButton(
+        visualDensity: density,
+        tooltip: strings.t(state.allPinned ? 'chat.unpin' : 'chat.pin'),
+        icon: Icon(
+          state.allPinned ? Icons.push_pin : Icons.push_pin_outlined,
+        ),
+        onPressed: state.onTogglePin,
+      ),
+      IconButton(
+        visualDensity: density,
+        tooltip: strings.t(state.allMuted ? 'chat.unmute' : 'chat.mute'),
+        icon: Icon(
+          state.allMuted
+              ? Icons.notifications_outlined
+              : Icons.notifications_off_outlined,
+        ),
+        onPressed: state.onToggleMute,
+      ),
+      IconButton(
+        visualDensity: density,
+        tooltip: strings.t(
+          state.anyUnread ? 'chat.markRead' : 'chat.markUnread',
+        ),
+        icon: Icon(
+          state.anyUnread
+              ? Icons.mark_chat_read_outlined
+              : Icons.mark_chat_unread_outlined,
+        ),
+        onPressed: state.onToggleRead,
+      ),
+      IconButton(
+        visualDensity: density,
+        tooltip: strings.t('chat.hide'),
+        icon: const Icon(Icons.visibility_off_outlined),
+        onPressed: state.onHide,
+      ),
+      PopupMenuButton<String>(
+        tooltip: strings.t('settings.more'),
+        icon: const Icon(Icons.more_vert),
+        onSelected: (value) {
+          if (value == 'select_all') state.onSelectAll();
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem<String>(
+            value: 'select_all',
+            enabled: state.count < state.totalCount,
+            child: Text(strings.t('settings.selectAll')),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = MicaLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final bg = backgroundColor ?? scheme.surfaceContainerHigh;
+
+    if (asAppBar && miuix) {
+      return MicaMiuixSmallAppBar(
+        key: const ValueKey('chat-selection-appbar'),
+        title: '${state.count}',
+        navigationIcon: MicaMiuixIconButton(
+          tooltip: strings.t('settings.cancel'),
+          icon: const Icon(Icons.close_rounded),
+          onPressed: state.onClose,
+        ),
+        actions: _buildActions(context, dense: true),
+      );
+    }
+
+    if (asAppBar && glass) {
+      return buildMicaGlassAppBar(
+        key: const ValueKey('chat-selection-appbar'),
+        centerTitle: false,
+        leading: MicaGlassNavButton(
+          tooltip: strings.t('settings.cancel'),
+          icon: const Icon(CupertinoIcons.xmark),
+          onPressed: state.onClose,
+        ),
+        title: Text(
+          '${state.count}',
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          MicaGlassPill(
+            minHeight: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: _buildActions(context, dense: true),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (asAppBar) {
+      return AppBar(
+        key: const ValueKey('chat-selection-appbar'),
+        backgroundColor: bg,
+        surfaceTintColor: Colors.transparent,
+        leading: IconButton(
+          tooltip: strings.t('settings.cancel'),
+          icon: const Icon(Icons.close),
+          onPressed: state.onClose,
+        ),
+        titleSpacing: 4,
+        title: Text(
+          '${state.count}',
+          style: Theme.of(
+            context,
+          ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        actions: _buildActions(context),
+      );
+    }
+
+    if (compact) {
+      return Material(
+        key: const ValueKey('chat-selection-bar-compact'),
+        color: bg,
+        child: SizedBox(
+          height: height,
+          child: Center(
+            child: IconButton(
+              tooltip: strings.t('settings.cancel'),
+              icon: Badge(
+                label: Text('${state.count}'),
+                child: const Icon(Icons.close),
+              ),
+              onPressed: state.onClose,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      key: const ValueKey('chat-selection-bar'),
+      color: bg,
+      child: SizedBox(
+        height: height,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            children: [
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: strings.t('settings.cancel'),
+                icon: const Icon(Icons.close),
+                onPressed: state.onClose,
+              ),
+              Text(
+                '${state.count}',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _buildActions(context, dense: true),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Disposal-aware [ValueNotifier] for [ChatSelectionBarState] so a tearing-down
+/// [ChatListScreen] never mutates an already-disposed parent notifier.
+class ChatSelectionNotifier extends ValueNotifier<ChatSelectionBarState?> {
+  bool _disposed = false;
+  bool get isDisposed => _disposed;
+
+  ChatSelectionNotifier([super.value]);
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
 /// The chat list: loads `GET /api/chats` and shows loading/empty/error/loaded
 /// states with pull-to-refresh. Material 3 list rows (no iMessage styling).
 /// Selection is delegated to [onOpen] so the same widget works single-pane
@@ -30,6 +306,7 @@ class ChatListScreen extends StatefulWidget {
   final void Function(MergedChat merged)? onOpen;
   final void Function(MergedChat merged, String? initialRouteGuid)? onOpenRoute;
   final ValueListenable<int>? searchRequests;
+  final ChatSelectionNotifier? selectionBar;
   final bool compact;
   final bool sidebar;
 
@@ -38,6 +315,7 @@ class ChatListScreen extends StatefulWidget {
     this.onOpen,
     this.onOpenRoute,
     this.searchRequests,
+    this.selectionBar,
     this.compact = false,
     this.sidebar = false,
   }) : assert(onOpen != null || onOpenRoute != null);
@@ -52,6 +330,9 @@ class _ChatListScreenState extends State<ChatListScreen> {
   final _searchFocus = FocusNode();
   String _query = '';
   bool _searchOpen = false;
+  bool _selectMode = false;
+  final Set<String> _selectedKeys = <String>{};
+  List<MergedChat> _latestMerged = const [];
   Timer? _autoRefresh;
   String _registeredShareTargetsKey = '';
   final _scroll = ScrollController();
@@ -61,11 +342,11 @@ class _ChatListScreenState extends State<ChatListScreen> {
   void initState() {
     super.initState();
     _scrollCapture = ScrollCaptureService.register(_scroll);
-    _controller = ChatListController(context.read<AppController>());
-    _controller.includeDebug = context
-        .read<MessageDisplayController>()
-        .prefs
-        .showDebugChats;
+    final app = context.read<AppController>();
+    _controller = ChatListController(app);
+    _controller.includeDebug =
+        app.developerModeEnabled &&
+        context.read<MessageDisplayController>().prefs.showDebugChats;
     _controller.startRealtime();
     widget.searchRequests?.addListener(_openSearch);
     WidgetsBinding.instance.addPostFrameCallback((_) => _controller.load());
@@ -96,6 +377,14 @@ class _ChatListScreenState extends State<ChatListScreen> {
       oldWidget.searchRequests?.removeListener(_openSearch);
       widget.searchRequests?.addListener(_openSearch);
     }
+    if (oldWidget.selectionBar != widget.selectionBar) {
+      final prev = oldWidget.selectionBar;
+      if (prev != null && !prev.isDisposed && prev.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!prev.isDisposed) prev.value = null;
+        });
+      }
+    }
     if (!oldWidget.compact && widget.compact) {
       _searchCtrl.clear();
       _searchFocus.unfocus();
@@ -106,6 +395,12 @@ class _ChatListScreenState extends State<ChatListScreen> {
 
   @override
   void dispose() {
+    final bar = widget.selectionBar;
+    if (bar != null && !bar.isDisposed && bar.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!bar.isDisposed) bar.value = null;
+      });
+    }
     _autoRefresh?.cancel();
     widget.searchRequests?.removeListener(_openSearch);
     _scrollCapture.dispose();
@@ -132,6 +427,234 @@ class _ChatListScreenState extends State<ChatListScreen> {
       _query = '';
       _searchOpen = false;
     });
+  }
+
+  // --- Multi-select (Google Messages / Material 3) ---------------------------
+
+  void _enterSelectMode(MergedChat chat) {
+    if (!isLinuxDesktop) HapticFeedback.selectionClick();
+    setState(() {
+      _selectMode = true;
+      _selectedKeys.add(chat.key);
+    });
+    _syncExternalSelectionBar(immediate: true);
+  }
+
+  void _toggleSelected(MergedChat chat) {
+    if (!isLinuxDesktop) HapticFeedback.selectionClick();
+    setState(() {
+      if (!_selectedKeys.add(chat.key)) {
+        _selectedKeys.remove(chat.key);
+      }
+      if (_selectedKeys.isEmpty) {
+        _selectMode = false;
+      }
+    });
+    _syncExternalSelectionBar(immediate: true);
+  }
+
+  void _exitSelectMode() {
+    if (!_selectMode && _selectedKeys.isEmpty) return;
+    setState(() {
+      _selectMode = false;
+      _selectedKeys.clear();
+    });
+    _syncExternalSelectionBar(immediate: true);
+  }
+
+  void _selectAllVisible() {
+    if (_latestMerged.isEmpty) return;
+    setState(() {
+      _selectMode = true;
+      for (final m in _latestMerged) {
+        _selectedKeys.add(m.key);
+      }
+    });
+    _syncExternalSelectionBar(immediate: true);
+  }
+
+  ChatSelectionBarState? _computeSelectionBarState(
+    List<MergedChat> merged,
+    AppController app,
+  ) {
+    if (!_selectMode || _selectedKeys.isEmpty) return null;
+    final selected = merged
+        .where((m) => _selectedKeys.contains(m.key))
+        .toList(growable: false);
+    if (selected.isEmpty) return null;
+    final allPinned = selected.every((m) => m.primary.isPinned);
+    final allMuted = selected.every(
+      (m) => app.areChatsMuted(m.routes.map((r) => r.guid)),
+    );
+    final anyUnread = selected.any((m) => m.hasUnread);
+    return ChatSelectionBarState(
+      count: selected.length,
+      totalCount: merged.length,
+      allPinned: allPinned,
+      allMuted: allMuted,
+      anyUnread: anyUnread,
+      onClose: _exitSelectMode,
+      onTogglePin: () => unawaited(_batchSetPinned(selected, !allPinned)),
+      onToggleMute: () => unawaited(_batchSetMuted(selected, !allMuted)),
+      onToggleRead: () => unawaited(_batchSetRead(selected, anyUnread)),
+      onHide: () => unawaited(_hideManyWithUndo(selected)),
+      onSelectAll: _selectAllVisible,
+    );
+  }
+
+  void _syncExternalSelectionBar({
+    List<MergedChat>? merged,
+    bool immediate = false,
+  }) {
+    final notifier = widget.selectionBar;
+    if (notifier == null || !mounted) return;
+    final list = merged ?? _latestMerged;
+    final next = _computeSelectionBarState(list, _controller.app);
+    final current = notifier.value;
+    if (next == null && current == null) return;
+    if (next != null && next.sameSummary(current)) {
+      // Refresh callbacks when immediate (e.g. selection changed with same summary).
+      if (!immediate) return;
+    }
+    if (immediate) {
+      notifier.value = next;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        notifier.value = _computeSelectionBarState(
+          _latestMerged,
+          _controller.app,
+        );
+      });
+    }
+  }
+
+  Future<void> _batchSetPinned(List<MergedChat> chats, bool pinned) async {
+    final guids = [
+      for (final c in chats) ...c.routes.map((r) => r.guid),
+    ];
+    _exitSelectMode();
+    if (guids.isEmpty) return;
+    try {
+      await _controller.setPinned(guids, pinned);
+    } catch (_) {
+      if (mounted && !_controller.app.tokenRejected.value) {
+        TopBanner.show(
+          context,
+          MicaLocalizations.of(context).t('common.notConnectedServer'),
+          kind: TopBannerKind.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _batchSetMuted(List<MergedChat> chats, bool muted) async {
+    final guids = [
+      for (final c in chats) ...c.routes.map((r) => r.guid),
+    ];
+    _exitSelectMode();
+    if (guids.isEmpty) return;
+    try {
+      await _controller.app.setChatsMuted(guids, muted);
+    } catch (_) {
+      if (mounted && !_controller.app.tokenRejected.value) {
+        TopBanner.show(
+          context,
+          MicaLocalizations.of(context).t('common.notConnectedServer'),
+          kind: TopBannerKind.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _batchSetRead(List<MergedChat> chats, bool markRead) async {
+    final guids = [
+      for (final c in chats) ...c.routes.map((r) => r.guid),
+    ];
+    _exitSelectMode();
+    if (guids.isEmpty) return;
+    if (markRead) {
+      await _markRoutesRead(guids);
+    } else {
+      try {
+        await _controller.markRoutesUnread(guids);
+      } catch (_) {
+        if (mounted && !_controller.app.tokenRejected.value) {
+          TopBanner.show(
+            context,
+            MicaLocalizations.of(context).t('common.notConnectedServer'),
+            kind: TopBannerKind.error,
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _hideManyWithUndo(List<MergedChat> chats) async {
+    if (chats.isEmpty) return;
+    final guids = [
+      for (final c in chats) ...c.routes.map((r) => r.guid),
+    ];
+    final chatCount = chats.length;
+    _exitSelectMode();
+    if (!isLinuxDesktop) HapticFeedback.selectionClick();
+    try {
+      await _controller.setChatsHidden(guids, true);
+    } catch (_) {
+      if (mounted && !_controller.app.tokenRejected.value) {
+        TopBanner.show(
+          context,
+          MicaLocalizations.of(context).t('common.notConnectedServer'),
+        );
+      }
+      return;
+    }
+    if (!mounted || _controller.app.tokenRejected.value) return;
+    final strings = MicaLocalizations.of(context);
+    final app = _controller.app;
+    final profile = app.profile;
+    final message = chatCount == 1
+        ? strings.t('chat.hiddenContact')
+        : strings
+              .t('chat.hiddenContactsCount')
+              .replaceAll('{count}', '$chatCount');
+    final notice = TopBanner.show(
+      context,
+      message,
+      duration: const Duration(seconds: 5),
+      actionLabel: strings.t('chat.undoHide'),
+      onAction: () async {
+        if (!app.tokenRejected.value && identical(app.profile, profile)) {
+          await app.chatPreferences.setHidden(
+            guids,
+            false,
+            syncImmediately: false,
+          );
+        }
+      },
+    );
+    unawaited(
+      notice.then((_) async {
+        if (!app.tokenRejected.value && identical(app.profile, profile)) {
+          await app.chatPreferences.sync();
+        }
+      }),
+    );
+  }
+
+  void _handleRowTap(MergedChat m) {
+    if (_selectMode) {
+      _toggleSelected(m);
+      return;
+    }
+    if (isLinuxDesktop) {
+      final keys = HardwareKeyboard.instance;
+      if (keys.isControlPressed || keys.isMetaPressed) {
+        _enterSelectMode(m);
+        return;
+      }
+    }
+    _openMerged(m);
   }
 
   // C22: if a notification tap requested a chat GUID, open the matching merged
@@ -235,47 +758,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
     }
   }
 
-  Future<void> _hideWithUndo(MergedChat chat) async {
-    final guids = chat.routes.map((route) => route.guid).toList();
-    if (!isLinuxDesktop) HapticFeedback.selectionClick();
-    try {
-      await _controller.setChatsHidden(guids, true);
-    } catch (_) {
-      if (mounted && !_controller.app.tokenRejected.value) {
-        TopBanner.show(
-          context,
-          MicaLocalizations.of(context).t('common.notConnectedServer'),
-        );
-      }
-      return;
-    }
-    if (!mounted || _controller.app.tokenRejected.value) return;
-    final strings = MicaLocalizations.of(context);
-    final app = _controller.app;
-    final profile = app.profile;
-    final notice = TopBanner.show(
-      context,
-      strings.t('chat.hiddenContact'),
-      duration: const Duration(seconds: 5),
-      actionLabel: strings.t('chat.undoHide'),
-      onAction: () async {
-        if (!app.tokenRejected.value && identical(app.profile, profile)) {
-          await app.chatPreferences.setHidden(
-            guids,
-            false,
-            syncImmediately: false,
-          );
-        }
-      },
-    );
-    unawaited(
-      notice.then((_) async {
-        if (!app.tokenRejected.value && identical(app.profile, profile)) {
-          await app.chatPreferences.sync();
-        }
-      }),
-    );
-  }
+  Future<void> _hideWithUndo(MergedChat chat) => _hideManyWithUndo([chat]);
 
   void _showChatMenu(
     BuildContext context,
@@ -307,6 +790,11 @@ class _ChatListScreenState extends State<ChatListScreen> {
                 child: Text(strings.t(pinned ? 'chat.unpin' : 'chat.pin')),
               ),
               PopupMenuItem(value: 'hide', child: Text(strings.t('chat.hide'))),
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'select',
+                child: Text(strings.t('settings.select')),
+              ),
             ],
           )
         : await showAppBottomSheet<String>(
@@ -359,6 +847,9 @@ class _ChatListScreenState extends State<ChatListScreen> {
       case 'hide':
         await _hideWithUndo(m);
         break;
+      case 'select':
+        _enterSelectMode(m);
+        break;
     }
   }
 
@@ -387,9 +878,12 @@ class _ChatListScreenState extends State<ChatListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // React to the "show debug chats" preference: reloads with/without noise.
+    // React to the "show debug chats" preference (only active in Developer mode).
+    final devMode = context.select<AppController, bool>(
+      (a) => a.developerModeEnabled,
+    );
     _controller.setIncludeDebug(
-      context.watch<MessageDisplayController>().prefs.showDebugChats,
+      devMode && context.watch<MessageDisplayController>().prefs.showDebugChats,
     );
     final content = ListenableBuilder(
       listenable: Listenable.merge([
@@ -418,18 +912,49 @@ class _ChatListScreenState extends State<ChatListScreen> {
             );
           case ChatListState.loaded:
             final contacts = context.watch<ContactsService>();
+            final app = context.watch<AppController>();
             final chats = _filtered(_controller.chats, contacts);
             // C21: merge a contact's multiple chats (iMessage/SMS routes) into
             // one list entry. Client-side view only; real chat GUIDs are intact.
             final merged = mergeChatsByContact(chats, contacts.contactIdFor);
+            _latestMerged = merged;
+            if (_selectMode) {
+              final visibleKeys = {for (final m in merged) m.key};
+              _selectedKeys.removeWhere((k) => !visibleKeys.contains(k));
+              if (_selectedKeys.isEmpty) {
+                _selectMode = false;
+              }
+            }
+            _syncExternalSelectionBar(merged: merged);
+            final inlineSelectionBar = widget.selectionBar == null
+                ? _computeSelectionBarState(merged, app)
+                : null;
             _registerShareTargets(merged, contacts);
             // C22: a notification tap requested a specific chat — open it once
             // the list is loaded, then clear the request.
             _maybeOpenPendingChat(merged);
+            final floatingGlassHeader =
+                !widget.sidebar && maybeIsGlassTheme(context, listen: true);
+            final searchVisible = _searchOpen && !widget.compact;
             return Column(
               children: [
+                if (floatingGlassHeader &&
+                    (searchVisible ||
+                        (widget.selectionBar == null &&
+                            inlineSelectionBar != null)))
+                  SizedBox(height: micaGlassTopClearance(context, extra: 0)),
+                if (widget.selectionBar == null)
+                  _AnimatedSearchSlot(
+                    visible: inlineSelectionBar != null,
+                    child: inlineSelectionBar != null
+                        ? ChatSelectionBar(
+                            state: inlineSelectionBar,
+                            compact: widget.compact,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                 _AnimatedSearchSlot(
-                  visible: _searchOpen && !widget.compact,
+                  visible: searchVisible,
                   child: _SearchField(
                     controller: _searchCtrl,
                     focusNode: _searchFocus,
@@ -442,8 +967,12 @@ class _ChatListScreenState extends State<ChatListScreen> {
                 ),
                 Expanded(
                   child: RefreshIndicator(
+                    edgeOffset: floatingGlassHeader && !searchVisible
+                        ? micaGlassTopClearance(context, extra: 0)
+                        : 0,
                     notificationPredicate: (notification) =>
                         !isLinuxDesktop &&
+                        !_selectMode &&
                         defaultScrollNotificationPredicate(notification),
                     onRefresh: () => _controller.load(showSpinner: false),
                     child: merged.isEmpty
@@ -455,7 +984,14 @@ class _ChatListScreenState extends State<ChatListScreen> {
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: EdgeInsets.fromLTRB(
                               12,
-                              12,
+                              floatingGlassHeader
+                                  ? (searchVisible
+                                        ? 4
+                                        : micaGlassTopClearance(
+                                            context,
+                                            extra: 4,
+                                          ))
+                                  : 12,
                               12,
                               MediaQuery.paddingOf(context).bottom + 8,
                             ),
@@ -465,6 +1001,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                 : const SizedBox(height: 2),
                             itemBuilder: (context, i) {
                               final m = merged[i];
+                              final selected =
+                                  _selectMode && _selectedKeys.contains(m.key);
                               if (isLinuxDesktop) {
                                 return LinuxContextActions(
                                   onOpen: (position) => _showChatMenu(
@@ -475,25 +1013,35 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                   child: widget.compact
                                       ? _ChatRailRow(
                                           merged: m,
-                                          onTap: () => _openMerged(m),
+                                          selected: selected,
+                                          selectMode: _selectMode,
+                                          onTap: () => _handleRowTap(m),
                                         )
                                       : _ChatRow(
                                           merged: m,
                                           sidebar: widget.sidebar,
-                                          onTap: () => _openMerged(m),
+                                          selected: selected,
+                                          selectMode: _selectMode,
+                                          onTap: () => _handleRowTap(m),
                                         ),
                                 );
                               }
                               if (widget.compact) {
                                 return _ChatRailRow(
                                   merged: m,
-                                  onTap: () => _openMerged(m),
-                                  onLongPress: () => _showChatMenu(context, m),
+                                  selected: selected,
+                                  selectMode: _selectMode,
+                                  onTap: () => _handleRowTap(m),
+                                  onLongPress: () => _selectMode
+                                      ? _toggleSelected(m)
+                                      : _enterSelectMode(m),
                                 );
                               }
                               return Dismissible(
                                 key: ValueKey('chat-${m.primary.guid}'),
-                                direction: DismissDirection.horizontal,
+                                direction: _selectMode
+                                    ? DismissDirection.none
+                                    : DismissDirection.horizontal,
                                 dismissThresholds: const {
                                   DismissDirection.startToEnd: 0.48,
                                   DismissDirection.endToStart: 0.48,
@@ -530,8 +1078,12 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                 child: _ChatRow(
                                   merged: m,
                                   sidebar: widget.sidebar,
-                                  onTap: () => _openMerged(m),
-                                  onLongPress: () => _showChatMenu(context, m),
+                                  selected: selected,
+                                  selectMode: _selectMode,
+                                  onTap: () => _handleRowTap(m),
+                                  onLongPress: () => _selectMode
+                                      ? _toggleSelected(m)
+                                      : _enterSelectMode(m),
                                   onDismissUnread: () => _markRoutesRead(
                                     m.routes.map((r) => r.guid),
                                   ),
@@ -546,16 +1098,29 @@ class _ChatListScreenState extends State<ChatListScreen> {
         }
       },
     );
-    if (!isLinuxDesktop) return content;
+    final guarded = PopScope(
+      canPop: !_selectMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectMode) _exitSelectMode();
+      },
+      child: content,
+    );
+    if (!isLinuxDesktop) return guarded;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF, control: true):
             _openSearch,
-        const SingleActivator(LogicalKeyboardKey.escape): _closeSearch,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_selectMode) {
+            _exitSelectMode();
+          } else {
+            _closeSearch();
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.f5): () =>
             _controller.load(showSpinner: false),
       },
-      child: content,
+      child: guarded,
     );
   }
 }
@@ -615,6 +1180,59 @@ class _SearchField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = MicaLocalizations.of(context);
+    if (maybeIsMiuixTheme(context, listen: true)) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: MicaMiuixSearchField(
+                controller: controller,
+                hint: strings.t('chat.searchChats'),
+                onChanged: onChanged,
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (onRefresh != null)
+              MicaMiuixIconButton(
+                icon: const Icon(Icons.refresh_rounded),
+                tooltip: strings.t('common.refresh'),
+                onPressed: onRefresh,
+              ),
+            MicaMiuixIconButton(
+              icon: const Icon(Icons.close_rounded),
+              tooltip: strings.t('settings.cancel'),
+              onPressed: onClose,
+            ),
+          ],
+        ),
+      );
+    }
+    if (maybeIsGlassTheme(context, listen: true)) {
+      final scheme = Theme.of(context).colorScheme;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: GlassSearchBar(
+          controller: controller,
+          focusNode: focusNode,
+          placeholder: strings.t('chat.searchChats'),
+          onChanged: onChanged,
+          showsCancelButton: true,
+          cancelButtonAlwaysVisible: true,
+          onCancel: onClose,
+          useOwnLayer: true,
+          quality: maybeGlassQuality(context, listen: true),
+          searchIconColor: scheme.onSurfaceVariant,
+          clearIconColor: scheme.onSurfaceVariant,
+          cancelButtonColor: scheme.onSurface,
+          textStyle: TextStyle(color: scheme.onSurface, fontSize: 15),
+          placeholderStyle: TextStyle(
+            color: scheme.onSurfaceVariant,
+            fontSize: 15,
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
       child: SearchBar(
@@ -649,11 +1267,15 @@ class _SearchField extends StatelessWidget {
 
 class _ChatRailRow extends StatelessWidget {
   final MergedChat merged;
+  final bool selected;
+  final bool selectMode;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
   const _ChatRailRow({
     required this.merged,
+    this.selected = false,
+    this.selectMode = false,
     required this.onTap,
     this.onLongPress,
   });
@@ -677,7 +1299,9 @@ class _ChatRailRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: Material(
-        color: hasUnread && !muted
+        color: selected
+            ? scheme.secondaryContainer
+            : hasUnread && !muted
             ? scheme.primaryContainer.withValues(alpha: 0.65)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(24),
@@ -690,16 +1314,37 @@ class _ChatRailRow extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                HandleAvatar(
-                  title: title,
-                  handle: chat.isGroup ? null : chat.chatIdentifier,
-                  participantHandles: chat.participants,
-                  isGroup: chat.isGroup,
-                  radius: 22,
-                  localAvatarPath: customAvatarPath,
-                  assetAvatarPath: testAvatarAsset,
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => ScaleTransition(
+                    scale: Tween<double>(begin: 0.72, end: 1.0).animate(anim),
+                    child: FadeTransition(opacity: anim, child: child),
+                  ),
+                  child: selected
+                      ? CircleAvatar(
+                          key: const ValueKey('selected-check'),
+                          radius: 22,
+                          backgroundColor: scheme.primary,
+                          child: Icon(
+                            Icons.check_rounded,
+                            color: scheme.onPrimary,
+                            size: 22,
+                          ),
+                        )
+                      : HandleAvatar(
+                          key: const ValueKey('avatar'),
+                          title: title,
+                          handle: chat.isGroup ? null : chat.chatIdentifier,
+                          participantHandles: chat.participants,
+                          isGroup: chat.isGroup,
+                          radius: 22,
+                          localAvatarPath: customAvatarPath,
+                          assetAvatarPath: testAvatarAsset,
+                        ),
                 ),
-                if (hasUnread)
+                if (hasUnread && !selected)
                   Positioned(
                     top: 9,
                     right: 11,
@@ -753,6 +1398,8 @@ class _NoMatches extends StatelessWidget {
 class _ChatRow extends StatelessWidget {
   final MergedChat merged;
   final bool sidebar;
+  final bool selected;
+  final bool selectMode;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onDismissUnread;
@@ -761,6 +1408,8 @@ class _ChatRow extends StatelessWidget {
     required this.merged,
     required this.onTap,
     this.sidebar = false,
+    this.selected = false,
+    this.selectMode = false,
     this.onLongPress,
     this.onDismissUnread,
   });
@@ -782,20 +1431,43 @@ class _ChatRow extends StatelessWidget {
     final testAvatarAsset = app.isTestContactChat(chat.guid)
         ? AppController.testContactAvatarAsset
         : null;
+    final miuix = maybeIsMiuixTheme(context, listen: true);
+    final miuixColors = miuix ? MiuixTheme.of(context).colors : null;
     final muted = app.areChatsMuted(merged.routes.map((r) => r.guid));
-    final loudUnread = hasUnread && !muted;
-    final rowColor = loudUnread ? scheme.primary : Colors.transparent;
+    final loudUnread = !selected && hasUnread && !muted;
+    final rowColor = selected
+        ? (miuix ? miuixColors!.tertiaryContainer : scheme.secondaryContainer)
+        : loudUnread
+        ? scheme.primary
+        : miuix
+        ? miuixColors!.surfaceContainer
+        : Colors.transparent;
     final onUnread = scheme.onPrimary;
-    final primaryTextColor = loudUnread ? onUnread : scheme.onSurface;
-    final secondaryTextColor = loudUnread
+    final primaryTextColor = selected
+        ? (miuix
+              ? miuixColors!.onTertiaryContainer
+              : scheme.onSecondaryContainer)
+        : loudUnread
+        ? onUnread
+        : scheme.onSurface;
+    final secondaryTextColor = selected
+        ? (miuix
+              ? miuixColors!.onTertiaryContainer.withValues(alpha: 0.78)
+              : scheme.onSecondaryContainer.withValues(alpha: 0.78))
+        : loudUnread
         ? onUnread.withValues(alpha: 0.78)
         : scheme.onSurfaceVariant;
     final horizontalMargin = 0.0;
-    final verticalMargin = sidebar ? 5.0 : 2.0;
+    final verticalMargin = sidebar
+        ? 5.0
+        : miuix
+        ? 4.0
+        : 2.0;
     final horizontalPadding = sidebar ? 16.0 : 14.0;
     final verticalPadding = sidebar ? 12.0 : 10.0;
     final minHeight = sidebar ? 84.0 : 72.0;
     final avatarRadius = sidebar ? 24.0 : 25.0;
+    final rowRadius = miuix ? 16.0 : 24.0;
     // C44: a custom row (not ListTile) — ListTile rejects a trailing wider than
     // the tile, which the draggable badge could trip and white-screen the page.
     return Padding(
@@ -806,11 +1478,16 @@ class _ChatRow extends StatelessWidget {
       child: Material(
         key: ValueKey('chat-row-${merged.key}'),
         color: rowColor,
-        borderRadius: BorderRadius.circular(24),
+        shape: miuix
+            ? const MiuixSquircleBorder(cornerRadius: 16)
+            : RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(rowRadius),
+              ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(rowRadius),
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: minHeight),
             child: Padding(
@@ -820,14 +1497,35 @@ class _ChatRow extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  HandleAvatar(
-                    title: title,
-                    handle: chat.isGroup ? null : chat.chatIdentifier,
-                    participantHandles: chat.participants,
-                    isGroup: chat.isGroup,
-                    radius: avatarRadius,
-                    localAvatarPath: customAvatarPath,
-                    assetAvatarPath: testAvatarAsset,
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) => ScaleTransition(
+                      scale: Tween<double>(begin: 0.72, end: 1.0).animate(anim),
+                      child: FadeTransition(opacity: anim, child: child),
+                    ),
+                    child: selected
+                        ? CircleAvatar(
+                            key: const ValueKey('selected-check'),
+                            radius: avatarRadius,
+                            backgroundColor: scheme.primary,
+                            child: Icon(
+                              Icons.check_rounded,
+                              color: scheme.onPrimary,
+                              size: 24,
+                            ),
+                          )
+                        : HandleAvatar(
+                            key: const ValueKey('avatar'),
+                            title: title,
+                            handle: chat.isGroup ? null : chat.chatIdentifier,
+                            participantHandles: chat.participants,
+                            isGroup: chat.isGroup,
+                            radius: avatarRadius,
+                            localAvatarPath: customAvatarPath,
+                            assetAvatarPath: testAvatarAsset,
+                          ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -901,8 +1599,12 @@ class _ChatRow extends StatelessWidget {
                     context,
                     hasUnread,
                     unreadCount,
-                    unreadForeground: onUnread,
+                    unreadForeground: selected
+                        ? scheme.onSecondaryContainer
+                        : onUnread,
                     muted: muted,
+                    selected: selected,
+                    selectMode: selectMode,
                   ),
                 ],
               ),
@@ -946,6 +1648,8 @@ class _ChatRow extends StatelessWidget {
     int unreadCount, {
     required Color unreadForeground,
     required bool muted,
+    required bool selected,
+    required bool selectMode,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final time = merged.lastMessageAt;
@@ -953,7 +1657,7 @@ class _ChatRow extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     // Badge is draggable: flick it away to mark the chat read (C43).
     final badge = hasUnread
-        ? isLinuxDesktop
+        ? (isLinuxDesktop || selectMode)
               ? (muted || unreadCount <= 0
                     ? const _UnreadDot()
                     : _UnreadCountPill(count: unreadCount))
@@ -975,7 +1679,9 @@ class _ChatRow extends StatelessWidget {
           Text(
             _formatTime(context, time),
             style: textTheme.bodySmall?.copyWith(
-              color: hasUnread && !muted
+              color: selected
+                  ? scheme.onSecondaryContainer.withValues(alpha: 0.85)
+                  : hasUnread && !muted
                   ? unreadForeground
                   : scheme.onSurfaceVariant,
               fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w500,

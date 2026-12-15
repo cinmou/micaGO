@@ -9,9 +9,10 @@ For installation, start with Getting Started. For code changes, read the archite
 | Task | Guide |
 | --- | --- |
 | Install, authorize and pair the first device | [Getting Started](getting-started.md) |
-| Connect Android or Linux | [Client connection](android-client-connection.md) |
+| Connect Android, Linux, or Windows | [Client connection](android-client-connection.md) |
+| Use the embedded Web UI or run headless CLI | [Web UI & CLI guide](web-ui-cli.md) |
 | Connect away from home | [Cloudflare Tunnel](remote-access-cloudflare.md) |
-| Enable optional Android push | [Firebase setup](setup/firebase/README.md), [troubleshooting](setup/firebase/troubleshooting.md) |
+| Enable optional Android push | [Notifications & UnifiedPush](features/notifications.md), [Firebase setup](setup/firebase/README.md), [troubleshooting](setup/firebase/troubleshooting.md) |
 | Verify actual device behavior | [Manual checks](manual-test-flow.md) |
 
 ## Development
@@ -33,7 +34,7 @@ For installation, start with Getting Started. For code changes, read the archite
 
 ## Platforms
 
-- [Flutter](platforms/flutter.md): Android/Linux, lifecycle, shared UI and settings backups.
+- [Flutter](platforms/flutter.md): Android/Linux, lifecycle, shared UI and contacts.
 - [Mac](platforms/macos.md): windows, processes, tunnels, permissions and updates.
 - [Windows](platforms/windows.md): WinUI, stable rows, contacts, notifications and packaging.
 

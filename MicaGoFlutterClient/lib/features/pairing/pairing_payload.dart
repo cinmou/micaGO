@@ -33,6 +33,7 @@ class PairingEndpoint {
   final String baseUrl;
   final String? wsUrl;
   final int priority; // lower = tried first
+  final bool? vpn;
   final bool hidden;
 
   const PairingEndpoint({
@@ -40,6 +41,7 @@ class PairingEndpoint {
     required this.baseUrl,
     this.wsUrl,
     this.priority = 1,
+    this.vpn,
     this.hidden = false,
   });
 
@@ -97,6 +99,7 @@ class PairingPayload {
         EndpointRef(
           baseUrl: normalizeBaseUrl(e.baseUrl),
           wsUrl: e.effectiveWsUrl,
+          vpn: e.vpn,
         ),
     ];
     return ConnectionProfile(
@@ -174,6 +177,7 @@ PairingPayload _parseCandidates(Map<String, dynamic> decoded, String token) {
     _validateWs(ws);
     parsed.add(
       PairingEndpoint(
+        vpn: e['vpn'] as bool?,
         kind: endpointKindFromWire(e['kind'] as String?),
         baseUrl: baseUrl,
         wsUrl: (ws?.isNotEmpty ?? false) ? ws : null,

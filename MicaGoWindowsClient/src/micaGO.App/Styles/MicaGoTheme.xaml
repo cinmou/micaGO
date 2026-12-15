@@ -7,19 +7,22 @@
         <ResourceDictionary x:Key="Light">
             <SolidColorBrush x:Key="MicaGoMessageSelectedBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.12" />
             <SolidColorBrush x:Key="MicaGoMessageSelectedPointerBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.18" />
-            <AcrylicBrush x:Key="MicaGoComposerAcrylicBrush" TintColor="#FFFFFF" TintOpacity="0.40" TintLuminosityOpacity="0.65" FallbackColor="#F5F5F5" />
-            <AcrylicBrush x:Key="MicaGoSendAcrylicBrush" TintColor="{ThemeResource SystemAccentColorLight2}" TintOpacity="0.18" TintLuminosityOpacity="0.72" FallbackColor="#F0ECF4" />
+            <AcrylicBrush x:Key="MicaGoComposerAcrylicBrush" TintColor="#FFFFFF" TintOpacity="0.28" TintLuminosityOpacity="0.76" FallbackColor="#F5F5F5" />
+            <AcrylicBrush x:Key="MicaGoSendAcrylicBrush" TintColor="{ThemeResource SystemAccentColorLight2}" TintOpacity="0.16" TintLuminosityOpacity="0.76" FallbackColor="#F0ECF4" />
             <StaticResource x:Key="MicaGoSendMaterialForegroundBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
             <SolidColorBrush x:Key="MicaGoUnreadBadgeBrush" Color="#FFFF3B30" />
             <SolidColorBrush x:Key="MicaGoUnreadBadgeTextBrush" Color="White" />
+            <!-- WinUI 3 Fluent 2 two-layer Mica Base standard: ContentSurface sits on
+                 LayerFillColorDefaultBrush (50% Light) rather than BaseAlt (70%), and the
+                 nested contact header uses a lighter translucent overlay to avoid double-stacking. -->
             <StaticResource x:Key="MicaGoChatSurfaceBrush"
-                            ResourceKey="LayerOnMicaBaseAltFillColorDefaultBrush" />
-            <StaticResource x:Key="MicaGoContactBarBrush" ResourceKey="LayerFillColorDefaultBrush" />
-            <StaticResource x:Key="MicaGoSecondaryPageBrush" ResourceKey="LayerOnMicaBaseAltFillColorDefaultBrush" />
-            <StaticResource x:Key="MicaGoPageHeaderBackgroundBrush" ResourceKey="LayerFillColorDefaultBrush" />
+                            ResourceKey="LayerFillColorDefaultBrush" />
+            <SolidColorBrush x:Key="MicaGoContactBarBrush" Color="#40FFFFFF" />
+            <StaticResource x:Key="MicaGoSecondaryPageBrush" ResourceKey="LayerFillColorDefaultBrush" />
+            <SolidColorBrush x:Key="MicaGoPageHeaderBackgroundBrush" Color="#40FFFFFF" />
             <SolidColorBrush x:Key="MicaGoPageHeaderForegroundBrush" Color="#FF000000" />
             <SolidColorBrush x:Key="MicaGoPageHeaderSecondaryBrush" Color="#99000000" />
-            <SolidColorBrush x:Key="MicaGoIncomingMessageBrush" Color="#E6FFFFFF" />
+            <SolidColorBrush x:Key="MicaGoIncomingMessageBrush" Color="#D9FFFFFF" />
             <StaticResource x:Key="MicaGoComposerBrush"
                             ResourceKey="CardBackgroundFillColorDefaultBrush" />
             <SolidColorBrush x:Key="MicaGoSubtleStrokeBrush" Color="#12000000" />
@@ -34,19 +37,20 @@
         <ResourceDictionary x:Key="Default">
             <SolidColorBrush x:Key="MicaGoMessageSelectedBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.18" />
             <SolidColorBrush x:Key="MicaGoMessageSelectedPointerBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.24" />
-            <AcrylicBrush x:Key="MicaGoComposerAcrylicBrush" TintColor="#202020" TintOpacity="0.45" TintLuminosityOpacity="0.60" FallbackColor="#303030" />
-            <AcrylicBrush x:Key="MicaGoSendAcrylicBrush" TintColor="{ThemeResource SystemAccentColorDark2}" TintOpacity="0.20" TintLuminosityOpacity="0.60" FallbackColor="#303030" />
+            <AcrylicBrush x:Key="MicaGoComposerAcrylicBrush" TintColor="#202020" TintOpacity="0.36" TintLuminosityOpacity="0.70" FallbackColor="#303030" />
+            <AcrylicBrush x:Key="MicaGoSendAcrylicBrush" TintColor="{ThemeResource SystemAccentColorDark2}" TintOpacity="0.18" TintLuminosityOpacity="0.68" FallbackColor="#303030" />
             <StaticResource x:Key="MicaGoSendMaterialForegroundBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
             <SolidColorBrush x:Key="MicaGoUnreadBadgeBrush" Color="#FFFF3B30" />
             <SolidColorBrush x:Key="MicaGoUnreadBadgeTextBrush" Color="White" />
+            <!-- WinUI 3 Fluent 2 two-layer Mica Base standard: LayerFillColorDefaultBrush (~30% Dark). -->
             <StaticResource x:Key="MicaGoChatSurfaceBrush"
-                            ResourceKey="LayerOnMicaBaseAltFillColorDefaultBrush" />
-            <StaticResource x:Key="MicaGoContactBarBrush" ResourceKey="LayerFillColorDefaultBrush" />
-            <StaticResource x:Key="MicaGoSecondaryPageBrush" ResourceKey="LayerOnMicaBaseAltFillColorDefaultBrush" />
-            <StaticResource x:Key="MicaGoPageHeaderBackgroundBrush" ResourceKey="LayerFillColorDefaultBrush" />
+                            ResourceKey="LayerFillColorDefaultBrush" />
+            <SolidColorBrush x:Key="MicaGoContactBarBrush" Color="#263A3A3A" />
+            <StaticResource x:Key="MicaGoSecondaryPageBrush" ResourceKey="LayerFillColorDefaultBrush" />
+            <SolidColorBrush x:Key="MicaGoPageHeaderBackgroundBrush" Color="#263A3A3A" />
             <SolidColorBrush x:Key="MicaGoPageHeaderForegroundBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="MicaGoPageHeaderSecondaryBrush" Color="#99FFFFFF" />
-            <SolidColorBrush x:Key="MicaGoIncomingMessageBrush" Color="#E6333333" />
+            <SolidColorBrush x:Key="MicaGoIncomingMessageBrush" Color="#CC333333" />
             <StaticResource x:Key="MicaGoComposerBrush"
                             ResourceKey="CardBackgroundFillColorDefaultBrush" />
             <SolidColorBrush x:Key="MicaGoSubtleStrokeBrush" Color="#16FFFFFF" />

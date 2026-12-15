@@ -34,6 +34,55 @@ void main() {
   });
 
   test(
+    'details page across routes, equal dates, hidden rows and live edits',
+    () async {
+      MessageModel row(
+        String id,
+        String route,
+        String text, {
+        int? date,
+        bool photo = false,
+      }) => MessageModel.fromJson({
+        'guid': id,
+        'chatGuid': route,
+        'text': text,
+        'dateCreated': date,
+        if (photo)
+          'attachments': [
+            {'guid': 'pic', 'mimeType': 'image/jpeg'},
+          ],
+      });
+      for (final m in [
+        row('plain', 'a', 'needle', date: 12),
+        row('shared', 'a', '', date: 10, photo: true),
+        row('shared', 'b', 'WWW.example.com', date: 10),
+        row('hidden', 'b', 'https://hidden.test', date: 10),
+        row('old', 'b', 'http://old.test'),
+        row('oldest', 'a', 'https://older.test'),
+        row('unrelated', 'c', 'https://other.test'),
+      ]) {
+        await store.upsertMessage(m.chatGuid!, m);
+      }
+      await store.setMessageHidden('b\u001fhidden', true);
+      final live = [row('shared', 'b', 'edited', date: 11)];
+      final details = await store
+          .threadDetails(['a', 'b'], live, pageSize: 1)
+          .toList();
+      expect(details.map((m) => m.guid), ['shared', 'shared', 'oldest', 'old']);
+      expect(details.first.text, 'edited');
+      expect(details[1].attachments.single.guid, 'pic');
+      final search = await store
+          .threadDetails(['a', 'b'], live, includePlainText: true, pageSize: 2)
+          .toList();
+      expect(search.first.text, 'needle');
+      expect(search.length, 5);
+      store.accessAllowed = false;
+      expect(await store.threadDetails(['a'], live).toList(), isEmpty);
+      store.accessAllowed = true;
+    },
+  );
+
+  test(
     'manual unread survives summaries and read clears it without rewinding',
     () async {
       await store.writeMetadata(
@@ -849,5 +898,36 @@ void main() {
     store.accessAllowed = false;
     expect(await store.hiddenChatCount(), 0);
     store.accessAllowed = true;
+  });
+
+  test('listMessagesBefore with excludeGuids preserves same-millisecond bursts', () async {
+    await store.mergeServerPage('chat-1', [
+      MessageModel.fromJson({
+        'guid': 'm1',
+        'chatGuid': 'chat-1',
+        'text': 'first',
+        'dateCreated': 1000,
+      }),
+      MessageModel.fromJson({
+        'guid': 'm2',
+        'chatGuid': 'chat-1',
+        'text': 'second',
+        'dateCreated': 1000,
+      }),
+      MessageModel.fromJson({
+        'guid': 'm0',
+        'chatGuid': 'chat-1',
+        'text': 'earlier',
+        'dateCreated': 900,
+      }),
+    ]);
+
+    final older = await store.listMessagesBefore(
+      const ['chat-1'],
+      beforeDateCreated: 1000,
+      excludeGuids: const ['m2'],
+      limit: 10,
+    );
+    expect(older.map((m) => m.guid).toList(), ['m1', 'm0']);
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../models/connection_profile.dart';
 import 'endpoint_utils.dart';
 
@@ -7,18 +9,46 @@ class ConnectionCandidate {
   final ConnectionCandidateKind kind;
   final String baseUrl;
   final String wsUrl;
+  final bool? vpn;
 
   const ConnectionCandidate({
     required this.kind,
     required this.baseUrl,
     required this.wsUrl,
+    this.vpn,
   });
 
-  String get label => kind == ConnectionCandidateKind.lan ? 'LAN' : 'Public';
+  // Keep the v4 direct route kind for TLS pinning and older pairings.
+  bool get isVpn {
+    if (kind != ConnectionCandidateKind.lan) return false;
+    if (vpn != null) return vpn!;
+    final ip = InternetAddress.tryParse(Uri.parse(baseUrl).host)?.rawAddress;
+    return ip != null &&
+        ip.length == 4 &&
+        ip[0] == 100 &&
+        ip[1] >= 64 &&
+        ip[1] < 128;
+  }
+
+  bool get isTailnetHost => Uri.parse(baseUrl).host.endsWith('.ts.net');
+
+  String get label {
+    if (isVpn) return 'VPN';
+    if (isTailnetHost) return 'Tailscale';
+    return kind == ConnectionCandidateKind.lan ? 'LAN' : 'Public';
+  }
 
   @override
   String toString() => '$label(base=$baseUrl, ws=$wsUrl)';
 }
+
+List<ConnectionCandidate> cellularCandidates(
+  List<ConnectionCandidate> routes,
+) => [
+  ...routes.where((c) => c.isVpn),
+  ...routes.where((c) => c.kind == ConnectionCandidateKind.public),
+  ...routes.where((c) => c.kind == ConnectionCandidateKind.lan && !c.isVpn),
+];
 
 /// The latest reachability check of one route, shown in the Settings route card.
 class RouteProbe {
@@ -96,6 +126,7 @@ List<ConnectionCandidate> connectionCandidatesForProfile(
       if (r.baseUrl.trim().isNotEmpty)
         ConnectionCandidate(
           kind: ConnectionCandidateKind.lan,
+          vpn: r.vpn,
           baseUrl: normalizeBaseUrl(r.baseUrl),
           wsUrl: _nonEmpty(r.wsUrl) ?? deriveWebSocketUrl(r.baseUrl),
         ),

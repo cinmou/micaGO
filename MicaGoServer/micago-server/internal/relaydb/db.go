@@ -45,7 +45,7 @@ func openOnce(path string) (*DB, error) {
 		}
 	}
 
-	sqlDB, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?_busy_timeout=5000&_cache_size=-1024", path))
+	sqlDB, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?_busy_timeout=5000&_cache_size=-1024&_journal_mode=WAL&_synchronous=NORMAL", path))
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +53,12 @@ func openOnce(path string) (*DB, error) {
 	if err := sqlDB.Ping(); err != nil {
 		_ = sqlDB.Close()
 		return nil, err
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err = os.Chmod(path+suffix, 0o600); err != nil && !os.IsNotExist(err) {
+			_ = sqlDB.Close()
+			return nil, err
+		}
 	}
 
 	db := &DB{sqlDB: sqlDB, path: path}

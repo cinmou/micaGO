@@ -117,6 +117,110 @@ void main() {
         const ApiException(code: 'send_failed', message: '').sendState,
         LocalSendState.failed,
       );
+      expect(
+        const ApiException(
+          code: 'network_error',
+          message: 'Connection refused',
+          confirmedUnsent: true,
+        ).sendState,
+        LocalSendState.failed,
+      );
+      expect(
+        const ApiException(
+          code: 'http_503',
+          message: 'Service unavailable',
+          statusCode: 503,
+        ).sendState,
+        LocalSendState.failed,
+      );
+      expect(
+        const ApiException(
+          code: 'http_504',
+          message: 'Gateway timeout',
+          statusCode: 504,
+        ).sendState,
+        LocalSendState.pending,
+      );
+    },
+  );
+  test(
+    'pre-connect transport failures fail immediately instead of awaiting confirmation',
+    () async {
+      expect(
+        isPreConnectTransportError(
+          const SocketException('Failed host lookup: example.invalid'),
+        ),
+        isTrue,
+      );
+      expect(
+        isPreConnectTransportError(
+          const SocketException(
+            'Connection refused',
+            osError: OSError('Connection refused', 111),
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isPreConnectTransportError(
+          const SocketException('Connection timed out'),
+        ),
+        isTrue,
+      );
+      expect(
+        isPreConnectTransportError(const HandshakeException('TLS failed')),
+        isTrue,
+      );
+      expect(
+        isPreConnectTransportError(
+          const SocketException('Connection reset by peer'),
+        ),
+        isFalse,
+      );
+      expect(
+        isPreConnectTransportError(
+          http.ClientException('Connection closed before full header was received'),
+        ),
+        isFalse,
+      );
+
+      var mode = 'refused';
+      final client = ApiClient(
+        baseUrl: 'http://test',
+        token: 'test',
+        httpClient: MockClient((request) async {
+          if (mode == 'refused') {
+            throw const SocketException(
+              'Connection refused',
+              osError: OSError('Connection refused', 111),
+            );
+          }
+          return http.Response('Bad Gateway', 502);
+        }),
+      );
+      final app = TestApp(client);
+      app.connectionHealthy.value = false;
+      final controller = ThreadController(app: app, chatGuid: 'chat-a');
+      await app.cache.open();
+      await app.cache.clearAll();
+      try {
+        await controller.send('offline message 1');
+        expect(controller.messages.single.localState, LocalSendState.failed);
+
+        mode = '502';
+        await controller.send('offline message 2');
+        expect(controller.messages, hasLength(2));
+        expect(
+          controller.messages.every((m) => m.localState == LocalSendState.failed),
+          isTrue,
+        );
+      } finally {
+        controller.dispose();
+        client.close();
+        await app.cache.clearAll();
+        await app.cache.close();
+        app.dispose();
+      }
     },
   );
   test(

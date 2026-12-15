@@ -3,6 +3,7 @@ package relaydb
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"micagoserver/internal/store"
@@ -40,7 +41,9 @@ func (db *DB) GetDeviceByID(ctx context.Context, id string) (*store.DeviceRecord
 	var lastSeenAt, background sql.NullInt64
 	var pushEnabled int64
 	err := db.sqlDB.QueryRowContext(ctx, `
-SELECT id, name, platform, client_type, app_version, mode, push_provider, push_token, push_enabled, background, last_seen_at, created_at, updated_at
+SELECT id,
+	CASE WHEN TRIM(COALESCE(custom_name, '')) != '' THEN TRIM(custom_name) ELSE name END,
+	platform, client_type, app_version, mode, push_provider, push_token, push_enabled, background, last_seen_at, created_at, updated_at
 FROM devices
 WHERE id = ?
 LIMIT 1;
@@ -78,7 +81,9 @@ LIMIT 1;
 
 func (db *DB) ListDevices(ctx context.Context) ([]store.DeviceRecord, error) {
 	rows, err := db.sqlDB.QueryContext(ctx, `
-SELECT id, name, platform, client_type, app_version, mode, push_provider, push_token, push_enabled, background, last_seen_at, created_at, updated_at
+SELECT id,
+	CASE WHEN TRIM(COALESCE(custom_name, '')) != '' THEN TRIM(custom_name) ELSE name END,
+	platform, client_type, app_version, mode, push_provider, push_token, push_enabled, background, last_seen_at, created_at, updated_at
 FROM devices
 ORDER BY updated_at DESC, created_at DESC, id ASC;
 `)
@@ -141,6 +146,26 @@ func (db *DB) PatchDevice(ctx context.Context, id string, patch store.DeviceReco
 	current.PushEnabled = patch.PushEnabled
 	current.UpdatedAt = patch.UpdatedAt
 	return db.UpsertDevice(ctx, *current)
+}
+
+// SetDeviceCustomName stores a sticky user-chosen display name for a paired
+// device so subsequent client re-registrations do not overwrite it. Passing an
+// empty string clears the override and reverts to the client-reported name.
+func (db *DB) SetDeviceCustomName(ctx context.Context, id, customName string) (*store.DeviceRecord, error) {
+	trimmed := strings.TrimSpace(customName)
+	var value any
+	if trimmed != "" {
+		value = trimmed
+	}
+	_, err := db.sqlDB.ExecContext(ctx, `
+UPDATE devices
+SET custom_name = ?, updated_at = ?
+WHERE id = ?;
+`, value, time.Now().UnixMilli(), id)
+	if err != nil {
+		return nil, err
+	}
+	return db.GetDeviceByID(ctx, id)
 }
 
 func (db *DB) UpdateDeviceHeartbeat(ctx context.Context, id string, at int64) (*store.DeviceRecord, error) {

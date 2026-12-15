@@ -10,11 +10,11 @@
 
 *一个自托管的 iMessage 桥接工具。*
 
-[![文档](https://img.shields.io/badge/%E6%96%87%E6%A1%A3-0064E0?style=for-the-badge)](https://github.com/cinmou/micaGo/blob/main/docs/index.zh-Hans.md)
+[![文档](https://img.shields.io/badge/%E6%96%87%E6%A1%A3-0064E0?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/index.zh-Hans.md)
 [![官网](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-007AFF?style=for-the-badge)](https://micago.cinmou.uk)
-[![快速上手](https://img.shields.io/badge/%E5%BF%AB%E9%80%9F%E4%B8%8A%E6%89%8B-0A1317?style=for-the-badge)](https://github.com/cinmou/micaGo/blob/main/docs/getting-started.zh-Hans.md)
+[![快速上手](https://img.shields.io/badge/%E5%BF%AB%E9%80%9F%E4%B8%8A%E6%89%8B-0A1317?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/getting-started.zh-Hans.md)
 [![安全模型](https://img.shields.io/badge/%E5%AE%89%E5%85%A8%E6%A8%A1%E5%9E%8B-31A24C?style=for-the-badge)](#安全)
-[![远程访问](https://img.shields.io/badge/%E8%BF%9C%E7%A8%8B%E8%AE%BF%E9%97%AE-5D6C7B?style=for-the-badge)](https://github.com/cinmou/micaGo/blob/main/docs/remote-access-cloudflare.md)
+[![远程访问](https://img.shields.io/badge/%E8%BF%9C%E7%A8%8B%E8%AE%BF%E9%97%AE-5D6C7B?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/remote-access-cloudflare.md)
 [![Releases](https://img.shields.io/badge/Releases-B89B5E?style=for-the-badge)](https://github.com/cinmou/micaGO/releases)
 
 </div>
@@ -23,7 +23,7 @@
 
 ## 概览
 
-micaGO 把 Android、Linux 和 Windows 客户端连接到 Mac Messages。Go 后端读取消息，原生 micaGO Companion 管理配对与设置，Windows 使用独立 WinUI 应用。
+micaGO 把 Android、Linux、Windows 和可选网页端连接到 Mac Messages。Go 后端读取消息并内嵌网页端，原生 micaGO Companion 管理配对、隧道与设置，Windows 使用独立 WinUI 应用。
 
 ## 应用截图
 
@@ -67,9 +67,9 @@ micaGO Companion 需要 macOS 13 或更新版本，以及 Messages 数据的完�
 
 ## 当前功能
 
-收发文本、附件和语音，浏览历史、回复、回应、贴纸和媒体。客户端使用本地缓存，重连后补齐变化。隐藏聊天、隐藏消息与已读状态分别同步，规则见文档。
+收发文本、附件和语音，浏览历史、回复、回应、贴纸和媒体，支持全局/会话内搜索及应用内检查更新。客户端使用本地缓存，重连后补齐变化。隐藏聊天、隐藏消息、静音规则、已读状态以及可选的 Mac 联系人姓名与缩略头像单向同步（遵循同步控制过滤，本机联系人优先）可在多端协同。
 
-Android FCM 推送使用自己的 Firebase 项目。保活和 IMCore 消息操作同样可选，默认关闭，并受系统权限与能力检测限制。
+Android 可选推送支持 UnifiedPush（Web Push）或自建 Firebase（FCM）。内嵌网页端、Tailscale Serve / Cloudflare Tunnel 远程访问、保活和 IMCore 消息操作均默认关闭，按需开启并受系统权限与能力检测限制。
 
 ## 安全
 

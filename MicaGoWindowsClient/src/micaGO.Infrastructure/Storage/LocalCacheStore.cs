@@ -44,6 +44,8 @@ public sealed class LocalCacheStore : IDisposable
                     PRIMARY KEY(chat_guid, guid)
                 );
                 CREATE INDEX IF NOT EXISTS idx_messages_chat_date ON messages(chat_guid, date_created DESC);
+                CREATE INDEX IF NOT EXISTS idx_messages_details ON messages(chat_guid, date_created DESC)
+                    WHERE instr(json, '"Attachments":[{') > 0 OR instr(json, 'http://') > 0 OR instr(json, 'https://') > 0;
                 CREATE TABLE IF NOT EXISTS settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -56,9 +58,13 @@ public sealed class LocalCacheStore : IDisposable
                     source TEXT NOT NULL,
                     updated_at INTEGER NOT NULL
                 );
-                CREATE TABLE IF NOT EXISTS contact_links (
-                    source_id TEXT PRIMARY KEY,
-                    target_id TEXT NOT NULL
+                CREATE TABLE IF NOT EXISTS server_contacts (
+                    identity TEXT PRIMARY KEY,
+                    contact_id TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    avatar_hash TEXT,
+                    avatar_path TEXT,
+                    updated_at INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS hidden_messages (
                     guid TEXT PRIMARY KEY,
@@ -168,6 +174,150 @@ public sealed class LocalCacheStore : IDisposable
             var rows = new List<Message>(); await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken)) { var item = JsonSerializer.Deserialize<Message>(reader.GetString(0)); if (item is not null) rows.Add(item); }
             rows.Reverse(); return rows;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private const string HiddenFilterSql = "(guid NOT IN (SELECT guid FROM hidden_messages) AND (chat_guid || char(31) || guid) NOT IN (SELECT guid FROM hidden_messages))";
+    private const string DetailCandidateSql = "(instr(json, '\"Attachments\":[{') > 0 OR instr(json, 'http://') > 0 OR instr(json, 'https://') > 0)";
+
+    /// <summary>
+    /// Paginates older locally cached messages across <paramref name="chatIds"/>.
+    /// Uses <c>&lt;=</c> with <paramref name="excludeGuids"/> so bursts sharing the
+    /// exact boundary millisecond are never skipped, and excludes hidden rows in SQL.
+    /// </summary>
+    public async Task<IReadOnlyList<Message>> GetMessagesBeforeAsync(
+        IReadOnlyList<string> chatIds,
+        long beforeDateCreated,
+        int limit = 50,
+        CancellationToken cancellationToken = default,
+        IReadOnlyCollection<string>? excludeGuids = null)
+    {
+        var distinct = chatIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (distinct.Length == 0 || limit <= 0) return [];
+        var excluded = excludeGuids?.Where(g => !string.IsNullOrWhiteSpace(g)).Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        await EnsureInitializedAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            await using var cmd = db.CreateCommand();
+            var placeholders = new string[distinct.Length];
+            for (var i = 0; i < distinct.Length; i++)
+            {
+                placeholders[i] = $"$c{i}";
+                cmd.Parameters.AddWithValue(placeholders[i], distinct[i]);
+            }
+            var dateClause = excluded.Length == 0 ? "date_created < $before" : "date_created <= $before";
+            var excludeClause = string.Empty;
+            if (excluded.Length > 0)
+            {
+                var exPlaceholders = new string[excluded.Length];
+                for (var i = 0; i < excluded.Length; i++)
+                {
+                    exPlaceholders[i] = $"$e{i}";
+                    cmd.Parameters.AddWithValue(exPlaceholders[i], excluded[i]);
+                }
+                excludeClause = $" AND guid NOT IN ({string.Join(',', exPlaceholders)})";
+            }
+            cmd.CommandText = $"SELECT json FROM messages WHERE chat_guid IN ({string.Join(',', placeholders)}) AND {dateClause}{excludeClause} AND {HiddenFilterSql} ORDER BY date_created DESC, rowid DESC LIMIT $limit";
+            cmd.Parameters.AddWithValue("$before", beforeDateCreated);
+            cmd.Parameters.AddWithValue("$limit", limit);
+            var rows = new List<Message>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var item = JsonSerializer.Deserialize<Message>(reader.GetString(0));
+                if (item is not null) rows.Add(item);
+            }
+            rows.Reverse();
+            return rows;
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// Reads candidate media/file/link messages across <paramref name="chatIds"/>
+    /// using the partial detail index, avoiding full-history JSON deserialization.
+    /// </summary>
+    public async Task<IReadOnlyList<Message>> GetThreadDetailCandidatesAsync(
+        IReadOnlyList<string> chatIds,
+        int limit = 250,
+        CancellationToken cancellationToken = default)
+    {
+        var distinct = chatIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (distinct.Length == 0 || limit <= 0) return [];
+        await EnsureInitializedAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            await using var cmd = db.CreateCommand();
+            var placeholders = new string[distinct.Length];
+            for (var i = 0; i < distinct.Length; i++)
+            {
+                placeholders[i] = $"$c{i}";
+                cmd.Parameters.AddWithValue(placeholders[i], distinct[i]);
+            }
+            cmd.CommandText = $"SELECT json FROM messages WHERE chat_guid IN ({string.Join(',', placeholders)}) AND {DetailCandidateSql} AND {HiddenFilterSql} ORDER BY date_created DESC, rowid DESC LIMIT $limit";
+            cmd.Parameters.AddWithValue("$limit", limit);
+            var rows = new List<Message>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var item = JsonSerializer.Deserialize<Message>(reader.GetString(0));
+                if (item is not null) rows.Add(item);
+            }
+            return rows;
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// Searches locally cached messages (visible text or attachment filename),
+    /// optionally scoped to <paramref name="chatIds"/>, newest first.
+    /// </summary>
+    public async Task<IReadOnlyList<Message>> SearchMessagesLocalAsync(
+        string query,
+        IReadOnlyList<string>? chatIds = null,
+        int limit = 50,
+        CancellationToken cancellationToken = default)
+    {
+        var trimmed = query.Trim();
+        if (trimmed.Length == 0 || limit <= 0) return [];
+        var distinct = chatIds?.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        await EnsureInitializedAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            await using var cmd = db.CreateCommand();
+            var where = new List<string> { HiddenFilterSql, "instr(lower(json), lower($q)) > 0" };
+            cmd.Parameters.AddWithValue("$q", trimmed);
+            if (distinct is { Length: > 0 })
+            {
+                var placeholders = new string[distinct.Length];
+                for (var i = 0; i < distinct.Length; i++)
+                {
+                    placeholders[i] = $"$c{i}";
+                    cmd.Parameters.AddWithValue(placeholders[i], distinct[i]);
+                }
+                where.Add($"chat_guid IN ({string.Join(',', placeholders)})");
+            }
+            cmd.CommandText = $"SELECT json FROM messages WHERE {string.Join(" AND ", where)} ORDER BY date_created DESC, rowid DESC LIMIT $scanLimit";
+            cmd.Parameters.AddWithValue("$scanLimit", Math.Min(500, limit * 4));
+            var matches = new List<Message>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken) && matches.Count < limit)
+            {
+                var item = JsonSerializer.Deserialize<Message>(reader.GetString(0));
+                if (item is null || item.IsRetracted || item.IsReaction) continue;
+                var visible = MessageSemantics.VisibleText(item.Text);
+                var matchedText = visible.Contains(trimmed, StringComparison.OrdinalIgnoreCase);
+                var matchedAttachment = item.Media.Any(a => a.FileName.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+                if (matchedText || matchedAttachment) matches.Add(item);
+            }
+            return matches;
         }
         finally { _gate.Release(); }
     }
@@ -368,24 +518,7 @@ public sealed class LocalCacheStore : IDisposable
             foreach (var contact in contacts)
             {
                 await using var cmd = db.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = "INSERT INTO contacts(identity,contact_id,display_name,avatar_path,source,updated_at) VALUES($id,$contact,$name,$avatar,$source,$at) ON CONFLICT(identity) DO UPDATE SET contact_id=excluded.contact_id,display_name=excluded.display_name,avatar_path=excluded.avatar_path,source=excluded.source,updated_at=excluded.updated_at";
-                await using var link = db.CreateCommand(); link.Transaction = tx;
-                link.CommandText = "SELECT target_id FROM contact_links WHERE source_id=$id";
-                link.Parameters.AddWithValue("$id", contact.ContactId);
-                var contactId = await link.ExecuteScalarAsync(cancellationToken) as string ?? contact.ContactId;
-                // A legacy address may acquire a vCard UID on a later import.
-                // Preserve its explicit user link and remember the new UID too.
-                await using var prior = db.CreateCommand(); prior.Transaction = tx;
-                prior.CommandText = "SELECT contact_id FROM contacts WHERE identity=$identity AND contact_id IN (SELECT target_id FROM contact_links)";
-                prior.Parameters.AddWithValue("$identity", NormalizeIdentity(contact.Identity));
-                if (await prior.ExecuteScalarAsync(cancellationToken) is string linkedId && contactId != linkedId)
-                {
-                    await using var alias = db.CreateCommand(); alias.Transaction = tx;
-                    alias.CommandText = "UPDATE contacts SET contact_id=$target WHERE contact_id=$source; UPDATE contact_links SET target_id=$target WHERE target_id=$source; INSERT INTO contact_links(source_id,target_id) VALUES($source,$target) ON CONFLICT(source_id) DO UPDATE SET target_id=excluded.target_id";
-                    alias.Parameters.AddWithValue("$source", contact.ContactId); alias.Parameters.AddWithValue("$target", linkedId);
-                    await alias.ExecuteNonQueryAsync(cancellationToken);
-                    contactId = linkedId;
-                }
-                cmd.Parameters.AddWithValue("$id", NormalizeIdentity(contact.Identity)); cmd.Parameters.AddWithValue("$contact", contactId); cmd.Parameters.AddWithValue("$name", contact.DisplayName); cmd.Parameters.AddWithValue("$avatar", (object?)contact.AvatarPath ?? DBNull.Value); cmd.Parameters.AddWithValue("$source", contact.Source); cmd.Parameters.AddWithValue("$at", contact.UpdatedAt); await cmd.ExecuteNonQueryAsync(cancellationToken);
+                cmd.Parameters.AddWithValue("$id", NormalizeIdentity(contact.Identity)); cmd.Parameters.AddWithValue("$contact", contact.ContactId); cmd.Parameters.AddWithValue("$name", contact.DisplayName); cmd.Parameters.AddWithValue("$avatar", (object?)contact.AvatarPath ?? DBNull.Value); cmd.Parameters.AddWithValue("$source", contact.Source); cmd.Parameters.AddWithValue("$at", contact.UpdatedAt); await cmd.ExecuteNonQueryAsync(cancellationToken);
             }
             await tx.CommitAsync(cancellationToken);
         }
@@ -395,42 +528,144 @@ public sealed class LocalCacheStore : IDisposable
     public async Task<ContactMatch?> ResolveContactAsync(string identity, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken); await _gate.WaitAsync(cancellationToken);
-        try { await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken); await using var cmd = db.CreateCommand(); cmd.CommandText="SELECT contact_id,display_name,avatar_path,source,updated_at FROM contacts WHERE identity=$id"; cmd.Parameters.AddWithValue("$id", NormalizeIdentity(identity)); await using var row=await cmd.ExecuteReaderAsync(cancellationToken); return await row.ReadAsync(cancellationToken) ? new ContactMatch(identity,row.GetString(1),row.IsDBNull(2)?null:row.GetString(2),row.GetString(3),row.GetInt64(4),row.GetString(0)) : null; }
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            var normalized = NormalizeIdentity(identity);
+            var local = await QueryContactRowAsync(db, "contacts", normalized, identity, hasAvatarHash: false, cancellationToken);
+            var server = await QueryContactRowAsync(db, "server_contacts", normalized, identity, hasAvatarHash: true, cancellationToken);
+            if (local is not null)
+            {
+                var avatarPath = !string.IsNullOrWhiteSpace(local.AvatarPath) && File.Exists(local.AvatarPath)
+                    ? local.AvatarPath
+                    : server?.AvatarPath;
+                var avatarHash = string.IsNullOrWhiteSpace(avatarPath) ? server?.AvatarHash : null;
+                return local with { AvatarPath = avatarPath, AvatarHash = avatarHash };
+            }
+            return server;
+        }
         finally { _gate.Release(); }
     }
 
-    /// <summary>Explicitly link imported contact identities. Aliases survive reimport.</summary>
-    public async Task LinkContactAccountsAsync(string targetId, IEnumerable<string> sourceIds, CancellationToken cancellationToken = default)
+    private static async Task<ContactMatch?> QueryContactRowAsync(SqliteConnection db, string table, string normalized, string originalIdentity, bool hasAvatarHash, CancellationToken cancellationToken)
     {
-        await EnsureInitializedAsync(cancellationToken);
-        await _gate.WaitAsync(cancellationToken);
+        var sql = hasAvatarHash
+            ? $"SELECT contact_id, display_name, avatar_path, 'server', updated_at, avatar_hash FROM {table} WHERE identity=$id"
+            : $"SELECT contact_id, display_name, avatar_path, source, updated_at, NULL FROM {table} WHERE identity=$id";
+        await using (var cmd = db.CreateCommand())
+        {
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("$id", normalized);
+            await using var row = await cmd.ExecuteReaderAsync(cancellationToken);
+            if (await row.ReadAsync(cancellationToken))
+                return ReadContactMatch(row, originalIdentity);
+        }
+        // Last-10-digits phone fallback when country codes differ between chat.db and Contacts.
+        if (!normalized.Contains('@'))
+        {
+            var digits = new string(normalized.Where(char.IsDigit).ToArray());
+            if (digits.Length >= 10)
+            {
+                var suffix = digits[^10..];
+                await using var fallback = db.CreateCommand();
+                fallback.CommandText = hasAvatarHash
+                    ? $"SELECT contact_id, display_name, avatar_path, 'server', updated_at, avatar_hash FROM {table} WHERE identity LIKE $suffix LIMIT 1"
+                    : $"SELECT contact_id, display_name, avatar_path, source, updated_at, NULL FROM {table} WHERE identity LIKE $suffix LIMIT 1";
+                fallback.Parameters.AddWithValue("$suffix", "%" + suffix);
+                await using var row = await fallback.ExecuteReaderAsync(cancellationToken);
+                if (await row.ReadAsync(cancellationToken))
+                    return ReadContactMatch(row, originalIdentity);
+            }
+        }
+        return null;
+    }
+
+    private static ContactMatch ReadContactMatch(SqliteDataReader row, string identity) =>
+        new(
+            identity,
+            row.GetString(1),
+            row.IsDBNull(2) ? null : row.GetString(2),
+            row.GetString(3),
+            row.GetInt64(4),
+            row.GetString(0),
+            row.IsDBNull(5) ? null : row.GetString(5));
+
+    public async Task ReplaceServerContactsAsync(IReadOnlyList<ServerContactRecord> contacts, Func<string, string?> existingAvatarPathResolver, CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken); await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var db = new SqliteConnection(_connectionString);
-            await db.OpenAsync(cancellationToken);
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
             await using var tx = db.BeginTransaction();
-            await using var target = db.CreateCommand(); target.Transaction = tx;
-            target.CommandText = "SELECT COUNT(*) FROM contacts WHERE contact_id=$id";
-            target.Parameters.AddWithValue("$id", targetId);
-            if (Convert.ToInt64(await target.ExecuteScalarAsync(cancellationToken)) == 0)
-                throw new InvalidOperationException("The destination contact is no longer available.");
-            foreach (var sourceId in sourceIds.Distinct(StringComparer.Ordinal).Where(id => id != targetId))
+            await using (var clear = db.CreateCommand())
             {
-                await using var cmd = db.CreateCommand(); cmd.Transaction = tx;
-                cmd.CommandText = """
-                    UPDATE contacts SET contact_id=$target WHERE contact_id=$source;
-                    UPDATE contact_links SET target_id=$target WHERE target_id=$source;
-                    INSERT INTO contact_links(source_id,target_id) VALUES($source,$target)
-                        ON CONFLICT(source_id) DO UPDATE SET target_id=excluded.target_id;
-                    """;
-                cmd.Parameters.AddWithValue("$source", sourceId); cmd.Parameters.AddWithValue("$target", targetId);
-                await cmd.ExecuteNonQueryAsync(cancellationToken);
+                clear.Transaction = tx;
+                clear.CommandText = "DELETE FROM server_contacts;";
+                await clear.ExecuteNonQueryAsync(cancellationToken);
             }
-            await using var merge = db.CreateCommand(); merge.Transaction = tx;
-            merge.CommandText = "INSERT INTO settings(key,value) VALUES($key,'1') ON CONFLICT(key) DO UPDATE SET value='1'";
-            merge.Parameters.AddWithValue("$key", "chat.mergeRoutes." + targetId);
-            await merge.ExecuteNonQueryAsync(cancellationToken);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var contact in contacts)
+            {
+                if (string.IsNullOrWhiteSpace(contact.Name) || contact.Addresses.Count == 0) continue;
+                var contactId = string.IsNullOrWhiteSpace(contact.Id) ? "mac:" + contact.Name.Trim().ToLowerInvariant() : contact.Id.Trim();
+                var avatarPath = !string.IsNullOrWhiteSpace(contact.AvatarHash) ? existingAvatarPathResolver(contact.AvatarHash!) : null;
+                foreach (var addr in contact.Addresses)
+                {
+                    var norm = NormalizeIdentity(addr);
+                    if (string.IsNullOrWhiteSpace(norm)) continue;
+                    await using var cmd = db.CreateCommand();
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "INSERT INTO server_contacts(identity,contact_id,display_name,avatar_hash,avatar_path,updated_at) VALUES($id,$contact,$name,$hash,$avatar,$at) ON CONFLICT(identity) DO UPDATE SET contact_id=excluded.contact_id,display_name=excluded.display_name,avatar_hash=excluded.avatar_hash,avatar_path=excluded.avatar_path,updated_at=excluded.updated_at";
+                    cmd.Parameters.AddWithValue("$id", norm);
+                    cmd.Parameters.AddWithValue("$contact", contactId);
+                    cmd.Parameters.AddWithValue("$name", contact.Name.Trim());
+                    cmd.Parameters.AddWithValue("$hash", (object?)contact.AvatarHash ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("$avatar", (object?)avatarPath ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("$at", now);
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+            }
             await tx.CommitAsync(cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task SetServerContactAvatarPathAsync(string avatarHash, string avatarPath, CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken); await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            await using var cmd = db.CreateCommand();
+            cmd.CommandText = "UPDATE server_contacts SET avatar_path=$path WHERE avatar_hash=$hash";
+            cmd.Parameters.AddWithValue("$path", avatarPath);
+            cmd.Parameters.AddWithValue("$hash", avatarHash);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task ClearServerContactsAsync(CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken); await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            await ExecuteAsync(db, "DELETE FROM server_contacts;", cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<int> GetServerContactCountAsync(CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken); await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            await using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(DISTINCT contact_id) FROM server_contacts;";
+            var result = await cmd.ExecuteScalarAsync(cancellationToken);
+            return result is long count ? (int)count : 0;
         }
         finally { _gate.Release(); }
     }
@@ -445,14 +680,14 @@ public sealed class LocalCacheStore : IDisposable
     public async Task ClearImportedContactsAsync(CancellationToken cancellationToken=default)
     {
         await EnsureInitializedAsync(cancellationToken);await _gate.WaitAsync(cancellationToken);
-        try{await using var db=new SqliteConnection(_connectionString);await db.OpenAsync(cancellationToken);await using var cmd=db.CreateCommand();cmd.CommandText="DELETE FROM contacts WHERE source='vcf' OR source='csv' OR source LIKE 'vcf:%'; DELETE FROM contact_links;";await cmd.ExecuteNonQueryAsync(cancellationToken);}
+        try{await using var db=new SqliteConnection(_connectionString);await db.OpenAsync(cancellationToken);await using var cmd=db.CreateCommand();cmd.CommandText="DELETE FROM contacts WHERE source='vcf' OR source='csv' OR source LIKE 'vcf:%';";await cmd.ExecuteNonQueryAsync(cancellationToken);}
         finally{_gate.Release();}
     }
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken); await _gate.WaitAsync(cancellationToken);
-        try { await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken); await ExecuteAsync(db, "DELETE FROM messages; DELETE FROM chats; DELETE FROM settings; DELETE FROM contacts; DELETE FROM contact_links; DELETE FROM hidden_messages; DELETE FROM hidden_chats; DELETE FROM pending_sends; DELETE FROM send_confirmations;", cancellationToken); }
+        try { await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken); await ExecuteAsync(db, "DELETE FROM messages; DELETE FROM chats; DELETE FROM settings; DELETE FROM contacts; DELETE FROM server_contacts; DELETE FROM hidden_messages; DELETE FROM hidden_chats; DELETE FROM pending_sends; DELETE FROM send_confirmations;", cancellationToken); }
         finally { _gate.Release(); }
     }
 

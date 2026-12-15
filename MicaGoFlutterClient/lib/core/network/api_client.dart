@@ -102,24 +102,105 @@ class ServerNotificationConfig {
   }
 }
 
+/// Returns true when [error] is a transport failure guaranteed to have occurred
+/// before any HTTP request bytes could reach the server (DNS lookup failure,
+/// refused/unreachable host or network, TCP connect timeout, or TLS handshake
+/// failure). Such errors are safe to classify as [LocalSendState.failed] so
+/// users can retry instead of getting stuck on "waiting for confirmation".
+bool isPreConnectTransportError(Object error) {
+  if (error is HandshakeException || error is TlsException) {
+    return true;
+  }
+  if (error is SocketException) {
+    final msg = error.message.toLowerCase();
+    final osMsg = error.osError?.message.toLowerCase() ?? '';
+    final combined = '$msg $osMsg';
+    if (combined.contains('failed host lookup') ||
+        combined.contains('connection refused') ||
+        combined.contains('network is unreachable') ||
+        combined.contains('no route to host') ||
+        combined.contains('host is down') ||
+        combined.contains('connection timed out') ||
+        combined.contains('timed out') ||
+        combined.contains('address not available') ||
+        combined.contains('address family not supported') ||
+        combined.contains('connection attempt cancelled') ||
+        combined.contains('nodename nor servname') ||
+        combined.contains('no address associated with hostname')) {
+      return true;
+    }
+    // POSIX / Android / macOS / Windows connect-phase errnos:
+    // ENETDOWN, ENETUNREACH, ETIMEDOUT, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH.
+    const connectErrnos = {
+      50,
+      51,
+      60,
+      61,
+      64,
+      65,
+      100,
+      101,
+      110,
+      111,
+      112,
+      113,
+      10050,
+      10051,
+      10060,
+      10061,
+      10064,
+      10065,
+    };
+    final errno = error.osError?.errorCode;
+    if (errno != null && connectErrnos.contains(errno)) {
+      return true;
+    }
+  }
+  if (error is http.ClientException) {
+    final msg = error.message.toLowerCase();
+    if (msg.contains('failed host lookup') ||
+        msg.contains('connection refused') ||
+        msg.contains('network is unreachable') ||
+        msg.contains('no route to host') ||
+        msg.contains('host is down') ||
+        msg.contains('nodename nor servname') ||
+        msg.contains('no address associated with hostname')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// A structured error from a MicaGo REST call. [code] is the stable
 /// machine-readable string from the server error envelope (`{"error":{...}}`)
 /// or a client-side code (`network_error`, `timeout`, `bad_response`).
 class ApiException implements Exception {
-  LocalSendState get sendState => code == 'send_confirmation_timeout'
-      ? LocalSendState.sentUnconfirmed
-      : const {'timeout', 'network_error', 'bad_response'}.contains(code) ||
-            const {502, 503, 504}.contains(statusCode)
-      ? LocalSendState.pending
-      : LocalSendState.failed;
+  LocalSendState get sendState {
+    if (confirmedUnsent) return LocalSendState.failed;
+    if (code == 'send_confirmation_timeout') {
+      return LocalSendState.sentUnconfirmed;
+    }
+    if (const {'timeout', 'network_error', 'bad_response'}.contains(code) ||
+        const {502, 504}.contains(statusCode)) {
+      return LocalSendState.pending;
+    }
+    return LocalSendState.failed;
+  }
+
   final String code;
   final String message;
   final int? statusCode;
+
+  /// True when the transport failed before any HTTP request bytes could reach
+  /// the server (e.g. DNS failure, connection refused, network unreachable,
+  /// TCP connect timeout, or TLS handshake failure).
+  final bool confirmedUnsent;
 
   const ApiException({
     required this.code,
     required this.message,
     this.statusCode,
+    this.confirmedUnsent = false,
   });
 
   @override
@@ -485,14 +566,57 @@ class ApiClient {
     Iterable<String> routes, {
     int limit = 50,
     String? before,
+    String? around,
   }) async {
     final uri = _uri('/api/messages/history').replace(
       queryParameters: {
         'chatGuid': routes.toSet().toList(),
         'limit': '$limit',
         'before': ?before,
+        'around': ?around,
       },
     );
+    return _fetchMessagePage(uri);
+  }
+
+  /// `GET /api/chats/media` — paginated media, files, or links across routes.
+  Future<MessageHistoryPage> getChatMedia(
+    Iterable<String> routes, {
+    required String kind,
+    int limit = 50,
+    String? before,
+  }) async {
+    final uri = _uri('/api/chats/media').replace(
+      queryParameters: {
+        'chatGuid': routes.toSet().toList(),
+        'kind': kind,
+        'limit': '$limit',
+        'before': ?before,
+      },
+    );
+    return _fetchMessagePage(uri);
+  }
+
+  /// `GET /api/messages/search` — search message text & attachment filenames.
+  Future<MessageHistoryPage> searchMessages(
+    String query, {
+    Iterable<String>? routes,
+    int limit = 50,
+    String? before,
+  }) async {
+    final routeList = routes?.toSet().toList();
+    final uri = _uri('/api/messages/search').replace(
+      queryParameters: {
+        'q': query,
+        if (routeList != null && routeList.isNotEmpty) 'chatGuid': routeList,
+        'limit': '$limit',
+        'before': ?before,
+      },
+    );
+    return _fetchMessagePage(uri);
+  }
+
+  Future<MessageHistoryPage> _fetchMessagePage(Uri uri) async {
     final response = await _request('GET', uri);
 
     final body = _decodeObject(response);
@@ -778,6 +902,68 @@ class ApiClient {
     return res.bodyBytes;
   }
 
+  /// `GET /api/contacts` — one-way Mac contacts snapshot filtered by Sync Control.
+  Future<ServerContactsSnapshot> getContacts({int? since}) async {
+    final uri = since == null
+        ? _uri('/api/contacts')
+        : _uri('/api/contacts').replace(queryParameters: {'since': '$since'});
+    final res = await _request(
+      'GET',
+      uri,
+      headers: {'Authorization': 'Bearer $token'},
+      requestTimeout: const Duration(seconds: 20),
+    );
+    final body = _decodeObject(res);
+    final rawContacts = body['contacts'];
+    final contacts = <ServerContactRecord>[];
+    if (rawContacts is List) {
+      for (final item in rawContacts) {
+        if (item is! Map) continue;
+        final id = (item['id'] as String?)?.trim() ?? '';
+        final name = (item['name'] as String?)?.trim() ?? '';
+        final rawAddrs = item['addresses'];
+        final addresses = rawAddrs is List
+            ? rawAddrs.whereType<String>().toList(growable: false)
+            : const <String>[];
+        final avatarHash = (item['avatarHash'] as String?)?.trim();
+        if (name.isNotEmpty && addresses.isNotEmpty) {
+          contacts.add(
+            ServerContactRecord(
+              id: id,
+              name: name,
+              addresses: addresses,
+              avatarHash: (avatarHash == null || avatarHash.isEmpty)
+                  ? null
+                  : avatarHash,
+            ),
+          );
+        }
+      }
+    }
+    return ServerContactsSnapshot(
+      syncEnabled: body['syncEnabled'] == true,
+      revision: (body['revision'] as num?)?.toInt() ?? 0,
+      unchanged: body['unchanged'] == true,
+      contacts: contacts,
+    );
+  }
+
+  /// `GET /api/contacts/avatars/{hash}` — lazy thumbnail fetch (null on 404).
+  Future<Uint8List?> getContactAvatarBytes(String hash) async {
+    try {
+      final res = await _request(
+        'GET',
+        _uri('/api/contacts/avatars/${Uri.encodeComponent(hash)}'),
+        headers: {'Authorization': 'Bearer $token'},
+        requestTimeout: const Duration(seconds: 15),
+      );
+      return res.bodyBytes.isEmpty ? null : res.bodyBytes;
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
   void close() => _http.close();
 
   // --- internals -------------------------------------------------------------
@@ -836,11 +1022,13 @@ class ApiClient {
       throw ApiException(
         code: 'network_error',
         message: 'Could not reach the server: $e',
+        confirmedUnsent: isPreConnectTransportError(e),
       );
     } on IOException catch (e) {
       throw ApiException(
         code: 'network_error',
         message: 'Could not reach the server: $e',
+        confirmedUnsent: isPreConnectTransportError(e),
       );
     }
   }
@@ -924,4 +1112,32 @@ class _AuthObservingClient extends http.BaseClient {
 
   @override
   void close() => inner.close();
+}
+
+class ServerContactRecord {
+  final String id;
+  final String name;
+  final List<String> addresses;
+  final String? avatarHash;
+
+  const ServerContactRecord({
+    required this.id,
+    required this.name,
+    required this.addresses,
+    this.avatarHash,
+  });
+}
+
+class ServerContactsSnapshot {
+  final bool syncEnabled;
+  final int revision;
+  final bool unchanged;
+  final List<ServerContactRecord> contacts;
+
+  const ServerContactsSnapshot({
+    required this.syncEnabled,
+    required this.revision,
+    this.unchanged = false,
+    this.contacts = const [],
+  });
 }

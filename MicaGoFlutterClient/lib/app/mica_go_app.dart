@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:go_router/go_router.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
@@ -107,42 +109,92 @@ class _MicaGoAppState extends State<MicaGoApp> {
               final useDynamic = theme.useSystemColors && dynamicAvailable;
               final useBlackWhite = theme.useBlackWhite;
               final useLiquidGlass = theme.useLiquidGlass;
-              final isBrandDefault =
-                  !useDynamic &&
-                  !useBlackWhite &&
-                  theme.colorChoice == ThemeColorChoice.micago;
+              final useMiuix = theme.useMiuix && !theme.useLinuxTheme;
               final baseLight = useBlackWhite
                   ? MicaGoTheme.blackWhiteScheme(Brightness.light)
                   : useDynamic
-                  ? lightDynamic.harmonized()
+                  ? MicaGoTheme.preserveLegacyDynamicSurfaces(
+                      lightDynamic.harmonized(),
+                    )
                   : ColorScheme.fromSeed(seedColor: theme.seedColor);
               final baseDark = useBlackWhite
                   ? MicaGoTheme.blackWhiteScheme(Brightness.dark)
                   : (useDynamic && darkDynamic != null)
-                  ? darkDynamic.harmonized()
+                  ? MicaGoTheme.preserveLegacyDynamicSurfaces(
+                      darkDynamic.harmonized(),
+                    )
                   : ColorScheme.fromSeed(
                       seedColor: theme.seedColor,
                       brightness: Brightness.dark,
                     );
+              final lightMiuix = useMiuix ? lightColorScheme() : null;
+              final darkMiuix = useMiuix ? darkColorScheme() : null;
               final lightScheme = useLiquidGlass
                   ? MicaGoTheme.liquidGlassScheme(
                       Brightness.light,
-                      base: baseLight,
-                      isBrandDefault: isBrandDefault,
+                      isBrandDefault: true,
                     )
                   : baseLight;
               final darkScheme = useLiquidGlass
                   ? MicaGoTheme.liquidGlassScheme(
                       Brightness.dark,
-                      base: baseDark,
-                      isBrandDefault: isBrandDefault,
+                      isBrandDefault: true,
                     )
                   : baseDark;
 
               final materialApp = MaterialApp.router(
                 builder: (context, child) {
+                  Widget content = child ?? const SizedBox.shrink();
+                  final brightness = Theme.of(context).brightness;
+                  final dark = brightness == Brightness.dark;
+                  if (useLiquidGlass) {
+                    content = GlassAccessibilityScope(
+                      reduceMotion: MediaQuery.disableAnimationsOf(context),
+                      reduceTransparency: false,
+                      child: GlassTheme(
+                        data: buildMicaGlassThemeData(
+                          brightness: brightness,
+                          opacity: theme.liquidGlassOpacity,
+                          quality: theme.liquidGlassQuality,
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: content,
+                        ),
+                      ),
+                    );
+                  }
+                  if (useMiuix) {
+                    final boldText = MediaQuery.boldTextOf(context);
+                    content = MiuixTheme(
+                      data: MiuixThemeData.of(
+                        brightness,
+                        lightColors: lightMiuix,
+                        darkColors: darkMiuix,
+                        fontWeightAdjustment: boldText ? 100 : 0,
+                      ),
+                      child: content,
+                    );
+                  }
                   if (!isLinuxDesktop) {
-                    return child ?? const SizedBox.shrink();
+                    return AnnotatedRegion<SystemUiOverlayStyle>(
+                      value: SystemUiOverlayStyle(
+                        statusBarColor: Colors.transparent,
+                        statusBarIconBrightness: dark
+                            ? Brightness.light
+                            : Brightness.dark,
+                        statusBarBrightness: dark
+                            ? Brightness.dark
+                            : Brightness.light,
+                        systemNavigationBarColor: Colors.transparent,
+                        systemNavigationBarDividerColor: Colors.transparent,
+                        systemNavigationBarIconBrightness: dark
+                            ? Brightness.light
+                            : Brightness.dark,
+                        systemNavigationBarContrastEnforced: false,
+                      ),
+                      child: content,
+                    );
                   }
                   final media = MediaQuery.of(context);
                   return MediaQuery(
@@ -159,7 +211,7 @@ class _MicaGoAppState extends State<MicaGoApp> {
                           vertical: -1,
                         ),
                       ),
-                      child: child ?? const SizedBox.shrink(),
+                      child: content,
                     ),
                   );
                 },
@@ -167,12 +219,36 @@ class _MicaGoAppState extends State<MicaGoApp> {
                 debugShowCheckedModeBanner: false,
                 theme: theme.useLinuxTheme
                     ? MicaGoTheme.linux(Brightness.light)
+                    : useMiuix
+                    ? MicaGoTheme.miuix(
+                        lightMiuix!,
+                        Brightness.light,
+                        extraEmojiFont: updatedEmojiFont,
+                      )
+                    : useLiquidGlass
+                    ? MicaGoTheme.liquidGlass(
+                        lightScheme,
+                        glassOpacity: theme.liquidGlassOpacity,
+                        extraEmojiFont: updatedEmojiFont,
+                      )
                     : MicaGoTheme.fromScheme(
                         lightScheme,
                         extraEmojiFont: updatedEmojiFont,
                       ),
                 darkTheme: theme.useLinuxTheme
                     ? MicaGoTheme.linux(Brightness.dark)
+                    : useMiuix
+                    ? MicaGoTheme.miuix(
+                        darkMiuix!,
+                        Brightness.dark,
+                        extraEmojiFont: updatedEmojiFont,
+                      )
+                    : useLiquidGlass
+                    ? MicaGoTheme.liquidGlass(
+                        darkScheme,
+                        glassOpacity: theme.liquidGlassOpacity,
+                        extraEmojiFont: updatedEmojiFont,
+                      )
                     : MicaGoTheme.fromScheme(
                         darkScheme,
                         extraEmojiFont: updatedEmojiFont,
@@ -193,19 +269,17 @@ class _MicaGoAppState extends State<MicaGoApp> {
                 routerConfig: _router,
               );
 
-              if (!useLiquidGlass || !canUseShaderGlass) {
+              if (!useLiquidGlass) {
                 return materialApp;
               }
               return LiquidGlassWidgets.wrap(
-                adaptiveQuality: true,
-                theme: GlassThemeData.simple(
-                  blur: 8,
-                  thickness: 32,
-                  chromaticAberration: 0.012,
-                  lightIntensity: 0.62,
-                  saturation: 1.28,
-                  borderRadius: 28,
-                  quality: GlassQuality.standard,
+                brightnessResolver: Theme.maybeBrightnessOf,
+                adaptiveQuality: false,
+                respectSystemAccessibility: false,
+                theme: buildMicaGlassThemeData(
+                  brightness: Brightness.light,
+                  opacity: theme.liquidGlassOpacity,
+                  quality: theme.liquidGlassQuality,
                 ),
                 child: materialApp,
               );

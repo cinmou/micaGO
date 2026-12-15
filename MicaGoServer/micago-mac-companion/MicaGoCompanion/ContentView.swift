@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Charts
 
 // MARK: - Sidebar
 
@@ -54,7 +55,26 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 /// Shared sidebar selection so deep views can switch tabs.
 @MainActor final class NavState: ObservableObject {
     static let shared = NavState()
-    @Published var selection: SidebarItem? = .dashboard
+    private static let selectionKey = "sidebar.lastSelection"
+
+    @Published var selection: SidebarItem? {
+        didSet {
+            if let selection {
+                UserDefaults.standard.set(selection.rawValue, forKey: Self.selectionKey)
+            }
+        }
+    }
+
+    private init() {
+        let devEnabled = UserDefaults.standard.bool(forKey: "developerModeEnabled")
+        if let raw = UserDefaults.standard.string(forKey: Self.selectionKey),
+           let restored = SidebarItem(rawValue: raw),
+           devEnabled || (restored != .debug && restored != .log) {
+            selection = restored
+        } else {
+            selection = .dashboard
+        }
+    }
 }
 
 struct ContentView: View {
@@ -133,7 +153,8 @@ struct ContentView: View {
         switch nav.selection ?? .dashboard {
         case .dashboard: DashboardPage()
         case .connections: ConnectionsPage()
-        case .syncControl: SyncControlPage()
+        case .syncControl:
+            SyncControlPage(store: model.syncControl, preferences: model.chatPreferences, model: model)
         case .debug:
             // C23: debugging tools only — server logs live on the Log page.
             MessageInspectorPage()
@@ -285,56 +306,113 @@ private struct DashboardPage: View {
             FullDiskAccessBanner()
         }
 
-        // 1. Status — Server (LAN, primary) + Remote (public/tunnel, optional).
-        ServerRemoteCard()
-
-        // 2. Live sync health/activity — concise technical status.
-        LiveSyncMonitorCard()
-
-        // 3. The single canonical place to set up a client.
-        CreateConnectionCard()
-
+        DashboardStatusCard()
+        MessageStatsCard()
         DashboardDevicesCard()
     }
 }
 
-// MARK: - Dashboard: Status card (separate Server + Remote sections, C23)
+// MARK: - Dashboard: Status card
 
-/// LAN/Server and Remote/Public are independent. The Server section always works
-/// on its own; the Remote section is an optional add-on and shows "Not
-/// configured" when no public endpoint exists — it never gates the Server.
-private struct ServerRemoteCard: View {
-    @EnvironmentObject var tunnel: TunnelController
+private struct DashboardStatusCard: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var runtime: RuntimeMonitor
     @EnvironmentObject var backend: BackendController
-
-    private var hasPublic: Bool { model.urls?.public.enabled == true }
 
     var body: some View {
         let state = displayState(backend, model)
-        SectionCard(title: "Status") {
-            // ── Server (LAN / local) — the primary, always-available path ──
-            Text("Server").font(.subheadline).fontWeight(.semibold)
+        SectionCard(title: "") {
+            // Top: title + Sync Now
+            HStack(spacing: 10) {
+                Text(L10n.tr("dashboard.status.title"))
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if model.syncNowBusy {
+                    ProgressView().controlSize(.small)
+                }
+                Button {
+                    Task { await model.runSyncNow() }
+                } label: {
+                    Label(L10n.tr("dashboard.syncNow"), systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .disabled(model.syncNowBusy || !model.reachable)
+            }
+
+            // Primary server state + version
             HStack(spacing: 10) {
                 StatusDot(on: state.isHealthyDot)
                 Text(state.label).font(.headline)
                 Spacer()
                 if let s = model.status {
-                    Text("\(displayVersion(s.version)) · up \(uptime(s.uptimeSeconds))")
+                    Text(displayVersion(s.version))
+                        .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
             }
-            // C27: show every VISIBLE LAN address (not just the first interface,
-            // and excluding endpoints the user hid in Connections). The first
-            // discovered interface isn't necessarily the right route.
+
+            Divider()
+
+            // Middle: 2 core runtime items (Messages.app + Keep Awake)
+            HStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("dashboard.messagesApp"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Circle()
+                        .fill(runtime.messagesRunning ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(runtime.messagesRunning ? L10n.tr("dashboard.running") : L10n.tr("dashboard.notRunning"))
+                        .font(.callout)
+                        .foregroundStyle(runtime.messagesRunning ? Color.primary : Color.orange)
+                    Spacer(minLength: 8)
+                    if !runtime.messagesRunning {
+                        Button(L10n.tr("dashboard.openMessages")) {
+                            runtime.openMessages()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 14)
+
+                Divider().frame(height: 22)
+
+                HStack(spacing: 8) {
+                    Text(L10n.tr("dashboard.keepAwake"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { runtime.keepAwakeActive },
+                        set: { runtime.setKeepAwake($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 14)
+            }
+            .padding(.vertical, 2)
+
+            // Bottom: plain network addresses (no status dots, no Manage button)
             let visibleLANs = model.visibleLANEndpoints
-            if !visibleLANs.isEmpty {
-                ForEach(Array(visibleLANs.enumerated()), id: \.element.id) { index, lan in
-                    LabeledRow(
-                        label: index == 0 ? L10n.localized( "LAN address") : "",
-                        value: lan.baseUrl)
+            let hasPublic = (model.urls?.public.enabled == true) && !(model.urls?.public.baseUrl.isEmpty ?? true)
+            if !visibleLANs.isEmpty || hasPublic {
+                Divider()
+                ForEach(visibleLANs) { lan in
+                    CopyableRow(
+                        label: model.isVPN(lan.baseUrl) ? L10n.tr("endpoint.virtualLan") : L10n.localized("LAN address"),
+                        value: lan.baseUrl
+                    )
+                }
+                if let pub = model.urls?.public, pub.enabled, !pub.baseUrl.isEmpty {
+                    CopyableRow(label: L10n.localized("Public URL"), value: pub.baseUrl)
                 }
             }
+
             if case .failed(let reason) = backend.processState {
                 Text(reason).font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -342,74 +420,46 @@ private struct ServerRemoteCard: View {
             if let next = backend.nextRestartInfo {
                 Text(next).font(.caption).foregroundStyle(.secondary)
             }
-
-            Divider()
-
-            // ── Remote (public / tunnel) — optional ──
-            HStack {
-                Text("Remote").font(.subheadline).fontWeight(.semibold)
-                Spacer()
-                Button { tunnel.refreshDiscovery() } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                }.buttonStyle(.borderless).help("Re-check cloudflared/config")
-            }
-
-            if hasPublic || tunnel.installed {
-                HStack(spacing: 10) {
-                    tunnelStatusChip
-                    Spacer()
-                }
-                if !tunnel.publicURL.isEmpty {
-                    CopyableRow(label: "Public URL", value: tunnel.publicURL)
-                }
-                if let err = tunnel.lastError {
-                    Text(err).font(.caption).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let delay = tunnel.retryDelay {
-                    Text(String(format: L10n.tr("tunnel.retry"), Int(delay)))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 12) {
-                    Button { tunnel.start() } label: { Label("Start", systemImage: "play.fill") }
-                        .disabled(!tunnel.installed || !tunnel.configFound || tunnel.isProcessAlive || tunnel.state == .runningExternally)
-                    Button { tunnel.stop() } label: { Label("Stop", systemImage: "stop.fill") }
-                        .disabled(!tunnel.isProcessAlive && tunnel.retryDelay == nil)
-                    Button { tunnel.restart() } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                        .disabled(!tunnel.installed || !tunnel.configFound)
-                    Spacer()
-                }
-                // C27: Public URL config + validation is the single source of
-                // truth under Connections → Public — not duplicated here.
-                Toggle("Start tunnel with the server", isOn: $tunnel.startWithServer)
-                    .font(.caption)
-                Toggle("Stop tunnel when the server stops", isOn: $tunnel.stopWithServer)
-                    .font(.caption)
-            } else {
-                // No public endpoint and no tunnel — remote access is simply off.
-                // LAN/pairing continues to work without it.
-                Text("Not set up. LAN pairing works without it. Add a tunnel under Connections for remote access.")
-                    .font(.caption).foregroundStyle(.secondary)
+            if let syncErr = model.syncDiagnostics?.lastSyncError, !syncErr.isEmpty {
+                Text(syncErr).font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+}
 
-    private var tunnelStatusChip: some View {
-        let (color, label): (Color, String) = {
-            switch tunnel.state {
-            case .stopped: return (.secondary, L10n.localized( "Stopped"))
-            case .starting: return (.orange, L10n.localized( "Starting…"))
-            case .running: return (.green, L10n.localized( "Running"))
-            case .failed: return (.red, L10n.localized( "Failed"))
-            case .runningExternally: return (.blue, L10n.localized( "Running externally"))
-            case .unknown: return (.secondary, L10n.localized( "Unknown"))
-            }
-        }()
-        return HStack(spacing: 8) {
-            Circle().fill(color).frame(width: 10, height: 10)
-            Text(label).font(.headline)
+// MARK: - Dashboard: Message Statistics card
+
+private struct DailyBarPoint: Identifiable {
+    let date: String
+    let label: String
+    let series: String
+    let count: Int
+    var id: String { "\(date)|\(series)" }
+}
+
+private struct MessageStatsCard: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var contacts: ContactsStore
+    @AppStorage("dashboard.statsShowIncoming") private var showIncoming = true
+    @AppStorage("dashboard.statsShowOutgoing") private var showOutgoing = true
+    @State private var hoveredDate: String?
+    @State private var pinnedDate: String?
+
+    private var activeDate: String? { hoveredDate ?? pinnedDate }
+
+    private var metaLine: String? {
+        var parts: [String] = []
+        if let s = model.status {
+            parts.append(String(format: L10n.tr("dashboard.uptime"), uptime(s.uptimeSeconds)))
         }
+        if let ms = model.syncDiagnostics?.lastCompletedAt, ms > 0 {
+            let d = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+            let f = DateFormatter()
+            f.dateFormat = "HH:mm:ss"
+            parts.append(String(format: L10n.tr("dashboard.lastSync"), f.string(from: d)))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func uptime(_ seconds: Int64) -> String {
@@ -417,23 +467,514 @@ private struct ServerRemoteCard: View {
         if seconds < 3600 { return "\(seconds / 60)m" }
         return "\(seconds / 3600)h \((seconds % 3600) / 60)m"
     }
+
+    private func toggleIncoming() {
+        if showIncoming && !showOutgoing {
+            showOutgoing = true
+        } else {
+            showIncoming.toggle()
+            if !showIncoming && !showOutgoing { showOutgoing = true }
+        }
+    }
+
+    private func toggleOutgoing() {
+        if showOutgoing && !showIncoming {
+            showIncoming = true
+        } else {
+            showOutgoing.toggle()
+            if !showIncoming && !showOutgoing { showIncoming = true }
+        }
+    }
+
+    var body: some View {
+        SectionCard(title: "") {
+            HStack(spacing: 10) {
+                Text(L10n.tr("stats.title"))
+                    .font(.title3).fontWeight(.semibold)
+                if let meta = metaLine {
+                    Text(meta)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { model.statsDays },
+                    set: {
+                        hoveredDate = nil
+                        pinnedDate = nil
+                        model.setStatsDays($0)
+                    }
+                )) {
+                    Text(L10n.tr("stats.range.7d")).tag(7)
+                    Text(L10n.tr("stats.range.30d")).tag(30)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 150)
+                .disabled(!model.reachable)
+            }
+
+            if !model.reachable {
+                Text(L10n.tr("stats.offline"))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if model.statsUnsupported {
+                Text(L10n.tr("stats.unsupported"))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let stats = model.stats {
+                HStack(spacing: 0) {
+                    StatSummaryCell(
+                        title: L10n.tr("stats.today"),
+                        value: "\(stats.todayCount)",
+                        subtitle: nil,
+                        leadingPadding: 0
+                    )
+                    Divider().frame(height: 34)
+                    StatSummaryCell(
+                        title: String(format: L10n.tr("stats.totalDays"), stats.days),
+                        value: "\(stats.periodTotal)",
+                        subtitle: String(format: L10n.tr("stats.inOut"), stats.incomingCount, stats.outgoingCount),
+                        leadingPadding: 14
+                    )
+                    Divider().frame(height: 34)
+                    StatSummaryCell(
+                        title: L10n.tr("stats.activeChats"),
+                        value: "\(stats.activeChats)",
+                        subtitle: nil,
+                        leadingPadding: 14
+                    )
+                }
+                .padding(.vertical, 4)
+
+                Divider()
+
+                HStack(alignment: .top, spacing: 20) {
+                    dailyChartColumn(stats)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Divider()
+                    topContactsColumn(stats)
+                        .frame(minWidth: 230, idealWidth: 270, maxWidth: 300, alignment: .leading)
+                }
+                .padding(.top, 2)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(L10n.tr("stats.loading"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dailyChartColumn(_ stats: ServerStatsResponse) -> some View {
+        let incomingLabel = L10n.tr("stats.incoming")
+        let outgoingLabel = L10n.tr("stats.outgoing")
+        let points = buildChartPoints(stats.daily, incomingLabel: incomingLabel, outgoingLabel: outgoingLabel)
+        let visibleTicks = Set(xAxisLabels(for: stats.daily))
+        let activeDay = activeDate.flatMap { date in stats.daily.first { $0.date == date } }
+        let barRatio = stats.days <= 7 ? 0.46 : 0.68
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(L10n.tr("stats.dailyVolume"))
+                    .font(.subheadline).fontWeight(.semibold)
+                Spacer()
+                SeriesFilterPill(
+                    label: incomingLabel,
+                    color: .blue,
+                    active: showIncoming,
+                    action: toggleIncoming
+                )
+                SeriesFilterPill(
+                    label: outgoingLabel,
+                    color: .green,
+                    active: showOutgoing,
+                    action: toggleOutgoing
+                )
+            }
+
+            if stats.periodTotal == 0 {
+                Text(L10n.tr("stats.empty"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 164, alignment: .center)
+            } else {
+                Chart {
+                    ForEach(points) { point in
+                        let isDimmed = activeDate != nil && activeDate != point.date
+                        BarMark(
+                            x: .value("Date", point.label),
+                            y: .value("Count", point.count),
+                            width: .ratio(barRatio)
+                        )
+                        .foregroundStyle(by: .value("Direction", point.series))
+                        .opacity(isDimmed ? 0.38 : 0.92)
+                        .cornerRadius(2)
+                    }
+                }
+                .chartForegroundStyleScale([
+                    incomingLabel: Color.blue,
+                    outgoingLabel: Color.green,
+                ])
+                .chartLegend(.hidden)
+                .chartXAxis {
+                    AxisMarks { value in
+                        if let label = value.as(String.self), visibleTicks.contains(label) {
+                            AxisValueLabel {
+                                Text(label)
+                                    .font(.caption2.monospacedDigit())
+                                    .fixedSize()
+                            }
+                        }
+                    }
+                }
+                .id(stats.days)
+                .chartYAxis {
+                    AxisMarks(position: .leading) { _ in
+                        AxisGridLine()
+                        AxisValueLabel()
+                            .font(.caption2)
+                    }
+                }
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        let plotRect = geo[proxy.plotAreaFrame]
+                        let count = stats.daily.count
+
+                        ZStack(alignment: .topLeading) {
+                            if let activeDay,
+                               let idx = stats.daily.firstIndex(where: { $0.date == activeDay.date }),
+                               count > 0, plotRect.width > 0 {
+                                let colWidth = plotRect.width / CGFloat(count)
+                                let anchorX = plotRect.origin.x + (CGFloat(idx) + 0.5) * colWidth
+
+                                Path { path in
+                                    path.move(to: CGPoint(x: anchorX, y: plotRect.minY))
+                                    path.addLine(to: CGPoint(x: anchorX, y: plotRect.maxY))
+                                }
+                                .stroke(
+                                    Color.primary.opacity(0.22),
+                                    style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+                                )
+                                .allowsHitTesting(false)
+
+                                let tooltipWidth: CGFloat = (showIncoming && showOutgoing) ? 148 : 116
+                                let clampedCenterX = min(
+                                    max(anchorX, tooltipWidth / 2 + 4),
+                                    max(tooltipWidth / 2 + 4, geo.size.width - tooltipWidth / 2 - 4)
+                                )
+                                ChartTooltipBubble(
+                                    dateLabel: shortDateLabel(activeDay.date),
+                                    incoming: activeDay.incoming,
+                                    outgoing: activeDay.outgoing,
+                                    showIncoming: showIncoming,
+                                    showOutgoing: showOutgoing
+                                )
+                                .frame(width: tooltipWidth)
+                                .position(x: clampedCenterX, y: max(24, plotRect.minY + 20))
+                                .allowsHitTesting(false)
+                            }
+
+                            Rectangle()
+                                .fill(.clear)
+                                .contentShape(Rectangle())
+                                .onContinuousHover(coordinateSpace: .local) { phase in
+                                    switch phase {
+                                    case .active(let location):
+                                        let relX = location.x - plotRect.origin.x
+                                        if count > 0, plotRect.width > 0,
+                                           relX >= 0, relX <= plotRect.width,
+                                           location.y >= plotRect.minY, location.y <= plotRect.maxY + 24 {
+                                            let index = min(
+                                                max(0, Int((relX / plotRect.width) * CGFloat(count))),
+                                                count - 1
+                                            )
+                                            hoveredDate = stats.daily[index].date
+                                        } else {
+                                            hoveredDate = nil
+                                        }
+                                    case .ended:
+                                        hoveredDate = nil
+                                    }
+                                }
+                                .gesture(
+                                    SpatialTapGesture(coordinateSpace: .local)
+                                        .onEnded { value in
+                                            let relX = value.location.x - plotRect.origin.x
+                                            if count > 0, plotRect.width > 0,
+                                               relX >= 0, relX <= plotRect.width {
+                                                let index = min(
+                                                    max(0, Int((relX / plotRect.width) * CGFloat(count))),
+                                                    count - 1
+                                                )
+                                                let picked = stats.daily[index].date
+                                                pinnedDate = (pinnedDate == picked) ? nil : picked
+                                            } else {
+                                                pinnedDate = nil
+                                            }
+                                        }
+                                )
+                        }
+                    }
+                }
+                .frame(height: 164)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func topContactsColumn(_ stats: ServerStatsResponse) -> some View {
+        let maxCount = max(1, stats.topContacts.map(\.messageCount).max() ?? 1)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.tr("stats.topContacts"))
+                .font(.subheadline).fontWeight(.semibold)
+
+            if stats.topContacts.isEmpty {
+                Text(L10n.tr("stats.empty"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 164, alignment: .center)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(stats.topContacts.enumerated()), id: \.element.id) { idx, item in
+                        let name = resolvedContactTitle(item)
+                        let ratio = max(0.03, Double(item.messageCount) / Double(maxCount))
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text("\(idx + 1)")
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(idx == 0 ? Color.accentColor : Color.secondary)
+                                    .frame(width: 14, alignment: .leading)
+                                if item.isGroup {
+                                    Image(systemName: "person.2.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(name)
+                                    .font(.callout)
+                                    .fontWeight(idx == 0 ? .semibold : .regular)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 6)
+                                Text(String(format: L10n.tr("stats.countUnit"), item.messageCount))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(idx == 0 ? Color.primary : Color.secondary)
+                            }
+                            GeometryReader { barGeo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(idx == 0 ? Color.accentColor : Color.accentColor.opacity(0.45))
+                                        .frame(width: max(6, barGeo.size.width * ratio))
+                                }
+                            }
+                            .frame(height: 5)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func resolvedContactTitle(_ item: TopContactStat) -> String {
+        if !item.displayName.isEmpty {
+            return item.displayName
+        }
+        if !item.identifier.isEmpty, let resolved = contacts.displayName(forHandle: item.identifier) {
+            return resolved
+        }
+        return item.identifier.isEmpty ? item.chatGuid : item.identifier
+    }
+
+    private func shortDateLabel(_ yyyyMMdd: String) -> String {
+        let parts = yyyyMMdd.split(separator: "-")
+        guard parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) else { return yyyyMMdd }
+        return "\(m)/\(d)"
+    }
+
+    private func buildChartPoints(_ daily: [DailyMessageStat], incomingLabel: String, outgoingLabel: String) -> [DailyBarPoint] {
+        var result: [DailyBarPoint] = []
+        result.reserveCapacity(daily.count * 2)
+        for day in daily {
+            let label = shortDateLabel(day.date)
+            if showIncoming {
+                result.append(DailyBarPoint(date: day.date, label: label, series: incomingLabel, count: day.incoming))
+            }
+            if showOutgoing {
+                result.append(DailyBarPoint(date: day.date, label: label, series: outgoingLabel, count: day.outgoing))
+            }
+        }
+        return result
+    }
+
+    private func xAxisLabels(for daily: [DailyMessageStat]) -> [String] {
+        let all = daily.map { shortDateLabel($0.date) }
+        guard all.count > 10 else { return all }
+        let step = max(1, (all.count - 1) / 5)
+        var indices: [Int] = []
+        var i = 0
+        while i < all.count {
+            indices.append(i)
+            i += step
+        }
+        let last = all.count - 1
+        if let prev = indices.last, prev != last {
+            if last - prev < max(2, step / 2) {
+                indices[indices.count - 1] = last
+            } else {
+                indices.append(last)
+            }
+        }
+        return indices.map { all[$0] }
+    }
+}
+
+private struct SeriesFilterPill: View {
+    let label: String
+    let color: Color
+    let active: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(active ? color : Color.secondary.opacity(0.4))
+                    .frame(width: 7, height: 7)
+                Text(label)
+                    .font(.caption2)
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(active ? color.opacity(0.14) : Color.secondary.opacity(0.08))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ChartTooltipBubble: View {
+    let dateLabel: String
+    let incoming: Int
+    let outgoing: Int
+    let showIncoming: Bool
+    let showOutgoing: Bool
+
+    private var visibleTotal: Int {
+        (showIncoming ? incoming : 0) + (showOutgoing ? outgoing : 0)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(dateLabel)
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                Spacer(minLength: 4)
+                Text(String(format: L10n.tr("stats.tooltipTotal"), visibleTotal))
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                if showIncoming {
+                    HStack(spacing: 3) {
+                        Circle().fill(Color.blue).frame(width: 6, height: 6)
+                        Text("\(L10n.tr("stats.incoming")) \(incoming)")
+                            .font(.caption2)
+                            .monospacedDigit()
+                    }
+                }
+                if showOutgoing {
+                    HStack(spacing: 3) {
+                        Circle().fill(Color.green).frame(width: 6, height: 6)
+                        Text("\(L10n.tr("stats.outgoing")) \(outgoing)")
+                            .font(.caption2)
+                            .monospacedDigit()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
+    }
+}
+
+private struct StatSummaryCell: View {
+    let title: String
+    let value: String
+    let subtitle: String?
+    var leadingPadding: CGFloat = 10
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(value)
+                    .font(.title2.weight(.semibold))
+                    .monospacedDigit()
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, leadingPadding)
+        .padding(.trailing, 10)
+    }
 }
 
 // MARK: - Dashboard: Devices card
 
 private struct DashboardDevicesCard: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var nav: NavState
+    @State private var renamingDevice: DeviceInfo?
+
+    private var onlineCount: Int {
+        model.devices.filter(\.isConnected).count
+    }
 
     var body: some View {
-        SectionCard(title: L10n.localized( "Paired Devices (\(model.devices.count))")) {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text(String(format: L10n.tr("devices.titleCount"), model.devices.count))
+                    .font(.title3).fontWeight(.semibold)
+                if onlineCount > 0 {
+                    Text("· \(String(format: L10n.tr("devices.onlineCount"), onlineCount))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    nav.selection = .connections
+                } label: {
+                    Label(L10n.tr("devices.add"), systemImage: "plus")
+                }
+                .controlSize(.small)
+            }
+
             if model.devices.isEmpty {
                 if model.activeConnections.isEmpty {
-                    Text("No devices have registered with the server yet.")
+                    Text(L10n.tr("devices.empty"))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Connected sessions")
-                        .font(.caption).foregroundStyle(.secondary)
                     ForEach(Array(model.activeConnections.enumerated()), id: \.element.id) { index, connection in
                         ActiveConnectionRow(connection: connection)
                         if index < model.activeConnections.count - 1 {
@@ -442,16 +983,62 @@ private struct DashboardDevicesCard: View {
                     }
                 }
             } else {
-                Text("\(model.activeConnections.count) active connection\(model.activeConnections.count == 1 ? "" : "s")")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(model.devices.enumerated()), id: \.element.id) { index, device in
-                    DeviceCardRow(device: device)
+                    DeviceCardRow(device: device, onRename: { renamingDevice = device })
                     if index < model.devices.count - 1 {
                         Divider()
                     }
                 }
             }
+        }
+        .sheet(item: $renamingDevice) { device in
+            RenameDeviceSheet(device: device)
+                .environmentObject(model)
+        }
+    }
+}
+
+private struct RenameDeviceSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let device: DeviceInfo
+    @State private var draftName: String
+    @State private var saving = false
+
+    init(device: DeviceInfo) {
+        self.device = device
+        _draftName = State(initialValue: device.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L10n.tr("devices.rename.title"))
+                .font(.headline)
+            TextField(L10n.tr("devices.rename.placeholder"), text: $draftName)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { save() }
+            Text(L10n.tr("devices.rename.hint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(L10n.tr("devices.rename.cancel")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(L10n.tr("devices.rename.save")) { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+    }
+
+    private func save() {
+        saving = true
+        Task {
+            let ok = await model.renameDevice(deviceID: device.id, name: draftName)
+            saving = false
+            if ok { dismiss() }
         }
     }
 }
@@ -488,23 +1075,40 @@ private struct ActiveConnectionRow: View {
     }
 }
 
-// MARK: - Shared device card (C21u)
+// MARK: - Shared device card
 
-/// One paired-device card: "{name} - micaGO {version}" main line, a
-/// "mode: …, push: …" secondary line, and a right column with connection state
-/// + last-connected time. The top-right edit menu exposes Remove for stale
-/// devices. No private data is shown.
+/// One paired-device row: platform icon + device name on line 1, version + push
+/// on line 2, connection state on the right, and Rename / Revoke in the menu.
 private struct DeviceCardRow: View {
     @EnvironmentObject var model: AppModel
     let device: DeviceInfo
+    let onRename: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
+            Group {
+                if let asset = device.platformAssetName {
+                    Image(asset)
+                        .renderingMode(.original)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: device.platformSymbol)
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 24, height: 24, alignment: .center)
+
             VStack(alignment: .leading, spacing: 3) {
-                Text(device.displayTitle).fontWeight(.medium)
-                Text("mode: \(device.modeLabel), push: \(device.pushLabel), background: \(device.backgroundLabel)")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(device.name).fontWeight(.medium)
+                if !device.compactMetaLine.isEmpty {
+                    Text(device.compactMetaLine)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
@@ -517,12 +1121,20 @@ private struct DeviceCardRow: View {
                         .font(.caption)
                         .foregroundStyle(device.isConnected ? Color.green : Color.secondary)
                 }
-                Text("last: \(device.lastConnectedLabel)")
+                Text(device.lastConnectedLabel)
                     .font(.caption2).foregroundStyle(.secondary)
             }
             Menu {
-                Button("Revoke Device Access", role: .destructive) {
+                Button {
+                    onRename()
+                } label: {
+                    Label(L10n.tr("devices.rename"), systemImage: "pencil")
+                }
+                Divider()
+                Button(role: .destructive) {
                     Task { await model.deleteDevice(deviceID: device.id) }
+                } label: {
+                    Label(L10n.tr("devices.revoke"), systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -536,22 +1148,83 @@ private struct DeviceCardRow: View {
 
 // MARK: - Tutorials
 
+private struct TutorialEntry {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let path: String
+    let localized: Bool
+}
+
 private struct TutorialsPage: View {
     /// The published repo. Guides open on GitHub in the user's browser.
     private static let repoBase = "https://github.com/cinmou/MicaGo/blob/main"
 
     /// Localized guides ship as `name.zh-Hans.md` / `name.zh-Hant.md` beside the
-    /// English `name.md`; English-only guides ignore the suffix.
-    private static let entries: [(title: String, subtitle: String, path: String, localized: Bool)] = [
-        (L10n.localized( "Getting Started"), L10n.localized( "First setup, permissions, and your first connection."), "docs/getting-started", true),
-        (L10n.localized( "Documentation"), L10n.localized( "All user guides in one place."), "docs/index", true),
-        (L10n.localized( "Android Client"), L10n.localized( "Pair the Android app with a QR code."), "docs/android-client-connection", false),
-        (L10n.localized( "Remote Access"), L10n.localized( "Reach your Mac from anywhere through your own tunnel."), "docs/remote-access-cloudflare", false),
-        (L10n.localized( "Notifications"), L10n.localized( "Set up push notifications and fix common problems."), "docs/notifications-setup", false),
-    ]
+    /// English `name.md`; English/Chinese-only guides ignore the suffix.
+    private var entries: [TutorialEntry] {
+        [
+            TutorialEntry(
+                icon: "play.circle",
+                title: L10n.tr("tutorials.gettingStarted.title"),
+                subtitle: L10n.tr("tutorials.gettingStarted.subtitle"),
+                path: "docs/getting-started",
+                localized: true
+            ),
+            TutorialEntry(
+                icon: "qrcode",
+                title: L10n.tr("tutorials.clientConnection.title"),
+                subtitle: L10n.tr("tutorials.clientConnection.subtitle"),
+                path: "docs/android-client-connection",
+                localized: false
+            ),
+            TutorialEntry(
+                icon: "globe",
+                title: L10n.tr("tutorials.webUi.title"),
+                subtitle: L10n.tr("tutorials.webUi.subtitle"),
+                path: "docs/web-ui-cli",
+                localized: false
+            ),
+            TutorialEntry(
+                icon: "network",
+                title: L10n.tr("tutorials.remoteAccess.title"),
+                subtitle: L10n.tr("tutorials.remoteAccess.subtitle"),
+                path: "docs/remote-access-cloudflare",
+                localized: false
+            ),
+            TutorialEntry(
+                icon: "bell.badge",
+                title: L10n.tr("tutorials.notifications.title"),
+                subtitle: L10n.tr("tutorials.notifications.subtitle"),
+                path: "docs/features/notifications",
+                localized: false
+            ),
+            TutorialEntry(
+                icon: "flame",
+                title: L10n.tr("tutorials.firebase.title"),
+                subtitle: L10n.tr("tutorials.firebase.subtitle"),
+                path: "docs/setup/firebase/README",
+                localized: false
+            ),
+            TutorialEntry(
+                icon: "wrench.and.screwdriver",
+                title: L10n.tr("tutorials.pushTroubleshooting.title"),
+                subtitle: L10n.tr("tutorials.pushTroubleshooting.subtitle"),
+                path: "docs/setup/firebase/troubleshooting",
+                localized: false
+            ),
+            TutorialEntry(
+                icon: "book.closed",
+                title: L10n.tr("tutorials.documentation.title"),
+                subtitle: L10n.tr("tutorials.documentation.subtitle"),
+                path: "docs/index",
+                localized: true
+            ),
+        ]
+    }
 
     /// The `.md` filename suffix that matches the user's preferred language, so a
-    /// localized guide opens in that language (English guides pass `localized:false`).
+    /// localized guide opens in that language (single-language guides pass `localized: false`).
     private var docSuffix: String {
         let lang = L10n.languageIdentifier.lowercased()
         if lang.hasPrefix("zh-hant") || lang.hasPrefix("zh-tw") || lang.hasPrefix("zh-hk") {
@@ -562,22 +1235,22 @@ private struct TutorialsPage: View {
         return ""
     }
 
-    private func url(for entry: (title: String, subtitle: String, path: String, localized: Bool)) -> URL? {
+    private func url(for entry: TutorialEntry) -> URL? {
         let suffix = entry.localized ? docSuffix : ""
         return URL(string: "\(Self.repoBase)/\(entry.path)\(suffix).md")
     }
 
     var body: some View {
-        SectionCard(title: "Tutorials") {
-            Text("User guides on GitHub open in your browser.")
-                .foregroundStyle(.secondary)
-            Divider()
-            ForEach(Self.entries, id: \.title) { entry in
+        let items = entries
+        SectionCard(title: L10n.tr("sidebar.tutorials")) {
+            ForEach(Array(items.enumerated()), id: \.element.path) { index, entry in
                 Button {
                     if let url = url(for: entry) { NSWorkspace.shared.open(url) }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "book.closed").foregroundStyle(.secondary)
+                        Image(systemName: entry.icon)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(entry.title).fontWeight(.medium)
                             Text(entry.subtitle).font(.caption).foregroundStyle(.secondary)
@@ -589,11 +1262,10 @@ private struct TutorialsPage: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, 4)
-                Divider()
+                if index < items.count - 1 {
+                    Divider()
+                }
             }
-            Text("Source: github.com/cinmou/MicaGo")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -618,13 +1290,14 @@ private struct AboutPage: View {
 
         SectionCard(title: "About") {
             AboutInfoButton(
-                icon: "sparkles",
+                icon: "fleuron",
                 title: "Version",
                 value: companionVersionLabel
             )
             Divider()
             AboutInfoButton(
-                icon: "chevron.left.forwardslash.chevron.right",
+                icon: "github",
+                customSymbol: true,
                 title: "Open Source",
                 value: "GitHub",
                 accessoryIcon: "arrow.up.right.square"
@@ -641,18 +1314,6 @@ private struct AboutPage: View {
                 updates.checkForUpdates()
             }
             .disabled(!updates.canCheckForUpdates)
-        }
-
-        SectionCard(title: "Updates") {
-            Toggle("Automatically check for updates", isOn: $updates.automaticallyChecksForUpdates)
-            Toggle("Automatically download updates", isOn: $updates.automaticallyDownloadsUpdates)
-                .disabled(!updates.automaticallyChecksForUpdates)
-            Text("Updates are verified before installation. Installing an update briefly restarts micaGO Companion and its managed backend.")
-                .font(.caption).foregroundStyle(.secondary)
-            if !BackendController.shared.userBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("A custom backend path is selected. That external backend is updated separately from micaGO Companion.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
         }
 
         Text(verbatim: "made with ♥️ for everyone")
@@ -673,32 +1334,46 @@ private struct AboutPage: View {
 }
 
 private struct ClickableAppIcon: View {
-    @State private var rotation = 0.0
-    @State private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var pressLocation: CGPoint?
+
+    private let cardSize: CGFloat = 104
 
     var body: some View {
-        Image(nsImage: NSApp.applicationIconImage)
-            .resizable()
-            .interpolation(.high)
-            .frame(width: 104, height: 104)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .shadow(color: .accentColor.opacity(pressed ? 0.28 : 0.16), radius: pressed ? 22 : 14, y: pressed ? 12 : 8)
-            .rotation3DEffect(.degrees(rotation), axis: (x: 0.2, y: 1, z: 0))
-            .scaleEffect(pressed ? 1.04 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.68), value: rotation)
-            .animation(.spring(response: 0.18, dampingFraction: 0.72), value: pressed)
-            .onTapGesture {
-                pressed = true
-                rotation += 360
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                    pressed = false
-                }
-            }
+        GeometryReader { proxy in
+            let size = proxy.size
+            let location = pressLocation ?? CGPoint(x: size.width / 2, y: size.height / 2)
+            let x = reduceMotion ? 0 : min(1, max(-1, location.x / size.width * 2 - 1))
+            let y = reduceMotion ? 0 : min(1, max(-1, location.y / size.height * 2 - 1))
+
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size.width, height: size.height)
+                .clipShape(RoundedRectangle(cornerRadius: cardSize * 0.22, style: .continuous))
+                .rotation3DEffect(.degrees(-y * 7), axis: (x: 1, y: 0, z: 0))
+                .rotation3DEffect(.degrees(x * 7), axis: (x: 0, y: 1, z: 0))
+                .scaleEffect(pressLocation == nil ? 1 : 0.96)
+                .animation(
+                    reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.24, dampingFraction: 0.78),
+                    value: pressLocation != nil
+                )
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .updating($pressLocation) { value, location, _ in
+                            location = value.location
+                        }
+                )
+                .accessibilityHidden(true)
+        }
+        .frame(width: cardSize, height: cardSize)
     }
 }
 
 private struct AboutInfoButton: View {
     let icon: String
+    var customSymbol: Bool = false
     let title: String
     let value: String
     var accessoryIcon = "chevron.right"
@@ -717,9 +1392,15 @@ private struct AboutInfoButton: View {
 
     private var row: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .frame(width: 24)
-                .foregroundStyle(.secondary)
+            Group {
+                if customSymbol {
+                    Image(icon)
+                } else {
+                    Image(systemName: icon)
+                }
+            }
+            .frame(width: 24)
+            .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(LocalizedStringKey(title)).fontWeight(.medium)
                 Text(LocalizedStringKey(value)).font(.caption).foregroundStyle(.secondary)
@@ -736,7 +1417,7 @@ private struct AboutInfoButton: View {
 }
 
 
-private struct CapabilitiesCard: View {
+struct CapabilitiesCard: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
@@ -762,12 +1443,19 @@ private struct CapabilityRow: View {
     let on: Bool
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: on ? "checkmark.circle.fill" : "minus.circle")
-                .foregroundStyle(on ? Color.green : Color.secondary)
             Text(LocalizedStringKey(label))
+                .foregroundStyle(.secondary)
             Spacer()
-            Text(on ? L10n.localized( "available") : L10n.localized( "unavailable")).font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(on ? Color.green : Color.secondary)
+                    .frame(width: 7, height: 7)
+                Text(on ? L10n.localized("available") : L10n.localized("unavailable"))
+                    .font(.callout)
+                    .foregroundStyle(on ? Color.primary : Color.secondary)
+            }
         }
+        .padding(.vertical, 1)
     }
 }
 
@@ -897,50 +1585,290 @@ private struct HelperUIState {
 // MARK: - Connections page
 
 private struct ConnectionsPage: View {
+    @State private var tailscale = Tailscale.installed()
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var backend: BackendController
 
     var body: some View {
+        CreateConnectionCard()
         ConnectionEndpointsSection()
-        // C18: the server bind address is a connection concern; it moved here
-        // from the dissolved Server page.
+        WebUICard()
+        CloudflareTunnelCard()
+        if let cli = tailscale { TailscalePanel(cli: cli) }
         ServerBindAddressCard()
-            .onAppear { Task { await model.refresh() } }
+            .task {
+                await model.refresh()
+                if model.urls?.public.enabled == true, !model.publicBusy {
+                    await model.validatePublicURL()
+                }
+            }
             .onChange(of: backend.processState) { _ in
                 Task { await model.refresh() }
             }
     }
 }
 
-private struct RuntimeCard: View {
-    @EnvironmentObject var runtime: RuntimeMonitor
+private struct CloudflareTunnelCard: View {
+    @EnvironmentObject var tunnel: TunnelController
+    @EnvironmentObject var model: AppModel
 
     var body: some View {
-        SectionCard(title: "Runtime") {
-            HStack(spacing: 8) {
-                StatusDot(on: runtime.messagesRunning)
-                Text("Messages.app")
-                Text(runtime.messagesRunning ? L10n.localized( "running") : L10n.localized( "not running"))
-                    .font(.caption)
-                    .foregroundStyle(runtime.messagesRunning ? Color.secondary : Color.orange)
+        SectionCard(title: "") {
+            HStack {
+                Text("Cloudflare Tunnel")
+                    .font(.title3).fontWeight(.semibold)
+                if tunnel.installed {
+                    tunnelStatusChip
+                }
                 Spacer()
-                if !runtime.messagesRunning {
-                    Button("Open Messages") { runtime.openMessages() }
+                Button { tunnel.refreshDiscovery() } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.borderless)
+                .help("Re-check cloudflared/config")
+            }
+
+            if tunnel.installed {
+                if !tunnel.publicURL.isEmpty && tunnel.publicURL != model.urls?.public.baseUrl {
+                    CopyableRow(label: "Tunnel", value: tunnel.publicURL)
+                }
+                if let err = tunnel.lastError {
+                    Text(err).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let delay = tunnel.retryDelay {
+                    Text(String(format: L10n.tr("tunnel.retry"), Int(delay)))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 10) {
+                    Button { tunnel.start() } label: { Label("Start", systemImage: "play.fill") }
+                        .disabled(!tunnel.installed || !tunnel.configFound || tunnel.isProcessAlive || tunnel.state == .runningExternally)
+                    Button { tunnel.stop() } label: { Label("Stop", systemImage: "stop.fill") }
+                        .disabled(!tunnel.isProcessAlive && tunnel.retryDelay == nil)
+                    Button { tunnel.restart() } label: { Label("Restart", systemImage: "arrow.clockwise") }
+                        .disabled(!tunnel.installed || !tunnel.configFound)
+                    Spacer()
+                }
+                HStack(spacing: 16) {
+                    Toggle("Start tunnel with the server", isOn: $tunnel.startWithServer)
+                        .font(.caption)
+                    Toggle("Stop tunnel when the server stops", isOn: $tunnel.stopWithServer)
+                        .font(.caption)
+                }
+                Divider()
+            }
+
+            PublicURLEditor()
+        }
+    }
+
+    private var tunnelStatusChip: some View {
+        let (color, label): (Color, String) = {
+            switch tunnel.state {
+            case .stopped: return (.secondary, L10n.localized("Stopped"))
+            case .starting: return (.orange, L10n.localized("Starting…"))
+            case .running: return (.green, L10n.localized("Running"))
+            case .failed: return (.red, L10n.localized("Failed"))
+            case .runningExternally: return (.blue, L10n.localized("Running externally"))
+            case .unknown: return (.secondary, L10n.localized("Unknown"))
+            }
+        }()
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.leading, 6)
+    }
+}
+
+private struct WebUICard: View {
+    @EnvironmentObject var model: AppModel
+    @State private var passwordInput = ""
+    @State private var editingPassword = false
+    @State private var selectedURL = ""
+
+    private struct WebAddressOption: Identifiable, Hashable {
+        let label: String
+        let url: String
+        var id: String { url }
+    }
+
+    private var addressOptions: [WebAddressOption] {
+        var list: [WebAddressOption] = []
+        var seen = Set<String>()
+        func add(_ tagKey: String, _ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return }
+            list.append(WebAddressOption(label: "\(L10n.tr(tagKey)) · \(trimmed)", url: trimmed))
+        }
+
+        if let pub = model.urls?.public, pub.enabled, !pub.baseUrl.isEmpty {
+            add("webui.addr.public", pub.baseUrl)
+        }
+        let lanEndpoints = (model.urls?.lan ?? []).filter { !model.hiddenLANBaseURLs.contains($0.baseUrl) }
+        for ep in lanEndpoints where model.isVPN(ep.baseUrl) {
+            add("webui.addr.vpn", ep.baseUrl)
+        }
+        for ep in lanEndpoints where !model.isVPN(ep.baseUrl) {
+            add("webui.addr.lan", ep.baseUrl)
+        }
+        if let local = model.baseURL?.absoluteString {
+            add("webui.addr.local", local)
+        }
+        return list
+    }
+
+    private var activeURL: String? {
+        let options = addressOptions
+        guard !options.isEmpty else { return nil }
+        if options.contains(where: { $0.url == selectedURL }) {
+            return selectedURL
+        }
+        return options.first?.url
+    }
+
+    private var config: WebUIConfig {
+        model.webUIConfig ?? WebUIConfig(enabled: false, hasPassword: false, activeSessions: 0, updatedAt: 0)
+    }
+
+    var body: some View {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text(L10n.tr("webui.title"))
+                    .font(.title3).fontWeight(.semibold)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(config.enabled ? Color.green : Color.secondary)
+                        .frame(width: 7, height: 7)
+                    Text(config.enabled ? L10n.tr("webui.enabled") : L10n.tr("webui.disabled"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if model.webUIBusy {
+                    ProgressView().controlSize(.small)
+                }
+                Toggle("", isOn: Binding(
+                    get: { config.enabled },
+                    set: { wantEnabled in
+                        if wantEnabled && !config.hasPassword {
+                            editingPassword = true
+                            model.webUIError = L10n.tr("webui.needPassword")
+                            return
+                        }
+                        Task { await model.setWebUIEnabled(wantEnabled) }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!model.reachable || model.webUIBusy)
+            }
+
+            if config.enabled, let urlStr = activeURL {
+                let options = addressOptions
+                HStack(spacing: 8) {
+                    Text(L10n.tr("webui.url"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if options.count > 1 {
+                        Picker("", selection: Binding(
+                            get: { activeURL ?? "" },
+                            set: { selectedURL = $0 }
+                        )) {
+                            ForEach(options) { option in
+                                Text(option.label)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .tag(option.url)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(options.first?.label ?? urlStr)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                    }
+                    Button { copyToPasteboard(urlStr) } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Copy")
+                    if let url = URL(string: urlStr) {
+                        Button(L10n.tr("webui.open")) {
+                            NSWorkspace.shared.open(url)
+                        }
+                        .controlSize(.small)
+                    }
                 }
             }
-            Text("Messages.app must be running to send messages.")
-                .font(.caption2).foregroundStyle(.secondary)
 
-            Divider()
+            if !config.hasPassword || editingPassword {
+                HStack(spacing: 8) {
+                    SecureField(
+                        config.hasPassword ? L10n.tr("webui.newPasswordPlaceholder") : L10n.tr("webui.passwordPlaceholder"),
+                        text: $passwordInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .disabled(!model.reachable || model.webUIBusy)
 
-            Toggle(isOn: Binding(
-                get: { runtime.keepAwakeActive },
-                set: { runtime.setKeepAwake($0) }
-            )) {
-                Text("Keep this Mac awake while serving")
+                    Button(config.hasPassword ? L10n.tr("webui.savePassword") : L10n.tr("webui.saveAndEnable")) {
+                        let pw = passwordInput
+                        let shouldEnable: Bool? = config.hasPassword ? nil : true
+                        Task {
+                            if await model.saveWebUIPassword(pw, enable: shouldEnable) {
+                                passwordInput = ""
+                                editingPassword = false
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(!model.reachable || model.webUIBusy || passwordInput.count < 6)
+
+                    if config.hasPassword {
+                        Button(L10n.tr("webui.cancel")) {
+                            passwordInput = ""
+                            editingPassword = false
+                            model.webUIError = nil
+                        }
+                        .controlSize(.small)
+                        .disabled(model.webUIBusy)
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Text(String(format: L10n.tr("webui.sessions"), config.activeSessions))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L10n.tr("webui.changePassword")) {
+                        editingPassword = true
+                        model.webUIError = nil
+                    }
+                    .controlSize(.small)
+                    .disabled(!model.reachable || model.webUIBusy)
+
+                    if config.activeSessions > 0 {
+                        Button(L10n.tr("webui.signOutAll")) {
+                            Task { await model.revokeAllWebSessions() }
+                        }
+                        .controlSize(.small)
+                        .disabled(!model.reachable || model.webUIBusy)
+                    }
+                }
             }
-            Text("Status: \(runtime.keepAwakeActive ? L10n.localized( "active (power assertion)") : L10n.localized( "off"))")
-                .font(.caption2).foregroundStyle(.secondary)
+
+            if let err = model.webUIError, !err.isEmpty {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -953,7 +1881,7 @@ private struct RuntimeCard: View {
 /// timing / result, pending triggers, lock retries, pending/late sends, and the
 /// last emitted event. "Run sync now" + "Copy diagnostics" for debugging.
 /// Tokens and full message text are never shown.
-private struct LiveSyncMonitorCard: View {
+struct LiveSyncMonitorCard: View {
     @EnvironmentObject var model: AppModel
 
     private func t(_ ms: Int64?) -> String {
@@ -965,12 +1893,19 @@ private struct LiveSyncMonitorCard: View {
     }
 
     var body: some View {
-        SectionCard(title: "Live Sync Monitor") {
+        SectionCard(title: "") {
             let d = model.syncDiagnostics
-            HStack(spacing: 10) {
-                StatusDot(on: model.reachable)
-                Text(model.reachable ? L10n.localized( "Server running") : L10n.localized( "Server unreachable"))
-                    .font(.headline)
+            HStack(spacing: 8) {
+                Text("Live Sync Monitor")
+                    .font(.title3).fontWeight(.semibold)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(model.reachable ? Color.green : Color.secondary)
+                        .frame(width: 7, height: 7)
+                    Text(model.reachable ? L10n.localized("Server running") : L10n.localized("Server unreachable"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 if model.syncNowBusy { ProgressView().controlSize(.small) }
                 Button { Task { await model.runSyncNow() } } label: {
@@ -983,6 +1918,8 @@ private struct LiveSyncMonitorCard: View {
                 }
                 .controlSize(.small)
             }
+
+            Divider()
 
             if let d {
                 LabeledRow(label: "Last trigger", value: d.lastTriggerReason ?? "—")
@@ -1003,11 +1940,9 @@ private struct LiveSyncMonitorCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Text("No sync diagnostics yet. Start the server and trigger a sync.")
+                Text("No sync diagnostics yet.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("Diagnostics only. Tokens and message text are never shown.")
-                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 }
@@ -1028,14 +1963,9 @@ private struct BinaryPathRow: View {
                 Button("Choose…") { chooseBinary() }
                     .controlSize(.small)
             }
-            Text("Advanced. You normally don't need to change this, since micaGO uses the bundled backend.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             Text(resolvedDescription)
                 .font(.caption2).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle)
-            // C27: the stale-binary warning lives once, in the Backend Build card
-            // below — not duplicated here.
         }
         .padding(.top, 4)
     }
@@ -1085,20 +2015,12 @@ private struct ServerBindAddressCard: View {
 
     var body: some View {
         SectionCard(title: "Server Bind Address") {
-            Text("micaGO listens on your local network so devices on the same Wi‑Fi can connect. This applies to the server started by this app.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
             Picker("", selection: $mode) {
                 ForEach(BindMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .onChange(of: mode) { newMode in applyModeDefaults(newMode) }
-
-            Text(explanation)
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
                 if mode == .custom {
@@ -1153,15 +2075,6 @@ private struct ServerBindAddressCard: View {
         .onAppear(perform: loadInitial)
         .onChange(of: model.status?.address.listen ?? "") { _ in
             autoApplyDefaultLANBindIfNeeded()
-        }
-    }
-
-    private var explanation: String {
-        switch mode {
-        case .localNetwork:
-            return L10n.localized( "Devices on the same Wi‑Fi use the LAN address shown above. Recommended.")
-        case .custom:
-            return L10n.localized( "Listen on one interface address. Only use this if you know which interface to pick.")
         }
     }
 
@@ -1272,11 +2185,24 @@ private struct AdvancedPage: View {
     @AppStorage(L10n.languageKey) private var appLanguage = "system"
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var backend: BackendController
+    @EnvironmentObject var runtime: RuntimeMonitor
+    @StateObject private var updates = SparkleUpdater.shared
+
+    private var shouldShowMessageActions: Bool {
+        guard let actions = model.status?.messageActions else { return false }
+        if actions.available { return true }
+        if actions.platformSupported == false { return false }
+        if actions.state == "unsupported_selectors" { return false }
+        if let warning = actions.platformWarning, !warning.isEmpty { return false }
+        return true
+    }
 
     var body: some View {
-        // C23 cleanup: "Startup & Lifecycle" + "Launch at Login" merged into one
-        // section. General app/server lifecycle + login behavior only.
-        SectionCard(title: L10n.localized( "settings.general.title")) {
+        if fdaNeeded(backend, model) {
+            FullDiskAccessBanner()
+        }
+
+        SectionCard(title: L10n.localized("settings.general.title")) {
             Picker(L10n.tr("language.title"), selection: $appLanguage) {
                 Text(L10n.tr("language.system")).tag("system")
                 Text("English").tag("en")
@@ -1284,73 +2210,53 @@ private struct AdvancedPage: View {
                 Text("繁體中文").tag("zh-Hant")
             }
             .pickerStyle(.menu)
-            Text(L10n.tr("language.help"))
-                .font(.caption2).foregroundStyle(.secondary)
             Divider()
             LaunchAtLoginControls()
-            Toggle(L10n.localized( "settings.server.lifecycleWithApp"), isOn: $backend.manageLifecycleWithApp)
-            Toggle(L10n.localized( "settings.server.restartOnCrash"), isOn: $backend.autoRestart)
-            Toggle(L10n.localized( "settings.app.launchHidden"), isOn: $backend.launchHidden)
-            Toggle(L10n.localized( "settings.app.hideDockIcon"), isOn: $backend.hideDockIcon)
+            Toggle(L10n.tr("settings.messages.autoLaunch"), isOn: $runtime.autoLaunchMessages)
+            Toggle(L10n.localized("settings.server.lifecycleWithApp"), isOn: $backend.manageLifecycleWithApp)
+            Toggle(L10n.localized("settings.server.restartOnCrash"), isOn: $backend.autoRestart)
+            Toggle(L10n.localized("settings.app.launchHidden"), isOn: $backend.launchHidden)
+            Toggle(L10n.localized("settings.app.hideDockIcon"), isOn: $backend.hideDockIcon)
                 .onChange(of: backend.hideDockIcon) { _ in
-                    // Apply immediately: turning it off restores the Dock icon now.
                     applyActivationPolicy()
                 }
-            Text(L10n.localized( "settings.server.restartHelp"))
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
 
-        SectionCard(title: L10n.localized( "settings.developer.title")) {
-            HStack {
-                Label(
-                    model.developerModeEnabled
-                        ? L10n.localized( "settings.developer.enabled")
-                        : L10n.localized( "settings.developer.off"),
-                    systemImage: model.developerModeEnabled ? "checkmark.circle.fill" : "hammer"
-                )
-                .foregroundStyle(model.developerModeEnabled ? Color.green : Color.secondary)
-                Spacer()
-                Button(model.developerModeEnabled
-                    ? L10n.localized( "settings.developer.disable")
-                    : L10n.localized( "settings.developer.enable")
-                ) {
-                    model.developerModeEnabled.toggle()
-                }
+        SectionCard(title: "Updates") {
+            Toggle("Automatically check for updates", isOn: $updates.automaticallyChecksForUpdates)
+            Toggle("Automatically download updates", isOn: $updates.automaticallyDownloadsUpdates)
+                .disabled(!updates.automaticallyChecksForUpdates)
+            if !backend.userBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("A custom backend path is selected. That external backend is updated separately from micaGO Companion.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            Text(L10n.localized( "settings.developer.help"))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
         }
 
-        // Permissions + runtime + detected chat.db capabilities — diagnostics.
-        if fdaNeeded(backend, model) {
-            FullDiskAccessBanner()
-        }
         DiagnosticsSection()
-        RuntimeCard()
-        CapabilitiesCard()
-        MessageActionsCard()
 
-        // C23 cleanup: backend/file paths only. Connection settings (preferred
-        // pairing, verify TLS, public URL) live on the Connections page — not
-        // duplicated here.
+        if shouldShowMessageActions {
+            MessageActionsCard()
+        }
+
+        SectionCard(title: L10n.localized("settings.developer.title")) {
+            Toggle(L10n.tr("settings.developer.toggle"), isOn: $model.developerModeEnabled)
+        }
+    }
+}
+
+struct FilesAndPathsCard: View {
+    var body: some View {
         SectionCard(title: "Files & Paths") {
             LabeledRow(label: "Config file", value: "~/.micago/config.yaml")
-            // C27: the backend binary's source/path/version is shown once, in the
-            // Backend Build card below (Executable + Selected binary). Here we
-            // only keep the editable override picker.
             BinaryPathRow()
         }
-
-        BackendIdentityCard()
     }
 }
 
 /// C17: proves WHICH backend binary is running — version/commit/build time,
 /// executable + DB paths, and the chat.db open options (immutable must be
 /// absent). Warns loudly when the launched or selected binary is stale.
-private struct BackendIdentityCard: View {
+struct BackendIdentityCard: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var backend: BackendController
 
@@ -1390,6 +2296,7 @@ private struct BackendIdentityCard: View {
             if let line = backend.launchedVersionLine {
                 LabeledRow(label: "Selected binary", value: line)
             }
+            Divider()
             HStack(spacing: 8) {
                 Button("Restart with Latest Backend") {
                     backend.restartWithLatestBackend()
@@ -1404,87 +2311,187 @@ private struct BackendIdentityCard: View {
                 }
                 .controlSize(.small)
             }
-            .padding(.top, 2)
         }
     }
 }
 
 // MARK: - Connection Endpoints
 
+private struct TailscalePanel: View {
+    @EnvironmentObject var model: AppModel
+    @AppStorage("tailscaleServeOrigin") private var managedOrigin = ""
+    @AppStorage("tailscaleServeTarget") private var managedTarget = ""
+    @State private var node: Tailscale.Status?
+    @State private var busy = false
+    @State private var failure: String?
+    let cli: Tailscale
+
+    var body: some View {
+        SectionCard(title: "Tailscale") {
+            HStack {
+                if let node {
+                    Label(node.state, systemImage: node.ready ? "checkmark.circle" : "network.slash")
+                }
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                Button("Refresh") { Task { await refresh() } }.disabled(busy)
+            }
+            if let node, node.ready {
+                EndpointURLRow(label: "HTTPS", value: node.origin)
+                Text("Private HTTPS for your tailnet. Serve stays on after micaGO quits.")
+                    .font(.caption).foregroundStyle(.secondary)
+                switch node.mapping {
+                case .available:
+                    Button("Enable Tailscale Serve") {
+                        Task { await change(node, start: true) }
+                    }.disabled(busy || !model.reachable || model.publicBusy)
+                case .proxy(let target) where node.origin == managedOrigin && target == managedTarget:
+                    HStack {
+                        Button("Stop Tailscale Serve") {
+                            Task { await change(node, start: false) }
+                        }.disabled(busy || model.publicBusy)
+                        if model.baseURL?.absoluteString != target {
+                            Text("The backend port changed. Stop and enable Serve again.")
+                        } else if model.publicURLInput != node.origin {
+                            Button("Fill remote address") { model.publicURLInput = node.origin }
+                                .disabled(busy || model.publicBusy)
+                        }
+                    }
+                default:
+                    Text("Port 443 is managed outside micaGO. Existing rules are unchanged.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let failure { Text(LocalizedStringKey(failure)).foregroundStyle(.orange) }
+        }
+        .task { await refresh() }
+    }
+
+    private func refresh() async {
+        busy = true
+        defer { busy = false }
+        failure = nil
+        do { node = try await cli.status() }
+        catch {
+            node = nil
+            failure = "Cannot read Tailscale status. Check the CLI and sign in."
+        }
+    }
+
+    private func change(_ current: Tailscale.Status, start: Bool) async {
+        guard let target = start ? model.baseURL?.absoluteString : managedTarget else { return }
+        busy = true
+        defer { busy = false }
+        failure = nil
+        do {
+            node = try await cli.change(current, target: target, start: start)
+            managedOrigin = start ? current.origin : ""
+            managedTarget = start ? target : ""
+            let previous = start ? "" : current.origin
+            if !model.publicBusy, model.urls?.public.baseUrl == previous, model.publicURLInput == previous {
+                model.publicURLInput = managedOrigin
+                await model.savePublicURL()
+            }
+        } catch {
+            await refresh()
+            failure = "Could not change Serve. Check tailnet HTTPS permissions and port 443."
+        }
+    }
+}
+
 private struct ConnectionEndpointsSection: View {
     @EnvironmentObject var model: AppModel
 
+    private var publicReachability: Reachability {
+        if let check = model.publicCheckResult {
+            return check.ok ? .yes : .no
+        }
+        return model.urls?.public.reachable ?? .unknown
+    }
+
     var body: some View {
         SectionCard(title: "Connection Endpoints") {
-            // C25: LAN is the primary, Android-usable path. Loopback is not shown
-            // — Android can't reach 127.0.0.1.
-            EndpointGroupHeader(
-                title: "LAN / same Wi‑Fi",
-                subtitle: "The address devices on the same Wi‑Fi use to connect. Hide VPN or virtual addresses so they aren’t offered for pairing.")
-            if let urls = model.urls, !urls.lan.isEmpty {
-                ForEach(urls.lan) { LANEndpointRow(endpoint: $0) }
-                if !model.hiddenLANBaseURLs.isEmpty {
-                    Button("Reset hidden LAN endpoints (\(model.hiddenLANBaseURLs.count))") {
-                        model.resetHiddenLANEndpoints()
-                    }
-                    .controlSize(.small).font(.caption)
-                }
-            } else {
-                Text("No LAN address available. Make sure this Mac is on Wi‑Fi or Ethernet. A VPN-only address won’t work.")
+            let endpoints = model.urls?.lan ?? []
+            let lan = endpoints.filter { !model.isVPN($0.baseUrl) }
+            let vpn = endpoints.filter { model.isVPN($0.baseUrl) }
+            let pub = model.urls?.public
+            let hasPublic = (pub?.enabled == true) && !(pub?.baseUrl.isEmpty ?? true)
+            if lan.isEmpty && vpn.isEmpty && !hasPublic {
+                Text("No local Wi-Fi or Ethernet address available.")
                     .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            Divider()
-
-            EndpointGroupHeader(
-                title: "Public / remote",
-                subtitle: "Optional, for access outside your Wi‑Fi. LAN works without it.")
-            PublicURLEditor()
+            ForEach(lan) { LANEndpointRow(endpoint: $0) }
+            if !vpn.isEmpty {
+                if !lan.isEmpty { Divider() }
+                ForEach(vpn) { LANEndpointRow(endpoint: $0) }
+            }
+            if hasPublic, let pub {
+                if !lan.isEmpty || !vpn.isEmpty { Divider() }
+                HStack(spacing: 8) {
+                    ReachableDot(publicReachability)
+                    Text(L10n.tr("endpoint.public"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 34, alignment: .leading)
+                    Text(pub.baseUrl)
+                        .font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Button { copyToPasteboard(pub.baseUrl) } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                }
+                .padding(.vertical, 2)
+            }
+            if !model.hiddenLANBaseURLs.isEmpty {
+                Button("Reset hidden LAN endpoints (\(model.hiddenLANBaseURLs.count))") {
+                    model.resetHiddenLANEndpoints()
+                }
+                .controlSize(.small).font(.caption)
+            }
         }
     }
 }
 
-private struct EndpointGroupHeader: View {
-    let title: String
-    let subtitle: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(LocalizedStringKey(title)).font(.subheadline).fontWeight(.semibold)
-            Text(LocalizedStringKey(subtitle)).font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-
-/// A LAN endpoint row with a hide-from-pairing toggle. Hiding is a UI/pairing
-/// filter only — it never changes server networking.
+/// Compact single-line LAN/VPN endpoint row with hide-from-pairing & copy actions.
 private struct LANEndpointRow: View {
     @EnvironmentObject var model: AppModel
     let endpoint: ConnectionEndpoint
 
     var body: some View {
         let hidden = model.isLANHidden(endpoint.baseUrl)
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                ReachableDot(endpoint.reachable)
-                Text(endpoint.label).font(.caption).foregroundStyle(.secondary)
-                if hidden {
-                    Text("hidden from pairing").font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    model.setLANHidden(endpoint.baseUrl, hidden: !hidden)
-                } label: {
-                    Image(systemName: hidden ? "eye.slash" : "eye")
-                }
-                .buttonStyle(.borderless)
-                .help(hidden ? L10n.localized( "Show this address for pairing") : L10n.localized( "Hide this address from pairing"))
+        HStack(spacing: 8) {
+            ReachableDot(endpoint.reachable)
+            Text(model.isVPN(endpoint.baseUrl) ? L10n.tr("endpoint.virtualLan") : "LAN")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 34, alignment: .leading)
+            Text(endpoint.baseUrl)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if hidden {
+                Text("hidden").font(.caption2).foregroundStyle(.secondary)
             }
-            EndpointURLRow(label: "Base", value: endpoint.baseUrl)
-            EndpointURLRow(label: "WS", value: endpoint.wsUrl)
+            Spacer(minLength: 8)
+            Toggle(L10n.tr("endpoint.virtualLan"), isOn: Binding(
+                get: { model.isVPN(endpoint.baseUrl) },
+                set: { model.setVPN(endpoint.baseUrl, enabled: $0) }
+            ))
+            .toggleStyle(.checkbox)
+            .controlSize(.small)
+            Button {
+                model.setLANHidden(endpoint.baseUrl, hidden: !hidden)
+            } label: {
+                Image(systemName: hidden ? "eye.slash" : "eye")
+            }
+            .buttonStyle(.borderless)
+            .help(hidden ? L10n.localized("Show this address for pairing") : L10n.localized("Hide this address from pairing"))
+            Button { copyToPasteboard(endpoint.baseUrl) } label: { Image(systemName: "doc.on.doc") }
+                .buttonStyle(.borderless)
+                .disabled(endpoint.baseUrl.isEmpty)
         }
         .opacity(hidden ? 0.55 : 1)
         .padding(.vertical, 2)
@@ -1521,9 +2528,6 @@ private struct PublicURLEditor: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.system(.callout, design: .monospaced))
 
-            Text("Enter only the origin, without /api, /ws, or any other path.")
-                .font(.caption2).foregroundStyle(.secondary)
-
             if let warning = originWarning {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
@@ -1543,61 +2547,38 @@ private struct PublicURLEditor: View {
                 }
             }
 
-            // C27: ONE Public-URL status line — the single source of truth. It
-            // prefers the detailed last-validation result, falling back to the
-            // server's cached reachability when nothing has been validated yet.
-            if let status = publicStatusLine {
+            if let status = publicStatusIcon {
                 HStack(spacing: 6) {
                     Text("Public status:").font(.caption).foregroundStyle(.secondary)
-                    Label(status.text, systemImage: status.system)
-                        .font(.caption).foregroundStyle(status.color)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: status.system)
+                        .foregroundStyle(status.color)
+                        .help(status.help)
                     if let pub = model.urls?.public, pub.enabled,
                        let hint = pub.providerHint, hint != "custom" {
                         Text("· \(providerLabel(hint))").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
-
-            if let pub = model.urls?.public, pub.enabled {
-                Text(pub.baseUrl).font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-
-            Text("Optional extra endpoint. LAN keeps working without it.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// The single Public-URL status line: the detailed last-validation result
-    /// when present, else the server's cached reachability.
-    private var publicStatusLine: (text: String, color: Color, system: String)? {
-        if let d = publicDiagnostic {
-            return (d.text, d.ok ? .green : .orange,
-                    d.ok ? "checkmark.circle" : "exclamationmark.triangle")
+    /// Compact icon-only Public-URL status indicator (hover tooltip for details).
+    private var publicStatusIcon: (color: Color, system: String, help: String)? {
+        if let r = model.publicCheckResult {
+            if r.ok {
+                return (.green, "checkmark.circle.fill", L10n.tr("publicStatus.ok"))
+            }
+            let detail = r.status > 0 ? "\(L10n.tr("publicStatus.unreachable")) (HTTP \(r.status))" : L10n.tr("publicStatus.unreachable")
+            return (.orange, "exclamationmark.triangle.fill", detail)
         }
         guard let pub = model.urls?.public, pub.enabled else {
-            return (L10n.localized( "Not configured"), .secondary, "minus.circle")
+            return (.secondary, "minus.circle", L10n.tr("publicStatus.notConfigured"))
         }
         switch pub.reachable {
-        case .yes: return (L10n.localized( "Reachable"), .green, "checkmark.circle")
-        case .no: return (L10n.localized( "Not reachable. Validate to see why."), .orange, "exclamationmark.triangle")
-        case .unknown: return (L10n.localized( "Not validated yet"), .secondary, "questionmark.circle")
+        case .yes: return (.green, "checkmark.circle.fill", L10n.tr("publicStatus.ok"))
+        case .no: return (.orange, "exclamationmark.triangle.fill", L10n.tr("publicStatus.unreachable"))
+        case .unknown: return (.secondary, "questionmark.circle", L10n.tr("publicStatus.unchecked"))
         }
-    }
-
-    /// Plain-language result of the last "Validate Public URL" check. Never
-    /// includes the token. Maps HTTP statuses to actionable messages.
-    private var publicDiagnostic: (text: String, ok: Bool)? {
-        guard let r = model.publicCheckResult else { return nil }
-        if r.ok {
-            return (L10n.localized( "Reachable, and the token was accepted. Public is ready for pairing."), true)
-        }
-        if !r.reachable {
-            return (L10n.localized( "Couldn’t reach the public URL. Check that the tunnel is running and forwards to this server’s port."), false)
-        }
-        return (r.message.isEmpty ? L10n.localized( "Validation failed (HTTP \(r.status)).") : r.message, false)
     }
 
     private func providerLabel(_ hint: String) -> String {
@@ -1671,18 +2652,17 @@ private struct CreateConnectionCard: View {
                             .frame(width: 200, height: 200)
                     }
                     HStack(spacing: 12) {
-                        StatusFlag(on: model.hasLanCandidate, label: "LAN")
+                        StatusFlag(on: model.visibleLANEndpoints.contains { !model.isVPN($0.baseUrl) }, label: "LAN")
+                        if model.visibleLANEndpoints.contains(where: { model.isVPN($0.baseUrl) }) {
+                            StatusFlag(on: true, label: "VPN")
+                        }
                         StatusFlag(on: model.hasPublicCandidate, label: "Public")
-                        StatusFlag(on: true, label: "Pairing code")
                     }.font(.caption)
                     let seconds = max(0, Int(ceil(Double(model.pairingExpiresAt) / 1000 - context.date.timeIntervalSince1970)))
                     Text(String(format: L10n.tr("pairing.remaining"), String(format: "%d:%02d", seconds / 60, seconds % 60)))
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                } else {
-                    Text(statusMessage(at: context.date))
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
+
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { pairingActions(ready: ready) }
                     VStack(alignment: .leading, spacing: 10) { pairingActions(ready: ready) }
@@ -1695,31 +2675,18 @@ private struct CreateConnectionCard: View {
 
     @ViewBuilder private func pairingActions(ready: Bool) -> some View {
         Button {
-            let payload = model.pairingPayload
-            if payload != "{}" { copyToPasteboard(payload) }
-        } label: {
-            Label("Copy connection JSON", systemImage: "doc.on.doc")
-        }.disabled(!ready)
-        Button {
             Task { await model.refreshPairingCode() }
         } label: {
             Label("New pairing code", systemImage: "arrow.clockwise")
         }.disabled(!hasEndpoint || !model.reachable)
-    }
-
-    private func statusMessage(at date: Date) -> String {
-        if model.pairingState == "used" { return L10n.tr("pairing.used") }
-        if model.pairingState == "invalidated" { return L10n.tr("pairing.invalidated") }
-        if model.pairingState == "expired" ||
-            (model.pairingExpiresAt > 0 && model.pairingExpiresAt <= Int64(date.timeIntervalSince1970 * 1000)) {
-            return L10n.tr("pairing.expired")
+        if ready {
+            Button {
+                let payload = model.pairingPayload
+                if payload != "{}" { copyToPasteboard(payload) }
+            } label: {
+                Label("Copy connection JSON", systemImage: "doc.on.doc")
+            }
         }
-        if model.token.isEmpty { return L10n.localized("Start the server to generate a connection.") }
-        if hasEndpoint { return L10n.localized("Create a new pairing code to connect a device.") }
-        if model.urls != nil {
-            return L10n.localized("No endpoint devices can use yet. Put this Mac on Wi‑Fi or Ethernet, or set up Public for remote access.")
-        }
-        return L10n.localized("No endpoint devices can use yet.")
     }
 }
 
@@ -1741,12 +2708,31 @@ private struct StatusFlag: View {
 private struct DiagnosticsSection: View {
     @EnvironmentObject var model: AppModel
 
+    private var hasDenied: Bool {
+        guard let p = model.status?.permissions else { return false }
+        return p.fullDiskAccess.status == "denied"
+            || p.attachments.status == "denied"
+            || p.automation.status == "denied"
+    }
+
     var body: some View {
-        SectionCard(title: "Permission Diagnostics") {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text(L10n.tr("settings.permissions.title"))
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if hasDenied {
+                    Button(L10n.tr("settings.permissions.openSettings")) {
+                        openFullDiskAccessSettings()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
             if let p = model.status?.permissions {
-                PermissionRow(label: "Full Disk Access", check: p.fullDiskAccess)
-                PermissionRow(label: "Attachments", check: p.attachments)
-                PermissionRow(label: "Automation", check: p.automation)
+                PermissionRow(label: L10n.tr("settings.permissions.fda"), check: p.fullDiskAccess)
+                PermissionRow(label: L10n.tr("settings.permissions.attachments"), check: p.attachments)
+                PermissionRow(label: L10n.tr("settings.permissions.automation"), check: p.automation)
             } else {
                 Text("Start the server to read diagnostics.").foregroundStyle(.secondary)
             }
@@ -1759,31 +2745,33 @@ private struct PermissionRow: View {
     let check: PermissionCheck
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(LocalizedStringKey(label)).fontWeight(.medium)
-                    Text(check.status).font(.caption).foregroundStyle(color)
-                }
-                if let detail = check.detail, !detail.isEmpty {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(label).foregroundStyle(.secondary)
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle().fill(color).frame(width: 7, height: 7)
+                    Text(statusLabel)
+                        .font(.callout)
+                        .foregroundStyle(check.status == "ok" ? Color.primary : color)
                 }
             }
-            Spacer()
+            if check.status != "ok", let detail = check.detail, !detail.isEmpty {
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 2)
     }
 
-    private var icon: String {
+    private var statusLabel: String {
         switch check.status {
-        case "ok": return "checkmark.circle.fill"
-        case "denied": return "xmark.circle.fill"
-        default: return "questionmark.circle.fill"
+        case "ok": return L10n.tr("settings.permissions.ok")
+        case "denied": return L10n.tr("settings.permissions.denied")
+        default: return L10n.tr("settings.permissions.unknown")
         }
     }
+
     private var color: Color {
         switch check.status {
         case "ok": return .green
@@ -1802,7 +2790,7 @@ private struct LaunchAtLoginControls: View {
 
     var body: some View {
         Toggle(isOn: $enabled) {
-            Text(L10n.localized( "settings.login.startAtLogin"))
+            Text(L10n.localized("settings.login.startAtLogin"))
         }
         .onChange(of: enabled) { newValue in
             do {
@@ -1813,8 +2801,10 @@ private struct LaunchAtLoginControls: View {
                 enabled = LaunchAtLogin.isEnabled
             }
         }
-        Text("\(L10n.localized( "settings.login.status")): \(LaunchAtLogin.statusDescription)")
-            .font(.caption).foregroundStyle(.secondary)
+        if LaunchAtLogin.needsApproval {
+            Text(L10n.tr("settings.login.requiresApproval"))
+                .font(.caption).foregroundStyle(.orange)
+        }
         if let error {
             Text(error).font(.caption).foregroundStyle(.orange)
         }

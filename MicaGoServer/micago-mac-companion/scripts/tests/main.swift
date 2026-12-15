@@ -56,3 +56,11 @@ let candidates = decode(both)["candidates"] as! [[String: Any]]
 precondition(candidates.map { $0["priority"] as! Int } == [1, 2])
 precondition(decode(both)["configRevision"] as? String == "rev1")
 print("secure invitation validation tests passed")
+
+var vpn = lan
+vpn.vpn = true
+let vpnPayload = unifiedConnectionPayload(lan: [vpn], publicCandidate: nil,
+    pairingCode: "invitation-code", serverName: "Mac", configRevision: "rev1",
+    tlsFingerprint: String(repeating: "a", count: 64), expiresAt: 1234567890)
+let routes = decode(vpnPayload)["candidates"] as? [[String: Any]]
+precondition(routes?.first?["vpn"] as? Bool == true && kinds(vpnPayload) == ["lan"])

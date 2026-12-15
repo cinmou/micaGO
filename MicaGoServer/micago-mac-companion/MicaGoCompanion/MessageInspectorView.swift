@@ -12,7 +12,17 @@ struct MessageInspectorPage: View {
 
     var body: some View {
         Group {
+            LiveSyncMonitorCard()
+
             TestContactDebugCard()
+
+            DebugSyncOptionsCard(store: model.syncControl, model: model)
+
+            BackendIdentityCard()
+
+            FilesAndPathsCard()
+
+            CapabilitiesCard()
 
             FiltersCard(vm: vm)
 
@@ -41,15 +51,47 @@ struct MessageInspectorPage: View {
 
 @MainActor
 final class MessageInspectorModel: ObservableObject {
+    private static let keySenderMode = "inspector.senderMode"
+    private static let keyDirection = "inspector.direction"
+    private static let keyType = "inspector.type"
+    private static let keyAttachments = "inspector.attachments"
+    private static let keyGroupBy = "inspector.groupBy"
+    private static let keyLimit = "inspector.limit"
+
     @Published var query = ""
-    @Published var senderMode: SenderMode = .all
+    @Published var senderMode: SenderMode = .all {
+        didSet { UserDefaults.standard.set(senderMode.rawValue, forKey: Self.keySenderMode) }
+    }
     @Published var specificSender = ""
     @Published var chatGuid = ""        // "" = all
-    @Published var direction = "all"
-    @Published var type = "all"
-    @Published var attachments = "all"
-    @Published var groupBy = "flat"
-    @Published var limit = 100
+    @Published var direction = "all" {
+        didSet { UserDefaults.standard.set(direction, forKey: Self.keyDirection) }
+    }
+    @Published var type = "all" {
+        didSet { UserDefaults.standard.set(type, forKey: Self.keyType) }
+    }
+    @Published var attachments = "all" {
+        didSet { UserDefaults.standard.set(attachments, forKey: Self.keyAttachments) }
+    }
+    @Published var groupBy = "flat" {
+        didSet { UserDefaults.standard.set(groupBy, forKey: Self.keyGroupBy) }
+    }
+    @Published var limit = 100 {
+        didSet { UserDefaults.standard.set(limit, forKey: Self.keyLimit) }
+    }
+
+    init() {
+        let d = UserDefaults.standard
+        if let raw = d.string(forKey: Self.keySenderMode), let mode = SenderMode(rawValue: raw) {
+            senderMode = mode
+        }
+        if let val = d.string(forKey: Self.keyDirection) { direction = val }
+        if let val = d.string(forKey: Self.keyType) { type = val }
+        if let val = d.string(forKey: Self.keyAttachments) { attachments = val }
+        if let val = d.string(forKey: Self.keyGroupBy) { groupBy = val }
+        let savedLimit = d.integer(forKey: Self.keyLimit)
+        if [20, 50, 100, 500].contains(savedLimit) { limit = savedLimit }
+    }
 
     @Published private(set) var messages: [DebugMessage] = []
     @Published private(set) var groups: [DebugGroup] = []
@@ -138,10 +180,18 @@ private struct FiltersCard: View {
     private let limits = [20, 50, 100, 500]
 
     var body: some View {
-        SectionCard(title: "Message Inspector") {
-            Text("Find and inspect problem messages in the live chat.db. This debug tool is read-only, and payloads leave out tokens, file paths, and credentials.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text("Message Inspector")
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if vm.loading { ProgressView().controlSize(.small) }
+                Button { Task { await vm.reload() } } label: {
+                    Label("Apply", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .keyboardShortcut(.defaultAction)
+            }
 
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -208,20 +258,12 @@ private struct FiltersCard: View {
                     Text("Type").tag("type")
                     Text("Unsupported reason").tag("unsupported")
                 }
-                Picker("Show", selection: $vm.limit) {
+                Picker("", selection: $vm.limit) {
                     ForEach(limits, id: \.self) { Text("\($0)").tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 220)
-            }
-
-            HStack {
-                Spacer()
-                if vm.loading { ProgressView().controlSize(.small) }
-                Button { Task { await vm.reload() } } label: {
-                    Label("Apply", systemImage: "arrow.clockwise")
-                }
-                .keyboardShortcut(.defaultAction)
+                .labelsHidden()
+                .fixedSize()
             }
         }
         // Re-query immediately on discrete picker changes (search uses Submit/Apply).
@@ -256,7 +298,7 @@ private struct GroupSummaryCard: View {
 
     var body: some View {
         SectionCard(title: L10n.localized( "Groups (\(vm.groups.count))")) {
-            ForEach(vm.groups) { g in
+            ForEach(Array(vm.groups.enumerated()), id: \.element.id) { index, g in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(g.label).fontWeight(.medium).lineLimit(1)
@@ -270,7 +312,9 @@ private struct GroupSummaryCard: View {
                     }
                 }
                 .padding(.vertical, 2)
-                Divider()
+                if index < vm.groups.count - 1 {
+                    Divider()
+                }
             }
         }
     }
@@ -553,31 +597,36 @@ struct TestContactDebugCard: View {
     @State private var sending = false
 
     var body: some View {
-        SectionCard(title: "Test Contact") {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text("Test Contact")
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if vm.busy { ProgressView().controlSize(.small) }
+                Toggle("", isOn: Binding(
+                    get: { vm.available },
+                    set: { enabled in Task { await vm.setEnabled(enabled, model) } }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .disabled(vm.busy || !model.reachable)
+            }
+
             if !vm.available {
-                Text(vm.statusText.isEmpty
-                     ? L10n.localized( "The offline test contact passes messages between this Mac and the phone. Nothing is ever delivered.")
-                     : vm.statusText)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(vm.busy ? L10n.localized( "Enabling…") : L10n.localized( "Enable test contact")) {
-                    Task { await vm.setEnabled(true, model) }
+                if !vm.statusText.isEmpty {
+                    Text(vm.statusText)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .disabled(vm.busy)
             } else {
+                Divider()
                 if let err = vm.error {
                     Label(err, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                 }
                 conversation
                 composer
-                HStack {
-                    Text("Messages here go to the phone, and its replies show up here. Resets when the server restarts.")
-                        .font(.caption2).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Disable") { Task { await vm.setEnabled(false, model) } }
-                        .buttonStyle(.borderless).font(.caption2)
-                }
             }
         }
         .task { await vm.autoRefresh(model) }
@@ -708,6 +757,7 @@ final class TestContactDebugModel: ObservableObject {
     func setEnabled(_ enabled: Bool, _ model: AppModel) async {
         guard let client = client() else { return }
         busy = true; defer { busy = false }
+        UserDefaults.standard.set(enabled, forKey: "debug.testContactEnabled")
         do {
             let info = try await client.setTestContact(enabled: enabled)
             available = info.enabled
@@ -715,6 +765,65 @@ final class TestContactDebugModel: ObservableObject {
             await reload()
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        }
+    }
+}
+
+// MARK: - Debug Sync Options (migrated from Sync Control)
+
+private struct DebugSyncOptionsCard: View {
+    @ObservedObject var store: SyncControlStore
+    let model: AppModel
+    @State private var saveError: String?
+
+    var body: some View {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text(L10n.tr("debug.syncOptions.title"))
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if store.debugFlagsBusy {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            Toggle(L10n.tr("debug.syncOptions.unknown"), isOn: Binding(
+                get: { store.savedSettings.includeUnknown },
+                set: { next in
+                    Task {
+                        saveError = await store.saveDebugFlags(
+                            includeUnknown: next,
+                            includeDebugInNormal: store.savedSettings.includeDebugInNormal,
+                            model: model
+                        )
+                    }
+                }
+            ))
+            .disabled(store.debugFlagsBusy || !store.reachable)
+
+            Toggle(L10n.tr("debug.syncOptions.noise"), isOn: Binding(
+                get: { store.savedSettings.includeDebugInNormal },
+                set: { next in
+                    Task {
+                        saveError = await store.saveDebugFlags(
+                            includeUnknown: store.savedSettings.includeUnknown,
+                            includeDebugInNormal: next,
+                            model: model
+                        )
+                    }
+                }
+            ))
+            .disabled(store.debugFlagsBusy || !store.reachable)
+
+            if let saveError, !saveError.isEmpty {
+                Text(saveError)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task {
+            await store.loadSettingsForDebug(model: model)
         }
     }
 }

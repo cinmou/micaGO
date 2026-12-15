@@ -82,6 +82,13 @@ struct APIClient {
         return try await decode(request("api/server/status"), as: ServerStatus.self)
     }
 
+    func serverStats(days: Int = 7) async throws -> ServerStatsResponse {
+        return try await decode(
+            request("api/server/stats", query: [URLQueryItem(name: "days", value: "\(days)")]),
+            as: ServerStatsResponse.self
+        )
+    }
+
     func chatPreferences() async throws -> ChatPreferencesResponse {
         return try await decode(request("api/chat-preferences"), as: ChatPreferencesResponse.self)
     }
@@ -111,8 +118,10 @@ struct APIClient {
         return try await decode(request("api/server/urls"), as: ServerURLs.self)
     }
 
-    func setLANVisibility(_ hiddenBaseURLs: Set<String>) async throws -> ServerURLs {
-        let req = try jsonRequest("api/server/lan-visibility", method: "PUT", body: ["hiddenBaseUrls": hiddenBaseURLs.sorted()])
+    func setLANVisibility(_ hiddenBaseURLs: Set<String>, vpnOverrides: [String: Bool]? = nil) async throws -> ServerURLs {
+        var body: [String: Any] = ["hiddenBaseUrls": hiddenBaseURLs.sorted()]
+        body["vpnOverrides"] = vpnOverrides
+        let req = try jsonRequest("api/server/lan-visibility", method: "PUT", body: body)
         return try await decode(req, as: ServerURLs.self)
     }
 
@@ -259,10 +268,83 @@ struct APIClient {
         }
     }
 
-    func putContactCache(_ contacts: [ServerContactEntry]) async throws {
-        let rows = contacts.map { ["name": $0.name, "addresses": $0.addresses] as [String: Any] }
+    struct ContactCacheSyncEnvelope: Decodable {
+        struct DataBody: Decodable {
+            let contacts: Int
+            let addresses: Int
+            let revision: Int64?
+            let missingAvatarHashes: [String]?
+        }
+        let data: DataBody
+    }
+
+    struct ContactSyncSettings: Decodable {
+        let syncEnabled: Bool
+        let revision: Int64?
+    }
+
+    @discardableResult
+    func putContactCache(_ contacts: [ServerContactEntry]) async throws -> [String] {
+        let rows: [[String: Any]] = contacts.map { entry in
+            var dict: [String: Any] = [
+                "id": entry.id,
+                "name": entry.name,
+                "addresses": entry.addresses,
+            ]
+            if let hash = entry.avatarHash, !hash.isEmpty {
+                dict["avatarHash"] = hash
+            }
+            return dict
+        }
         let req = try jsonRequest("api/server/contacts/cache", method: "PUT", body: ["contacts": rows])
+        let raw = try await data(for: req)
+        if let decoded = try? JSONDecoder().decode(ContactCacheSyncEnvelope.self, from: raw) {
+            return decoded.data.missingAvatarHashes ?? []
+        }
+        return []
+    }
+
+    func putContactAvatars(_ avatars: [ContactAvatarUpload]) async throws {
+        guard !avatars.isEmpty else { return }
+        let rows: [[String: Any]] = avatars.map { av in
+            [
+                "hash": av.hash,
+                "mimeType": av.mimeType,
+                "dataBase64": av.data.base64EncodedString(),
+            ]
+        }
+        let req = try jsonRequest("api/server/contacts/avatars", method: "PUT", body: ["avatars": rows])
         _ = try await data(for: req)
+    }
+
+    func contactSettings() async throws -> ContactSyncSettings {
+        try await decode(request("api/server/contacts/settings"), as: ContactSyncSettings.self)
+    }
+
+    func setContactSyncEnabled(_ enabled: Bool) async throws -> ContactSyncSettings {
+        let req = try jsonRequest("api/server/contacts/settings", method: "PUT", body: ["syncEnabled": enabled])
+        return try await decode(req, as: ContactSyncSettings.self)
+    }
+
+    // MARK: - Web UI config
+
+    func webUIConfig() async throws -> WebUIConfig {
+        return try await decode(request("api/server/web-ui"), as: WebUIConfig.self)
+    }
+
+    @discardableResult
+    func updateWebUIConfig(enabled: Bool? = nil, password: String? = nil, revokeSessions: Bool = false) async throws -> WebUIConfig {
+        var body: [String: Any] = ["revokeSessions": revokeSessions]
+        if let enabled { body["enabled"] = enabled }
+        if let password { body["password"] = password }
+        let req = try jsonRequest("api/server/web-ui", method: "PUT", body: body)
+        return try await decode(req, as: WebUIConfig.self)
+    }
+
+    @discardableResult
+    func revokeAllWebSessions() async throws -> WebUIConfig {
+        let req = request("api/server/web-ui/revoke-all", method: "POST")
+        return try await decode(req, as: WebUIConfig.self)
     }
 
     /// A short-lived invitation returned by the local control API.
@@ -284,6 +366,13 @@ struct APIClient {
     func deleteDevice(deviceID: String) async throws {
         let req = request(segments: ["api", "devices", deviceID], method: "DELETE")
         _ = try await data(for: req)
+    }
+
+    @discardableResult
+    func renameDevice(deviceID: String, name: String) async throws -> DeviceInfo {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name])
+        let req = request(segments: ["api", "devices", deviceID], method: "PATCH", body: body)
+        return try await decode(req, as: DeviceSingleResponse.self).data
     }
 
     // MARK: - Test contact (offline loopback)

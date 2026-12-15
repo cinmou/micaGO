@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/l10n/app_localizations.dart';
 import '../../core/platform/linux_desktop.dart';
 import '../../core/network/api_client.dart';
 import '../../core/storage/media_cache.dart';
+import '../../core/ui/glass_theme_widgets.dart';
 import 'attachment_views.dart';
 import 'models/message_model.dart';
 
@@ -111,6 +114,7 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer> {
   @override
   Widget build(BuildContext context) {
     final multi = widget.images.length > 1;
+    final glass = maybeIsGlassTheme(context, listen: true);
     final dragFraction = (_dragOffsetY.abs() / 260).clamp(0.0, 1.0);
     final bgOpacity = (1.0 - dragFraction * 0.72).clamp(0.25, 1.0);
     final scale = (1.0 - dragFraction * 0.16).clamp(0.84, 1.0);
@@ -206,55 +210,138 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer> {
             top: 0,
             left: 0,
             right: 0,
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.black54, Colors.transparent],
-                ),
-              ),
-              child: SafeArea(
-                bottom: false,
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.close, color: Colors.white),
-                      onPressed: () => Navigator.of(context).pop(),
+            child: glass
+                ? GlassTheme(
+                    data: buildMicaGlassThemeData(
+                      brightness: Brightness.dark,
+                      opacity: maybeGlassOpacity(context, listen: true),
+                      quality: maybeGlassQuality(context, listen: true),
                     ),
-                    // C24: show the current file's name in the viewer.
-                    Expanded(
-                      child: Text(
-                        widget.images[_index].displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    if (isLinuxDesktop)
-                      IconButton(
-                        tooltip: MaterialLocalizations.of(
-                          context,
-                        ).showMenuTooltip,
-                        icon: const Icon(Icons.more_horiz, color: Colors.white),
-                        onPressed: () => showAttachmentActions(
-                          context,
-                          api: widget.api,
-                          attachment: widget.images[_index],
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            MicaGlassCircleButton(
+                              size: 42,
+                              iconColor: Colors.white,
+                              onPressed: () => Navigator.of(context).pop(),
+                              icon: const Icon(CupertinoIcons.xmark, size: 20),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                widget.images[_index].displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w500,
+                                  shadows: [
+                                    Shadow(
+                                      color: Colors.black54,
+                                      blurRadius: 6,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (multi) ...[
+                              const SizedBox(width: 8),
+                              MicaGlassPill(
+                                minHeight: 36,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                                child: Text(
+                                  '${_index + 1} / ${widget.images.length}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 8),
+                            MicaGlassCircleButton(
+                              size: 42,
+                              iconColor: Colors.white,
+                              tooltip: MaterialLocalizations.of(
+                                context,
+                              ).showMenuTooltip,
+                              icon: const Icon(
+                                CupertinoIcons.ellipsis,
+                                size: 20,
+                              ),
+                              onPressed: () => showAttachmentActions(
+                                context,
+                                api: widget.api,
+                                attachment: widget.images[_index],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    if (multi)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 16),
-                        child: Text(
-                          '${_index + 1} / ${widget.images.length}',
-                          style: const TextStyle(color: Colors.white),
-                        ),
+                    ),
+                  )
+                : Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black54, Colors.transparent],
                       ),
-                  ],
-                ),
-              ),
-            ),
+                    ),
+                    child: SafeArea(
+                      bottom: false,
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.close, color: Colors.white),
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                          // C24: show the current file's name in the viewer.
+                          Expanded(
+                            child: Text(
+                              widget.images[_index].displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          if (isLinuxDesktop)
+                            IconButton(
+                              tooltip: MaterialLocalizations.of(
+                                context,
+                              ).showMenuTooltip,
+                              icon: const Icon(
+                                Icons.more_horiz,
+                                color: Colors.white,
+                              ),
+                              onPressed: () => showAttachmentActions(
+                                context,
+                                api: widget.api,
+                                attachment: widget.images[_index],
+                              ),
+                            ),
+                          if (multi)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 16),
+                              child: Text(
+                                '${_index + 1} / ${widget.images.length}',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
           ),
         ],
       ),
@@ -664,7 +751,8 @@ class _FullscreenVideoState extends State<FullscreenVideo>
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
-    return Scaffold(
+    final glass = maybeIsGlassTheme(context, listen: true);
+    final scaffold = Scaffold(
       backgroundColor: Colors.black,
       body: GestureDetector(
         onTap: _failed ? null : _toggleControls,
@@ -696,19 +784,39 @@ class _FullscreenVideoState extends State<FullscreenVideo>
               SafeArea(
                 child: Align(
                   alignment: Alignment.topLeft,
-                  child: IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
+                  child: glass
+                      ? Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: MicaGlassCircleButton(
+                            size: 42,
+                            iconColor: Colors.white,
+                            icon: const Icon(CupertinoIcons.xmark, size: 20),
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                        )
+                      : IconButton(
+                          icon: const Icon(Icons.close, color: Colors.white),
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
                 ),
               ),
           ],
         ),
       ),
     );
+    if (!glass) return scaffold;
+    return GlassTheme(
+      data: buildMicaGlassThemeData(
+        brightness: Brightness.dark,
+        opacity: maybeGlassOpacity(context, listen: true),
+        quality: maybeGlassQuality(context, listen: true),
+      ),
+      child: scaffold,
+    );
   }
 
   Widget _controls(BuildContext context, VideoPlayerController controller) {
+    final glass = maybeIsGlassTheme(context, listen: true);
     final ended =
         controller.value.duration > Duration.zero &&
         controller.value.position >= controller.value.duration;
@@ -719,99 +827,201 @@ class _FullscreenVideoState extends State<FullscreenVideo>
         // Center play / pause / replay button.
         if (_controlsVisible)
           Center(
-            child: IconButton(
-              iconSize: 64,
-              icon: Icon(
-                ended
-                    ? Icons.replay_circle_filled
-                    : controller.value.isPlaying
-                    ? Icons.pause_circle_filled
-                    : Icons.play_circle_filled,
-                color: Colors.white,
-              ),
-              onPressed: _togglePlay,
-            ),
+            child: glass
+                ? MicaGlassCircleButton(
+                    size: 64,
+                    iconColor: Colors.white,
+                    onPressed: _togglePlay,
+                    icon: Icon(
+                      ended
+                          ? CupertinoIcons.arrow_counterclockwise
+                          : controller.value.isPlaying
+                          ? CupertinoIcons.pause_fill
+                          : CupertinoIcons.play_fill,
+                      size: 28,
+                    ),
+                  )
+                : IconButton(
+                    iconSize: 64,
+                    icon: Icon(
+                      ended
+                          ? Icons.replay_circle_filled
+                          : controller.value.isPlaying
+                          ? Icons.pause_circle_filled
+                          : Icons.play_circle_filled,
+                      color: Colors.white,
+                    ),
+                    onPressed: _togglePlay,
+                  ),
           ),
         // Bottom scrubber + time labels.
         Positioned(
           left: 0,
           right: 0,
           bottom: 0,
-          child: Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                colors: [Colors.black54, Colors.transparent],
-              ),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                child: Row(
-                  children: [
-                    Text(
-                      _fmt(controller.value.position),
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: VideoProgressIndicator(
-                          controller,
-                          allowScrubbing: true,
-                          colors: VideoProgressColors(
-                            playedColor: Colors.white,
-                            bufferedColor: Colors.white38,
-                            backgroundColor: Colors.white24,
+          child: glass
+              ? SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: MicaGlassSurface(
+                      borderRadius: 24,
+                      useOwnLayer: true,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            _fmt(controller.value.position),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
-                        ),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              child: VideoProgressIndicator(
+                                controller,
+                                allowScrubbing: true,
+                                colors: VideoProgressColors(
+                                  playedColor: Colors.white,
+                                  bufferedColor: Colors.white38,
+                                  backgroundColor: Colors.white24,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            _fmt(controller.value.duration),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      _fmt(controller.value.duration),
-                      style: const TextStyle(color: Colors.white),
+                  ),
+                )
+              : Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [Colors.black54, Colors.transparent],
                     ),
-                  ],
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      child: Row(
+                        children: [
+                          Text(
+                            _fmt(controller.value.position),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: VideoProgressIndicator(
+                                controller,
+                                allowScrubbing: true,
+                                colors: VideoProgressColors(
+                                  playedColor: Colors.white,
+                                  bufferedColor: Colors.white38,
+                                  backgroundColor: Colors.white24,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            _fmt(controller.value.duration),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
         ),
         if (_controlsVisible)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.black54, Colors.transparent],
-                ),
-              ),
-              child: SafeArea(
-                bottom: false,
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.close, color: Colors.white),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                    Expanded(
-                      child: Text(
-                        widget.attachment.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white),
+            child: glass
+                ? SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          MicaGlassCircleButton(
+                            size: 42,
+                            iconColor: Colors.white,
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(CupertinoIcons.xmark, size: 20),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              widget.attachment.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w500,
+                                shadows: [
+                                  Shadow(color: Colors.black54, blurRadius: 6),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
+                  )
+                : Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black54, Colors.transparent],
+                      ),
+                    ),
+                    child: SafeArea(
+                      bottom: false,
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.close, color: Colors.white),
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                          Expanded(
+                            child: Text(
+                              widget.attachment.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
           ),
       ],
     );

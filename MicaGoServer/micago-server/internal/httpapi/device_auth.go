@@ -30,16 +30,17 @@ type deviceAuthKey struct{}
 // DeviceAuth serializes pairing, revocation and socket admission. Request
 // identity comes from the credential lookup, never from client metadata.
 type DeviceAuth struct {
-	mu          sync.Mutex
-	store       credentialStore
-	hub         *realtime.Hub
-	adminToken  string
-	fingerprint string
-	probeToken  string
-	lookupSlots chan struct{}
-	rateMu      sync.Mutex
-	rateTokens  float64
-	rateUpdated time.Time
+	mu              sync.Mutex
+	store           credentialStore
+	hub             *realtime.Hub
+	adminToken      string
+	fingerprint     string
+	probeToken      string
+	lookupSlots     chan struct{}
+	rateMu          sync.Mutex
+	rateTokens      float64
+	rateUpdated     time.Time
+	webLoginLimiter *webLoginRateLimiter
 }
 
 func NewDeviceAuth(store credentialStore, hub *realtime.Hub, adminToken, fingerprint string) *DeviceAuth {
@@ -47,7 +48,7 @@ func NewDeviceAuth(store credentialStore, hub *realtime.Hub, adminToken, fingerp
 	if _, err := rand.Read(b[:]); err != nil {
 		panic("secure random unavailable")
 	}
-	return &DeviceAuth{lookupSlots: make(chan struct{}, 16), rateTokens: 240, rateUpdated: time.Now(), store: store, hub: hub, adminToken: adminToken, fingerprint: fingerprint, probeToken: hex.EncodeToString(b[:])}
+	return &DeviceAuth{lookupSlots: make(chan struct{}, 16), rateTokens: 240, rateUpdated: time.Now(), store: store, hub: hub, adminToken: adminToken, fingerprint: fingerprint, probeToken: hex.EncodeToString(b[:]), webLoginLimiter: newWebLoginRateLimiter()}
 }
 func localControl(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -66,23 +67,38 @@ func deviceIdentity(r *http.Request) string {
 }
 func (a *DeviceAuth) authorize(r *http.Request) (*http.Request, int) {
 	token := requestToken(r)
-	if localControl(r) && constantTimeEqual(token, a.adminToken) {
+	viaCookie := false
+	if token == "" {
+		if cookieToken := requestCookieToken(r); cookieToken != "" {
+			token = cookieToken
+			viaCookie = true
+		}
+	}
+	if !viaCookie && localControl(r) && constantTimeEqual(token, a.adminToken) {
 		return r, http.StatusOK
 	}
-	if r.URL.Path == "/api/auth/check" && r.Method == http.MethodPost && constantTimeEqual(token, a.probeToken) {
+	if !viaCookie && r.URL.Path == "/api/auth/check" && r.Method == http.MethodPost && constantTimeEqual(token, a.probeToken) {
 		return r, http.StatusOK
 	}
 	// Old global pairing tokens never grant remote access.
 	if len(token) != 64 {
 		return r, http.StatusUnauthorized
 	}
+	if viaCookie && !a.WebUIEnabled(r.Context()) {
+		return r, http.StatusUnauthorized
+	}
 	if !a.allowCredentialLookup() {
 		return r, http.StatusTooManyRequests
 	}
+	slotTimer := time.NewTimer(500 * time.Millisecond)
 	select {
 	case a.lookupSlots <- struct{}{}:
+		slotTimer.Stop()
 		defer func() { <-a.lookupSlots }()
-	default:
+	case <-r.Context().Done():
+		slotTimer.Stop()
+		return r, http.StatusServiceUnavailable
+	case <-slotTimer.C:
 		return r, http.StatusServiceUnavailable
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -96,6 +112,24 @@ func (a *DeviceAuth) authorize(r *http.Request) (*http.Request, int) {
 	}
 	if id == "" {
 		return r, http.StatusUnauthorized
+	}
+	isWebSession := strings.HasPrefix(id, "web-")
+	if viaCookie && !isWebSession {
+		return r, http.StatusUnauthorized
+	}
+	if isWebSession {
+		if !a.WebUIEnabled(r.Context()) {
+			return r, http.StatusUnauthorized
+		}
+		if viaCookie && (r.Method != http.MethodGet && r.Method != http.MethodHead || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")) {
+			if !verifySameOrigin(r) {
+				return r, http.StatusForbidden
+			}
+		}
+		if !webClientRouteAllowed(r, id) {
+			return r, http.StatusForbidden
+		}
+		return r.WithContext(context.WithValue(r.Context(), deviceAuthKey{}, id)), http.StatusOK
 	}
 	if !clientRouteAllowed(r, id) {
 		return r, http.StatusForbidden
@@ -125,9 +159,9 @@ func clientRouteAllowed(r *http.Request, id string) bool {
 		switch p {
 		case "/ws", "/api/server/info", "/api/server/status", "/api/server/urls",
 			"/api/read-state", "/api/message-preferences", "/api/chat-preferences",
-			"/api/messages/recent", "/api/messages/history", "/api/messages/delta",
-			"/api/messages/actions/capabilities", "/api/chats", "/api/fcm/client", "/api/push/unifiedpush",
-			"/api/sync/settings", "/api/sync/rules", "/api/test-contact":
+			"/api/messages/recent", "/api/messages/history", "/api/messages/search", "/api/messages/delta",
+			"/api/messages/actions/capabilities", "/api/chats", "/api/chats/media", "/api/fcm/client", "/api/push/unifiedpush",
+			"/api/sync/settings", "/api/sync/rules", "/api/test-contact", "/api/contacts":
 			return true
 		}
 	case http.MethodPost:
@@ -139,10 +173,10 @@ func clientRouteAllowed(r *http.Request, id string) bool {
 			return true
 		}
 	case http.MethodPut:
-		return p == "/api/chats/mute" || p == "/api/sync/settings"
+		return p == "/api/chats/mute" || p == "/api/sync/settings" || p == "/api/test-contact"
 	case http.MethodPatch:
 		switch p {
-		case "/api/read-state", "/api/message-preferences", "/api/chat-preferences":
+		case "/api/read-state", "/api/message-preferences", "/api/chat-preferences", "/api/server/notifications/preview":
 			return true
 		}
 		return p == "/api/devices/"+id
@@ -160,6 +194,9 @@ func clientRouteAllowed(r *http.Request, id string) bool {
 	}
 	if parts[1] == "attachments" && r.Method == http.MethodGet {
 		return len(parts) == 4 && (parts[3] == "playable" || parts[3] == "preview")
+	}
+	if parts[1] == "contacts" && r.Method == http.MethodGet {
+		return len(parts) == 4 && parts[2] == "avatars" && parts[3] != ""
 	}
 	if parts[1] != "chats" {
 		return false

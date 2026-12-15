@@ -39,6 +39,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Show debug-only chats'), findsNothing);
     final note = find.text('These settings apply to this device.');
     await tester.scrollUntilVisible(note, 150);
     expect(

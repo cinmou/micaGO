@@ -4,6 +4,7 @@ import ServiceManagement
 /// Login item registration through macOS ServiceManagement.
 enum LaunchAtLogin {
     static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    static var needsApproval: Bool { SMAppService.mainApp.status == .requiresApproval }
 
     static var statusDescription: String {
         switch SMAppService.mainApp.status {

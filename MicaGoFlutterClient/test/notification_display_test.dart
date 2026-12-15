@@ -64,10 +64,15 @@ void main() {
           .toList();
       expect(people.map((p) => p['key']), ['account-a', 'account-b']);
       expect(people.map((p) => p['icon']), ['avatar_a', 'avatar_b']);
-      expect((android['actions'] as List).map((a) => (a as Map)['id']), [
+      final actions = (android['actions'] as List).cast<Map>();
+      expect(actions.map((a) => a['id']), [
         notificationReplyActionId,
         notificationReadActionId,
       ]);
+      expect(actions.first['allowGeneratedReplies'], isTrue);
+      final replyInput = (actions.first['inputs'] as List).first as Map;
+      expect(replyInput['allowFreeFormInput'], isTrue);
+      expect(replyInput['choices'], defaultNotificationQuickReplies);
       expect(
         NotificationTarget.parse(
           notification['payload'] as String,

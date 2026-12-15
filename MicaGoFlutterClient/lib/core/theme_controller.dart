@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -33,6 +34,9 @@ enum ThemeColorChoice {
 /// Language choice. Null locale follows the system.
 enum LanguageChoice { system, english, simplifiedChinese, traditionalChinese }
 
+/// Visual UI style choice.
+enum AppThemeStyle { md3, liquidGlass, miuix }
+
 /// App appearance + language preferences, persisted locally.
 class ThemeController extends ChangeNotifier {
   final SecureStore store;
@@ -42,6 +46,9 @@ class ThemeController extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.system;
   ThemeColorChoice colorChoice = ThemeColorChoice.micago;
   bool liquidGlassEnabled = false;
+  bool miuixEnabled = false;
+  double liquidGlassOpacity = 0.20;
+  GlassQuality liquidGlassQuality = GlassQuality.premium;
   LanguageChoice language = LanguageChoice.system;
   String? chatBackgroundPath;
   bool systemColorsAvailable = false;
@@ -64,9 +71,16 @@ class ThemeController extends ChangeNotifier {
       colorChoice == ThemeColorChoice.system;
   bool get useBlackWhite => colorChoice == ThemeColorChoice.blackWhite;
   bool get useLiquidGlass => liquidGlassEnabled;
+  bool get useMiuix => miuixEnabled;
+  AppThemeStyle get themeStyle => liquidGlassEnabled
+      ? AppThemeStyle.liquidGlass
+      : miuixEnabled
+      ? AppThemeStyle.miuix
+      : AppThemeStyle.md3;
   bool get useLinuxTheme =>
       isLinuxDesktop &&
       !liquidGlassEnabled &&
+      !miuixEnabled &&
       colorChoice == ThemeColorChoice.linuxDesktop;
   List<ThemeColorChoice> get availableColorChoices => [
     if (!isLinuxDesktop && systemColorsAvailable) ThemeColorChoice.system,
@@ -129,6 +143,9 @@ class ThemeController extends ChangeNotifier {
   static const _kMode = 'micago.theme.mode';
   static const _kColor = 'micago.theme.color';
   static const _kLiquidGlass = 'micago.theme.liquidGlass';
+  static const _kLiquidGlassOpacity = 'micago.theme.liquidGlassOpacity';
+  static const _kLiquidGlassQuality = 'micago.theme.liquidGlassQuality';
+  static const _kMiuix = 'micago.theme.miuix';
   static const _kLang = 'micago.theme.lang';
   static const _kChatBackground = 'micago.theme.chatBackgroundPath';
 
@@ -144,13 +161,25 @@ class ThemeController extends ChangeNotifier {
     themeMode = _parseMode(await store.readValue(_kMode));
     final rawColor = await store.readValue(_kColor);
     final rawGlass = await store.readValue(_kLiquidGlass);
+    final rawGlassOpacity = double.tryParse(
+      await store.readValue(_kLiquidGlassOpacity) ?? '',
+    );
+    if (rawGlassOpacity != null && rawGlassOpacity.isFinite) {
+      liquidGlassOpacity = rawGlassOpacity.clamp(0.0, 0.90);
+    }
+    liquidGlassQuality = _parseGlassQuality(
+      await store.readValue(_kLiquidGlassQuality),
+    );
+    final rawMiuix = await store.readValue(_kMiuix);
     if (rawColor == ThemeColorChoice.liquidGlass.name) {
       liquidGlassEnabled = rawGlass == null ? true : rawGlass == 'true';
+      miuixEnabled = !liquidGlassEnabled && rawMiuix == 'true';
       colorChoice = ThemeColorChoice.micago;
       await store.writeValue(_kLiquidGlass, liquidGlassEnabled ? 'true' : 'false');
       await store.writeValue(_kColor, colorChoice.name);
     } else {
       liquidGlassEnabled = rawGlass == 'true';
+      miuixEnabled = !liquidGlassEnabled && rawMiuix == 'true';
       colorChoice = _parseColor(rawColor);
     }
     language = _parseLang(await store.readValue(_kLang));
@@ -167,19 +196,66 @@ class ThemeController extends ChangeNotifier {
   Future<void> setLiquidGlassEnabled(bool enabled) async {
     liquidGlassEnabled = enabled;
     if (enabled) {
+      miuixEnabled = false;
       unawaited(ensureLiquidGlassInitialized());
     }
     notifyListeners();
     await store.writeValue(_kLiquidGlass, enabled ? 'true' : 'false');
+    if (enabled) {
+      await store.writeValue(_kMiuix, 'false');
+    }
+  }
+
+  Future<void> setMiuixEnabled(bool enabled) async {
+    miuixEnabled = enabled;
+    if (enabled) {
+      liquidGlassEnabled = false;
+    }
+    notifyListeners();
+    await store.writeValue(_kMiuix, enabled ? 'true' : 'false');
+    if (enabled) {
+      await store.writeValue(_kLiquidGlass, 'false');
+    }
+  }
+
+  Future<void> setThemeStyle(AppThemeStyle style) async {
+    liquidGlassEnabled = style == AppThemeStyle.liquidGlass;
+    miuixEnabled = style == AppThemeStyle.miuix;
+    if (liquidGlassEnabled) {
+      unawaited(ensureLiquidGlassInitialized());
+    }
+    notifyListeners();
+    await store.writeValue(_kLiquidGlass, liquidGlassEnabled ? 'true' : 'false');
+    await store.writeValue(_kMiuix, miuixEnabled ? 'true' : 'false');
+  }
+
+  Future<void> setLiquidGlassOpacity(double value, {bool save = true}) async {
+    if (!value.isFinite) return;
+    liquidGlassOpacity = value.clamp(0.0, 0.90);
+    notifyListeners();
+    if (!save) return;
+    await store.writeValue(
+      _kLiquidGlassOpacity,
+      liquidGlassOpacity.toStringAsFixed(3),
+    );
+  }
+
+  Future<void> setLiquidGlassQuality(GlassQuality quality) async {
+    if (liquidGlassQuality == quality) return;
+    liquidGlassQuality = quality;
+    notifyListeners();
+    await store.writeValue(_kLiquidGlassQuality, quality.name);
   }
 
   Future<void> setColorChoice(ThemeColorChoice choice) async {
     if (choice == ThemeColorChoice.liquidGlass) {
       liquidGlassEnabled = true;
+      miuixEnabled = false;
       unawaited(ensureLiquidGlassInitialized());
       colorChoice = ThemeColorChoice.micago;
       notifyListeners();
       await store.writeValue(_kLiquidGlass, 'true');
+      await store.writeValue(_kMiuix, 'false');
       await store.writeValue(_kColor, colorChoice.name);
       return;
     }
@@ -284,4 +360,9 @@ class ThemeController extends ChangeNotifier {
       orElse: () => LanguageChoice.system,
     );
   }
+
+  GlassQuality _parseGlassQuality(String? v) => GlassQuality.values.firstWhere(
+    (q) => q.name == v,
+    orElse: () => GlassQuality.premium,
+  );
 }

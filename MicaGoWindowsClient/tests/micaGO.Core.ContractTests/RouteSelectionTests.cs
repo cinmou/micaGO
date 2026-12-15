@@ -7,6 +7,10 @@ internal static class RouteSelectionTests
 
     public static void Run()
     {
+        var vpn = new ConnectionEndpoint(EndpointKind.Lan, "https://100.64.0.1:3001", "wss://100.64.0.1:3001/ws");
+        Equal("VPN · " + vpn.BaseUrl, EndpointUrls.RouteTitle(vpn));
+        Equal(vpn.BaseUrl, EndpointUrls.RouteTitle(vpn with { Vpn = false }));
+        Equal("VPN · " + Lan, EndpointUrls.RouteTitle(vpn with { BaseUrl = Lan, Vpn = true }));
         var ok = new RouteProbe(true, TimeSpan.FromMilliseconds(38));
         var down = new RouteProbe(false, null);
 

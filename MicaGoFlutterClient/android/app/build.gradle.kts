@@ -66,9 +66,26 @@ android {
         }
     }
 
+    androidResources {
+        // Keep English + Simplified/Traditional Chinese Android resources only;
+        // strips dozens of unused locale strings bundled by AndroidX/ML Kit.
+        localeFilters += listOf("en", "zh", "zh-rCN", "zh-rTW", "b+zh+Hans", "b+zh+Hant")
+    }
+
+    packaging {
+        jniLibs {
+            // sqflite_common_ffi is desktop-only (Linux/Windows); Android uses
+            // the platform SQLite via sqflite, so exclude the duplicate native
+            // libsqlite3.so pulled transitively by sqlite3_flutter_libs.
+            excludes += listOf("**/libsqlite3.so")
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
             // C62: keep ML Kit barcode classes — R8 full mode stripped them and
             // the QR scanner NPE'd in release builds only (see proguard-rules.pro).
             proguardFiles(

@@ -12,8 +12,8 @@ import (
 )
 
 type lanVisibilityService interface {
-	HiddenLANEndpoints(context.Context) ([]string, error)
-	SetHiddenLANEndpoints(context.Context, []string) error
+	LANPreferences(context.Context) ([]string, map[string]bool, error)
+	SetLANPreferences(context.Context, []string, map[string]bool) error
 }
 
 func (h *Handlers) SetLANVisibility(service lanVisibilityService, events eventBroadcaster) {
@@ -26,7 +26,8 @@ func (h *Handlers) PutLANVisibility(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		HiddenURLs []string `json:"hiddenBaseUrls"`
+		VPN        map[string]bool `json:"vpnOverrides"`
+		HiddenURLs []string        `json:"hiddenBaseUrls"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
 	decoder.DisallowUnknownFields()
@@ -51,9 +52,15 @@ func (h *Handlers) PutLANVisibility(w http.ResponseWriter, r *http.Request) {
 			hidden = append(hidden, value)
 		}
 	}
+	for base := range request.VPN {
+		if base == "" || config.ValidatePublicBaseURL(base) != nil {
+			writeBadRequest(w, "invalid VPN endpoint")
+			return
+		}
+	}
 	sort.Strings(hidden)
 	before := h.buildServerURLs().ConnectionRevision
-	if err := h.lanVisibility.SetHiddenLANEndpoints(r.Context(), hidden); err != nil {
+	if err := h.lanVisibility.SetLANPreferences(r.Context(), hidden, request.VPN); err != nil {
 		h.logInternal("LAN visibility", err)
 		writeInternalError(w)
 		return

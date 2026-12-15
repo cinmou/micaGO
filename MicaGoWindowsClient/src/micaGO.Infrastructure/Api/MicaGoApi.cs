@@ -54,10 +54,25 @@ public sealed class MicaGoApi : IMicaGoApi
     public string BaseUrl { get; private set; }
     public Task<JsonDocument> GetServerUrlsAsync(CancellationToken ct = default) => GetJsonAsync("api/server/urls", ct);
 
+    private static readonly TimeSpan StandardRequestTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PreviewDownloadTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan AttachmentDownloadTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan AttachmentUploadTimeout = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan WebSocketHandshakeTimeout = TimeSpan.FromSeconds(15);
+
+    private static CancellationTokenSource WithTimeout(CancellationToken cancellationToken, TimeSpan timeout)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(timeout);
+        return cts;
+    }
+
     private HttpClient CreateClient(string baseUrl, string token, string? fingerprint)
     {
         var http = SecureTransport.CreateClient(baseUrl, fingerprint, new CredentialSessionHandler(_credential));
-        http.Timeout = TimeSpan.FromSeconds(30);
+        // Per-operation CancellationTokenSources govern timeouts so large
+        // attachment uploads and server-side video transcodes are not aborted at 30s.
+        http.Timeout = Timeout.InfiniteTimeSpan;
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         return http;
@@ -100,8 +115,9 @@ public sealed class MicaGoApi : IMicaGoApi
 
     public async Task<ChatPreferences> PatchChatPreferencesAsync(ChatPreferenceMutation mutation, CancellationToken cancellationToken = default)
     {
-        using var response = await Client.PatchAsJsonAsync("api/chat-preferences", mutation, cancellationToken);
-        using var document = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.PatchAsJsonAsync("api/chat-preferences", mutation, cts.Token);
+        using var document = await ReadJsonResponseAsync(response, cts.Token);
         return document.RootElement.Deserialize<ChatPreferences>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new MicaGoApiException("Invalid chat preferences.");
     }
@@ -115,8 +131,9 @@ public sealed class MicaGoApi : IMicaGoApi
 
     public async Task<ReadState> PatchReadStateAsync(ReadStateMutation mutation, CancellationToken cancellationToken = default)
     {
-        using var response = await Client.PatchAsJsonAsync("api/read-state", mutation, cancellationToken);
-        using var document = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.PatchAsJsonAsync("api/read-state", mutation, cts.Token);
+        using var document = await ReadJsonResponseAsync(response, cts.Token);
         return document.RootElement.Deserialize<ReadState>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new MicaGoApiException("Invalid read state.");
     }
@@ -130,8 +147,9 @@ public sealed class MicaGoApi : IMicaGoApi
 
     public async Task<MessagePreferences> PatchMessagePreferencesAsync(MessagePreferenceMutation mutation, CancellationToken cancellationToken = default)
     {
-        using var response = await Client.PatchAsJsonAsync("api/message-preferences", mutation, cancellationToken);
-        using var document = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.PatchAsJsonAsync("api/message-preferences", mutation, cts.Token);
+        using var document = await ReadJsonResponseAsync(response, cts.Token);
         return document.RootElement.Deserialize<MessagePreferences>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new MicaGoApiException("Invalid message preferences.");
     }
@@ -151,12 +169,37 @@ public sealed class MicaGoApi : IMicaGoApi
             .ToArray();
     }
 
-    public async Task<MessageHistoryPage> GetMessageHistoryAsync(IReadOnlyList<string> chatIds, int limit = 50, string? before = null, CancellationToken cancellationToken = default)
+    public async Task<MessageHistoryPage> GetMessageHistoryAsync(IReadOnlyList<string> chatIds, int limit = 50, string? before = null, CancellationToken cancellationToken = default, string? around = null)
     {
         if (chatIds.Count == 0) return new MessageHistoryPage([], null, false);
         var routes = string.Join('&', chatIds.Distinct(StringComparer.OrdinalIgnoreCase).Select(id => $"chatGuid={Uri.EscapeDataString(id)}"));
         var cursor = string.IsNullOrWhiteSpace(before) ? string.Empty : $"&before={Uri.EscapeDataString(before)}";
-        using var document = await GetJsonAsync($"api/messages/history?{routes}&limit={limit}{cursor}", cancellationToken);
+        var aroundParam = string.IsNullOrWhiteSpace(around) ? string.Empty : $"&around={Uri.EscapeDataString(around)}";
+        return await FetchHistoryPageAsync($"api/messages/history?{routes}&limit={limit}{cursor}{aroundParam}", cancellationToken);
+    }
+
+    public async Task<MessageHistoryPage> GetChatMediaAsync(IReadOnlyList<string> chatIds, string kind, int limit = 50, string? before = null, CancellationToken cancellationToken = default)
+    {
+        if (chatIds.Count == 0) return new MessageHistoryPage([], null, false);
+        var routes = string.Join('&', chatIds.Distinct(StringComparer.OrdinalIgnoreCase).Select(id => $"chatGuid={Uri.EscapeDataString(id)}"));
+        var cursor = string.IsNullOrWhiteSpace(before) ? string.Empty : $"&before={Uri.EscapeDataString(before)}";
+        return await FetchHistoryPageAsync($"api/chats/media?{routes}&kind={Uri.EscapeDataString(kind)}&limit={limit}{cursor}", cancellationToken);
+    }
+
+    public async Task<MessageHistoryPage> SearchMessagesAsync(string query, IReadOnlyList<string>? chatIds = null, int limit = 50, string? before = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return new MessageHistoryPage([], null, false);
+        var q = $"q={Uri.EscapeDataString(query.Trim())}&limit={limit}";
+        if (chatIds is { Count: > 0 })
+            q += "&" + string.Join('&', chatIds.Distinct(StringComparer.OrdinalIgnoreCase).Select(id => $"chatGuid={Uri.EscapeDataString(id)}"));
+        if (!string.IsNullOrWhiteSpace(before))
+            q += $"&before={Uri.EscapeDataString(before)}";
+        return await FetchHistoryPageAsync($"api/messages/search?{q}", cancellationToken);
+    }
+
+    private async Task<MessageHistoryPage> FetchHistoryPageAsync(string relativeUrl, CancellationToken cancellationToken)
+    {
+        using var document = await GetJsonAsync(relativeUrl, cancellationToken);
         if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
         {
             throw new MicaGoApiException("The server returned an invalid message history page.");
@@ -180,12 +223,55 @@ public sealed class MicaGoApi : IMicaGoApi
         return new MessageDelta(messages, chats, GetLong(root, "cursor") ?? since ?? -1, GetBoolean(root, "hasMore") ?? false);
     }
 
+    public async Task<ServerContactsSnapshot> GetContactsAsync(long? since = null, CancellationToken cancellationToken = default)
+    {
+        var path = since is null ? "api/contacts" : $"api/contacts?since={since.Value}";
+        using var document = await GetJsonAsync(path, cancellationToken);
+        var root = document.RootElement;
+        var syncEnabled = GetBoolean(root, "syncEnabled") ?? false;
+        var revision = GetLong(root, "revision") ?? 0;
+        var unchanged = GetBoolean(root, "unchanged") ?? false;
+        var contacts = new List<ServerContactRecord>();
+        if (root.TryGetProperty("contacts", out var rows) && rows.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in rows.EnumerateArray().WhereObject())
+            {
+                var id = GetString(row, "id")?.Trim() ?? string.Empty;
+                var name = GetString(row, "name")?.Trim() ?? string.Empty;
+                var addresses = GetStringArray(row, "addresses");
+                var avatarHash = GetString(row, "avatarHash")?.Trim();
+                if (name.Length > 0 && addresses.Count > 0)
+                    contacts.Add(new ServerContactRecord(id, name, addresses, string.IsNullOrEmpty(avatarHash) ? null : avatarHash));
+            }
+        }
+        return new ServerContactsSnapshot(syncEnabled, revision, unchanged, contacts);
+    }
+
+    public async Task<byte[]?> GetContactAvatarAsync(string hash, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(hash)) return null;
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.GetAsync($"api/contacts/avatars/{Uri.EscapeDataString(hash.Trim())}", cts.Token);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        if (!response.IsSuccessStatusCode)
+        {
+            _credential.EnsureAllowed();
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+                throw new MicaGoApiException("The connection endpoint returned HTTP 401.", 401, code: "http_401");
+            throw new MicaGoApiException($"The server returned HTTP {(int)response.StatusCode}.", (int)response.StatusCode);
+        }
+        var bytes = await response.Content.ReadAsByteArrayAsync(cts.Token);
+        _credential.EnsureAllowed();
+        return bytes.Length == 0 ? null : bytes;
+    }
+
     public async Task<Message> SendTextAsync(string chatId, string text, string? tempId = null, CancellationToken cancellationToken = default)
     {
         var encoded = Uri.EscapeDataString(chatId);
         var payload = new { tempGuid = tempId ?? Guid.NewGuid().ToString("N"), message = text };
-        using var response = await Client.PostAsJsonAsync($"api/chats/{encoded}/send", payload, cancellationToken);
-        using var document = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.PostAsJsonAsync($"api/chats/{encoded}/send", payload, cts.Token);
+        using var document = await ReadJsonResponseAsync(response, cts.Token);
         // Flutter parity: 202 means AppleScript accepted the send but chat.db
         // confirmation is still pending. It is not a server Message and must
         // never replace the optimistic row (the payload has no isFromMe/guid).
@@ -211,15 +297,18 @@ public sealed class MicaGoApi : IMicaGoApi
         var content = new ProgressStreamContent(file, progress);
         content.Headers.ContentType = new MediaTypeHeaderValue(MimeFor(filePath));
         multipart.Add(content, "file", Path.GetFileName(filePath));
-        using var response = await Client.PostAsync($"api/chats/{Uri.EscapeDataString(chatId)}/send-attachment", multipart, cancellationToken);
-        using var document = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, AttachmentUploadTimeout);
+        using var response = await Client.PostAsync($"api/chats/{Uri.EscapeDataString(chatId)}/send-attachment", multipart, cts.Token);
+        using var document = await ReadJsonResponseAsync(response, cts.Token);
         return new AttachmentUploadResult(GetString(document.RootElement, "filename"));
     }
 
-    public async Task<byte[]> GetAttachmentBytesAsync(string attachmentId, bool preview = false, bool playable = false, CancellationToken cancellationToken = default)
+    public async Task CopyAttachmentAsync(string attachmentId, Stream destination, bool preview = false, bool playable = false, CancellationToken cancellationToken = default)
     {
         var suffix = playable ? "/playable" : preview ? "/preview" : string.Empty;
-        using var response = await Client.GetAsync($"api/attachments/{Uri.EscapeDataString(attachmentId)}{suffix}", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var timeout = preview ? PreviewDownloadTimeout : AttachmentDownloadTimeout;
+        using var cts = WithTimeout(cancellationToken, timeout);
+        using var response = await Client.GetAsync($"api/attachments/{Uri.EscapeDataString(attachmentId)}{suffix}", HttpCompletionOption.ResponseHeadersRead, cts.Token);
         if (!response.IsSuccessStatusCode)
         {
             _credential.EnsureAllowed();
@@ -227,9 +316,8 @@ public sealed class MicaGoApi : IMicaGoApi
                 throw new MicaGoApiException("The connection endpoint returned HTTP 401.", 401, code: "http_401");
             throw new MicaGoApiException($"The server returned HTTP {(int)response.StatusCode}.", (int)response.StatusCode);
         }
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        await response.Content.CopyToAsync(destination, cts.Token);
         _credential.EnsureAllowed();
-        return bytes;
     }
 
     public async Task<MessageActionCapabilities> GetMessageActionCapabilitiesAsync(CancellationToken cancellationToken = default)
@@ -265,16 +353,18 @@ public sealed class MicaGoApi : IMicaGoApi
 
     public async Task<ServerSyncSettings> SetSyncSettingsAsync(ServerSyncSettings settings, CancellationToken cancellationToken = default)
     {
-        using var response = await Client.PutAsJsonAsync("api/sync/settings", settings, cancellationToken);
-        using var document = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.PutAsJsonAsync("api/sync/settings", settings, cts.Token);
+        using var document = await ReadJsonResponseAsync(response, cts.Token);
         var root = document.RootElement;
         return MapSyncSettings(root.TryGetProperty("settings", out var nested) ? nested : root);
     }
 
     public async Task<string> RegisterDeviceAsync(DeviceRegistration registration, CancellationToken cancellationToken = default)
     {
-        using var response = await Client.PostAsJsonAsync("api/devices/register", registration, cancellationToken);
-        using var document = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.PostAsJsonAsync("api/devices/register", registration, cts.Token);
+        using var document = await ReadJsonResponseAsync(response, cts.Token);
         var root = document.RootElement;
         var data = root.TryGetProperty("data", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : root;
         return GetString(data, "id") ?? registration.Id;
@@ -282,8 +372,9 @@ public sealed class MicaGoApi : IMicaGoApi
 
     public async Task HeartbeatDeviceAsync(string deviceId, CancellationToken cancellationToken = default)
     {
-        using var response = await Client.PostAsync($"api/devices/{Uri.EscapeDataString(deviceId)}/heartbeat", null, cancellationToken);
-        using var _ = await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.PostAsync($"api/devices/{Uri.EscapeDataString(deviceId)}/heartbeat", null, cts.Token);
+        using var _ = await ReadJsonResponseAsync(response, cts.Token);
     }
 
     public async IAsyncEnumerable<RealtimeEvent> ListenRealtimeAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -300,10 +391,14 @@ public sealed class MicaGoApi : IMicaGoApi
         using var connectionLifetime = linked;
         using var socket = new ClientWebSocket();
         if (uri.Scheme != "wss") throw new ConnectionException("WebSocket requires WSS.");
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(25);
         socket.Options.RemoteCertificateValidationCallback = (_, cert, _, errors) => SecureTransport.ValidateCertificate(cert, errors, pin);
         socket.Options.SetRequestHeader("Authorization", $"Bearer {_token}");
         _credential.EnsureAllowed();
-        await socket.ConnectAsync(uri, linked.Token);
+        using (var handshakeCts = WithTimeout(linked.Token, WebSocketHandshakeTimeout))
+        {
+            await socket.ConnectAsync(uri, handshakeCts.Token);
+        }
         _credential.EnsureAllowed();
         var buffer = new byte[64 * 1024];
         while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
@@ -360,16 +455,18 @@ public sealed class MicaGoApi : IMicaGoApi
 
     private async Task SendActionAsync(HttpMethod method, string path, object? payload, CancellationToken cancellationToken)
     {
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
         using var request = new HttpRequestMessage(method, path);
         if (payload is not null) request.Content = JsonContent.Create(payload);
-        using var response = await Client.SendAsync(request, cancellationToken);
-        using var _ = await ReadJsonResponseAsync(response, cancellationToken);
+        using var response = await Client.SendAsync(request, cts.Token);
+        using var _ = await ReadJsonResponseAsync(response, cts.Token);
     }
 
     private async Task<JsonDocument> GetJsonAsync(string path, CancellationToken cancellationToken)
     {
-        using var response = await Client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        return await ReadJsonResponseAsync(response, cancellationToken);
+        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var response = await Client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        return await ReadJsonResponseAsync(response, cts.Token);
     }
 
     private async Task<JsonDocument> ReadJsonResponseAsync(HttpResponseMessage response, CancellationToken cancellationToken)
@@ -463,7 +560,37 @@ public sealed class MicaGoApi : IMicaGoApi
     private static string BuildInitials(string? title) { var words = (title ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); return words.Length == 0 || char.IsDigit(words[0][0]) || words[0][0] == '+' ? "#" : words.Length == 1 ? words[0][..1].ToUpper(CultureInfo.CurrentCulture) : string.Concat(words[0][..1], words[1][..1]).ToUpper(CultureInfo.CurrentCulture); }
     private static string FormatService(string value) => value.Trim().ToLowerInvariant() switch { "imessage" => "iMessage", "sms" => "SMS", "rcs" => "RCS", _ => "Unknown" };
     private static string FormatMessageTime(long milliseconds) => milliseconds <= 0 ? DateTime.Now.ToString("HH:mm", CultureInfo.CurrentCulture) : DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
-    private static string MimeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch { ".jpg" or ".jpeg" => "image/jpeg", ".png" => "image/png", ".gif" => "image/gif", ".mp4" => "video/mp4", ".mov" => "video/quicktime", ".m4a" => "audio/mp4", ".mp3" => "audio/mpeg", ".wav" => "audio/wav", ".pdf" => "application/pdf", _ => "application/octet-stream" };
+    private static string MimeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".png" => "image/png",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".heic" or ".heif" or ".heics" => "image/heic",
+        ".bmp" => "image/bmp",
+        ".svg" => "image/svg+xml",
+        ".tif" or ".tiff" => "image/tiff",
+        ".mp4" or ".m4v" => "video/mp4",
+        ".mov" => "video/quicktime",
+        ".3gp" => "video/3gpp",
+        ".mkv" => "video/x-matroska",
+        ".webm" => "video/webm",
+        ".avi" => "video/x-msvideo",
+        ".m4a" => "audio/mp4",
+        ".caf" => "audio/x-caf",
+        ".mp3" => "audio/mpeg",
+        ".wav" => "audio/wav",
+        ".aac" => "audio/aac",
+        ".aiff" => "audio/aiff",
+        ".ogg" => "audio/ogg",
+        ".opus" => "audio/opus",
+        ".flac" => "audio/flac",
+        ".pdf" => "application/pdf",
+        ".txt" => "text/plain",
+        ".vcf" => "text/vcard",
+        ".zip" => "application/zip",
+        _ => "application/octet-stream",
+    };
     private static string? GetString(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     private static int? GetInt(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.TryGetInt32(out var result) ? result : null;
     private static long? GetLong(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.TryGetInt64(out var result) ? result : null;

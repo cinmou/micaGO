@@ -82,7 +82,12 @@ class ChatComposerInput extends StatelessWidget {
       decoration: InputDecoration(
         hintText: hint,
         hintStyle: TextStyle(color: hintColor, fontSize: 16, height: 1.3),
+        filled: false,
+        fillColor: Colors.transparent,
         border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
         isCollapsed: true,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
       ),

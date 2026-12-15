@@ -325,3 +325,61 @@ func TestPairedDevicePutSyncSettingsOnlyTogglesAllowSMSSend(t *testing.T) {
 		t.Fatalf("missing allowSmsSend: got %d, want 400", badRec.Code)
 	}
 }
+
+func TestPairedDeviceCanToggleTestContact(t *testing.T) {
+	ctx := context.Background()
+	db, err := relaydb.Open(filepath.Join(t.TempDir(), "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := realtime.NewHub()
+	defer hub.Close()
+
+	code, _, err := db.CreatePairingCode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := db.RedeemPairingCode(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := &Handlers{}
+	h.SetTestContactService(db)
+	auth := NewDeviceAuth(db, hub, "test-admin", "pin")
+	router := NewRouter(h, hub, auth)
+
+	putReq := httptest.NewRequest(http.MethodPut, "/api/test-contact", strings.NewReader(`{"enabled":true}`))
+	putReq.Header.Set("Authorization", "Bearer "+token)
+	putRec := httptest.NewRecorder()
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("paired device PUT /api/test-contact: got %d, want 200 (%s)", putRec.Code, putRec.Body.String())
+	}
+
+	enabled, err := db.TestContactEnabled(ctx)
+	if err != nil || !enabled {
+		t.Fatalf("expected test contact enabled=true, got enabled=%v err=%v", enabled, err)
+	}
+
+	// Injecting synthetic inbound messages remains local-admin only.
+	inboundReq := httptest.NewRequest(http.MethodPost, "/api/test-contact/inbound", strings.NewReader(`{"text":"hi"}`))
+	inboundReq.Header.Set("Authorization", "Bearer "+token)
+	inboundRec := httptest.NewRecorder()
+	router.ServeHTTP(inboundRec, inboundReq)
+	if inboundRec.Code != http.StatusForbidden {
+		t.Fatalf("paired device POST /api/test-contact/inbound: got %d, want 403", inboundRec.Code)
+	}
+
+	// Paired device is allowed to PATCH notification preview, but not POST full notifications config.
+	previewReq := httptest.NewRequest(http.MethodPatch, "/api/server/notifications/preview", strings.NewReader(`{"preview":"sender"}`))
+	previewReq.Header.Set("Authorization", "Bearer "+token)
+	previewRec := httptest.NewRecorder()
+	auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(previewRec, previewReq)
+	if previewRec.Code != http.StatusOK {
+		t.Fatalf("paired device PATCH /api/server/notifications/preview: got %d, want 200", previewRec.Code)
+	}
+}

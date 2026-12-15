@@ -67,7 +67,8 @@ public sealed class VcfContactImporter(LocalCacheStore cache)
         foreach (var identity in identities)
         {
             var existing = await cache.ResolveContactAsync(identity, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(existing?.ContactId)) return existing.ContactId;
+            if (existing is not null && !string.Equals(existing.Source, "server", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(existing.ContactId))
+                return existing.ContactId;
         }
         return "vcf:" + Guid.NewGuid().ToString("N");
     }

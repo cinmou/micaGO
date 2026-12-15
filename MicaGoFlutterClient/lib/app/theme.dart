@@ -1,4 +1,7 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../core/platform/linux_desktop.dart';
 
@@ -181,6 +184,233 @@ class MicaGoTheme {
     );
   }
 
+  /// Preserves the legacy `dynamic_color 1.8.1` surface role behavior where
+  /// `surfaceContainer*` fell back to `surface`, keeping default MD3 top bars
+  /// and surfaces identical on Android dynamic-color devices after upgrading
+  /// `dynamic_color` to 1.9.0.
+  static ColorScheme preserveLegacyDynamicSurfaces(ColorScheme scheme) =>
+      scheme.copyWith(
+        surfaceContainerLowest: scheme.surface,
+        surfaceContainerLow: scheme.surface,
+        surfaceContainer: scheme.surface,
+        surfaceContainerHigh: scheme.surface,
+        surfaceContainerHighest: scheme.surface,
+      );
+
+  /// Apple iOS 27 Liquid Glass ThemeData (used ONLY when Liquid Glass is on).
+  /// Strictly follows Apple iOS 27 / `liquid_glass_widgets 1.29` guidelines:
+  /// scrolling inset-grouped cards stay crisp opaque (`#FFFFFF` / `#1C1C1E`,
+  /// 26pt continuous superellipse) over `#F2F2F7` / `#000000` grouped canvas,
+  /// while floating chrome and lifted controls carry live refractive glass.
+  static ThemeData liquidGlass(
+    ColorScheme scheme, {
+    double glassOpacity = 0.20,
+    String? extraEmojiFont,
+  }) {
+    final base = fromScheme(scheme, extraEmojiFont: extraEmojiFont);
+    final dark = scheme.brightness == Brightness.dark;
+    final canvasColor = dark
+        ? const Color(0xFF000000)
+        : const Color(0xFFF2F2F7);
+    final cardColor = dark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF);
+    final cardStroke = dark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.05);
+    final hairlineColor = dark
+        ? const Color(0xFF38383A)
+        : const Color(0xFFE5E5EA);
+    return base.copyWith(
+      scaffoldBackgroundColor: canvasColor,
+      canvasColor: canvasColor,
+      cupertinoOverrideTheme: CupertinoThemeData(
+        brightness: scheme.brightness,
+        primaryColor: scheme.primary,
+        scaffoldBackgroundColor: canvasColor,
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: GlassPageTransitionsBuilder(),
+          TargetPlatform.iOS: GlassPageTransitionsBuilder(),
+          TargetPlatform.macOS: GlassPageTransitionsBuilder(),
+        },
+      ),
+      cardTheme: CardThemeData(
+        clipBehavior: Clip.antiAlias,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        color: cardColor,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(26),
+          side: BorderSide(color: cardStroke, width: 0.6),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: hairlineColor,
+        thickness: 0.5,
+        space: 1,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: const StadiumBorder(),
+          elevation: 0,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: const StadiumBorder(),
+          side: BorderSide(color: cardStroke, width: 0.8),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(22),
+        ),
+      ),
+      chipTheme: base.chipTheme.copyWith(shape: const StadiumBorder()),
+    );
+  }
+
+  /// HyperOS / Miuix ThemeData strictly following `flutter_miuix` design rules
+  /// (used ONLY when Miuix theme is enabled). Uses authentic HyperOS surface
+  /// hierarchy (`surface` canvas + borderless `MiuixSquircleBorder(16)` cards),
+  /// hairline `dividerLine`, and 16dp squircle controls.
+  static ThemeData miuix(
+    MiuixColors miuix,
+    Brightness brightness, {
+    String? extraEmojiFont,
+  }) {
+    final dark = brightness == Brightness.dark;
+    final scheme =
+        (dark ? const ColorScheme.dark() : const ColorScheme.light()).copyWith(
+          primary: miuix.primary,
+          onPrimary: miuix.onPrimary,
+          primaryContainer: miuix.tertiaryContainer,
+          onPrimaryContainer: miuix.onTertiaryContainer,
+          secondary: miuix.secondaryVariant,
+          onSecondary: miuix.onSecondaryVariant,
+          secondaryContainer: miuix.secondaryVariant,
+          onSecondaryContainer: miuix.onSecondaryVariant,
+          tertiary: miuix.primaryVariant,
+          onTertiary: miuix.onPrimary,
+          tertiaryContainer: miuix.tertiaryContainer,
+          onTertiaryContainer: miuix.onTertiaryContainer,
+          error: miuix.error,
+          onError: miuix.onError,
+          errorContainer: miuix.errorContainer,
+          onErrorContainer: miuix.onErrorContainer,
+          surface: miuix.surface,
+          onSurface: miuix.onSurface,
+          onSurfaceVariant: miuix.onSurfaceVariantSummary,
+          surfaceContainerLowest: miuix.background,
+          surfaceContainerLow: miuix.surfaceContainer,
+          surfaceContainer: miuix.surfaceContainer,
+          surfaceContainerHigh: dark
+              ? miuix.surfaceContainerHighest
+              : miuix.surfaceContainer,
+          surfaceContainerHighest: miuix.surfaceContainerHighest,
+          outline: miuix.outline,
+          outlineVariant: miuix.dividerLine,
+          surfaceTint: Colors.transparent,
+        );
+    final base = fromScheme(scheme, extraEmojiFont: extraEmojiFont);
+    final buttonShape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(MiuixButtonDefaults.cornerRadius),
+    );
+    return base.copyWith(
+      scaffoldBackgroundColor: miuix.surface,
+      canvasColor: miuix.surface,
+      cardTheme: CardThemeData(
+        clipBehavior: Clip.antiAlias,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        color: miuix.surfaceContainer,
+        surfaceTintColor: Colors.transparent,
+        shape: const MiuixSquircleBorder(
+          cornerRadius: MiuixCardDefaults.cornerRadius,
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: miuix.dividerLine,
+        thickness: 0.5,
+        space: 1,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: miuix.background,
+        surfaceTintColor: Colors.transparent,
+        shape: const MiuixSquircleBorder(
+          cornerRadius: MiuixDialogDefaults.cornerRadius,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: miuix.background,
+        modalBackgroundColor: miuix.background,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(MiuixBottomSheetDefaults.cornerRadius),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: miuix.surfaceContainer,
+        surfaceTintColor: Colors.transparent,
+        shape: const MiuixSquircleBorder(cornerRadius: 16),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+          backgroundColor: miuix.primary,
+          foregroundColor: miuix.onPrimary,
+          disabledBackgroundColor: miuix.disabledPrimaryButton,
+          disabledForegroundColor: miuix.disabledOnPrimaryButton,
+          shape: buttonShape,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+          foregroundColor: miuix.onSecondaryVariant,
+          backgroundColor: miuix.secondaryVariant,
+          side: BorderSide.none,
+          shape: buttonShape,
+        ),
+      ),
+      chipTheme: base.chipTheme.copyWith(
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        side: BorderSide.none,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: miuix.secondaryContainer,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(
+            MiuixTextFieldDefaults.cornerRadius,
+          ),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(
+            MiuixTextFieldDefaults.cornerRadius,
+          ),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(
+            MiuixTextFieldDefaults.cornerRadius,
+          ),
+          borderSide: BorderSide(
+            color: miuix.primary,
+            width: MiuixTextFieldDefaults.borderWidth,
+          ),
+        ),
+      ),
+    );
+  }
+
   static ColorScheme blackWhiteScheme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     return (dark ? const ColorScheme.dark() : const ColorScheme.light())
@@ -268,65 +498,62 @@ class MicaGoTheme {
         : resolvedBase.primary;
     final onPrimary = useBrandBlue ? Colors.white : resolvedBase.onPrimary;
     final primaryContainer = useBrandBlue
-        ? (dark ? const Color(0xFF0B3D77) : const Color(0xFFD7EAFF))
+        ? (dark ? const Color(0xFF0D2C4D) : const Color(0xFFE1F0FF))
         : resolvedBase.primaryContainer;
     final onPrimaryContainer = useBrandBlue
-        ? (dark ? const Color(0xFFEAF4FF) : const Color(0xFF002D5C))
+        ? (dark ? const Color(0xFF64B5FF) : const Color(0xFF004099))
         : resolvedBase.onPrimaryContainer;
-    final tertiary = useBrandBlue ? primary : resolvedBase.tertiary;
+    final tertiary = useBrandBlue
+        ? (dark ? const Color(0xFF30D158) : const Color(0xFF34C759))
+        : resolvedBase.tertiary;
     final onTertiary = useBrandBlue ? Colors.white : resolvedBase.onTertiary;
-    final neutral =
-        (brightness == Brightness.light &&
-            primary == const Color(0xFF111111)) ||
-        (brightness == Brightness.dark && primary == const Color(0xFFFFFFFF));
-    final surface = Color.alphaBlend(
-      primary.withValues(
-        alpha: dark ? (neutral ? 0.015 : 0.07) : (neutral ? 0.01 : 0.045),
-      ),
-      dark ? const Color(0xFF080A0F) : const Color(0xFFFAFBFD),
-    );
-    final surfaceLow = Color.alphaBlend(
-      primary.withValues(
-        alpha: dark ? (neutral ? 0.02 : 0.09) : (neutral ? 0.015 : 0.06),
-      ),
-      dark ? const Color(0xFF10131A) : const Color(0xFFF5F7FB),
-    );
-    final surfaceHigh = Color.alphaBlend(
-      primary.withValues(
-        alpha: dark ? (neutral ? 0.03 : 0.11) : (neutral ? 0.015 : 0.055),
-      ),
-      dark ? const Color(0xFF1A1D24) : const Color(0xFFFFFFFF),
-    );
-    final onSurface = dark ? const Color(0xFFF5F5F7) : const Color(0xFF111827);
+    // Pure Apple iOS 26/27 HIG neutral grouped & fill palette (zero M3 blue wash).
+    final canvas = dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
+    final card = dark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF);
+    final elevated = dark ? const Color(0xFF2C2C2E) : const Color(0xFFF2F2F7);
+    final fill = dark ? const Color(0xFF3A3A3C) : const Color(0xFFE5E5EA);
+    final onSurface = dark ? const Color(0xFFFFFFFF) : const Color(0xFF000000);
     final onSurfaceVariant = dark
-        ? const Color(0xFFC7C7CC)
-        : const Color(0xFF4B5563);
-    final incoming = dark ? const Color(0xEE1C1C1E) : const Color(0xEFFFFFFF);
-    final onIncoming = dark ? const Color(0xFFF5F5F7) : const Color(0xFF111827);
-    final outlineVariant = Color.alphaBlend(
-      primary.withValues(alpha: neutral ? 0.08 : 0.18),
-      dark ? const Color(0x665A5A5F) : const Color(0x66B7C7DA),
-    );
+        ? const Color(0xFF8E8E93)
+        : const Color(0xFF6E6E73);
+    final error = dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
+    final errorContainer = dark
+        ? const Color(0xFF3D1614)
+        : const Color(0xFFFFE5E3);
+    final onErrorContainer = dark
+        ? const Color(0xFFFF6961)
+        : const Color(0xFFD70015);
     return resolvedBase.copyWith(
       primary: primary,
       onPrimary: onPrimary,
       primaryContainer: primaryContainer,
       onPrimaryContainer: onPrimaryContainer,
-      secondary: incoming,
-      onSecondary: onIncoming,
-      secondaryContainer: incoming,
-      onSecondaryContainer: onIncoming,
+      secondary: fill,
+      onSecondary: onSurface,
+      secondaryContainer: fill,
+      onSecondaryContainer: onSurface,
       tertiary: tertiary,
       onTertiary: onTertiary,
-      surface: surface,
-      surfaceContainerLowest: surface,
-      surfaceContainerLow: surfaceLow,
-      surfaceContainer: surfaceLow,
-      surfaceContainerHigh: surfaceHigh,
-      surfaceContainerHighest: surfaceHigh,
+      error: error,
+      onError: Colors.white,
+      errorContainer: errorContainer,
+      onErrorContainer: onErrorContainer,
+      surface: canvas,
+      surfaceContainerLowest: dark
+          ? const Color(0xFF000000)
+          : const Color(0xFFFFFFFF),
+      surfaceContainerLow: card,
+      surfaceContainer: card,
+      surfaceContainerHigh: elevated,
+      surfaceContainerHighest: fill,
       onSurface: onSurface,
       onSurfaceVariant: onSurfaceVariant,
-      outlineVariant: outlineVariant,
+      outline: dark ? const Color(0xFF48484A) : const Color(0xFFC6C6C8),
+      outlineVariant: dark ? const Color(0xFF38383A) : const Color(0xFFD1D1D6),
+      inverseSurface: dark ? const Color(0xFFF2F2F7) : const Color(0xFF1C1C1E),
+      onInverseSurface: dark
+          ? const Color(0xFF000000)
+          : const Color(0xFFFFFFFF),
       surfaceTint: Colors.transparent,
     );
   }

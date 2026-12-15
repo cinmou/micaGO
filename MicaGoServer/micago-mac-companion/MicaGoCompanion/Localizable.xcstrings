@@ -1,6 +1,198 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Refresh": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新整理"
+          }
+        }
+      }
+    },
+    "Mark a direct address as VPN to try it first on cellular.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选 VPN 后，手机使用移动网络时会优先尝试该地址。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾選 VPN 後，手機使用行動網路時會優先嘗試該位址。"
+          }
+        }
+      }
+    },
+    "No local Wi-Fi or Ethernet address available.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无可用的局域网地址。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前沒有可用的區域網路位址。"
+          }
+        }
+      }
+    },
+    "Direct TLS over a shared network. Connect both devices to the same VPN.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两台设备连接到同一 VPN 后，通过 TLS 直连。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "兩台裝置連接到同一 VPN 後，透過 TLS 直連。"
+          }
+        }
+      }
+    },
+    "Private HTTPS for your tailnet. Serve stays on after micaGO quits.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅限 Tailnet 内访问。退出 micaGO 后，Serve 仍会运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅限 Tailnet 內存取。結束 micaGO 後，Serve 仍會執行。"
+          }
+        }
+      }
+    },
+    "Enable Tailscale Serve": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用 Tailscale Serve"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟用 Tailscale Serve"
+          }
+        }
+      }
+    },
+    "Stop Tailscale Serve": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止 Tailscale Serve"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止 Tailscale Serve"
+          }
+        }
+      }
+    },
+    "Fill remote address": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填入远程地址"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填入遠端位址"
+          }
+        }
+      }
+    },
+    "The backend port changed. Stop and enable Serve again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后端端口已更改，请停止后重新启用 Serve。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "後端連接埠已變更，請停止後重新啟用 Serve。"
+          }
+        }
+      }
+    },
+    "Port 443 is managed outside micaGO. Existing rules are unchanged.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "443 端口已被其他服务使用，保留原有规则。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "443 連接埠已被其他服務使用，保留原有規則。"
+          }
+        }
+      }
+    },
+    "Cannot read Tailscale status. Check the CLI and sign in.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 Tailscale 状态，请检查命令行工具和登录状态。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取 Tailscale 狀態，請檢查命令列工具和登入狀態。"
+          }
+        }
+      }
+    },
+    "Could not change Serve. Check tailnet HTTPS permissions and port 443.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改 Serve，请检查 Tailnet 的 HTTPS 权限和 443 端口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法變更 Serve，請檢查 Tailnet 的 HTTPS 權限和 443 連接埠。"
+          }
+        }
+      }
+    },
     "": {},
     "%@ · up %@": {
       "comment": "A subheading with version info and uptime. The argument is the string “%args”, the string “%argm” or the string “%1$argh %2$argm”.",

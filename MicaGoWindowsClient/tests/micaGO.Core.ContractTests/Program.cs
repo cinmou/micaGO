@@ -45,6 +45,10 @@ var tests = new (string Name, Action Run)[]
     ("emoji variation selector reconciliation", ReconcilesEmojiVariationSelectors),
     ("balanced chat image sizing", ComputesBalancedChatImageSizes),
     ("retracted messages drop attachments in presentation", ExcludesRetractedMediaFromPresentation),
+    ("offline middle-gap detection and window replacement", DetectsAndReplacesDisjointHistoryWindows),
+    ("expanded attachment extensions and URL extraction", ParsesExpandedAttachmentsAndUrls),
+    ("localized thread presentation and display options", AppliesLocalizedPresentationAndDisplayOptions),
+    ("local cache same-millisecond pagination, detail index, and search", LocalCachePaginationDetailsAndSearch),
 };
 
 var failures = 0;
@@ -68,8 +72,8 @@ try { await RealtimeSyncTests.RunAsync(); Console.WriteLine("PASS realtime delta
 catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL realtime delta dedup and websocket hint: {exception.Message}");}
 try { await HiddenChatStoreTests.RunAsync(); Console.WriteLine("PASS legacy hidden records and message restore"); }
 catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL legacy hidden records and message restore: {exception.Message}");}
-try { await ContactAccountLinkTests.RunAsync(); Console.WriteLine("PASS explicit contact account links, reimport and legacy identity repair"); }
-catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL contact account linking: {exception.Message}");}
+try { await ServerContactsSyncTests.RunAsync(); Console.WriteLine("PASS Mac contacts one-way sync, local vCard priority and lazy avatars"); }
+catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL server contacts sync: {exception.Message}");}
 
 try { await ChatPreferenceSyncTests.RunAsync(); Console.WriteLine("PASS cross-device preferences, offline replay, conflicts and server scope"); }
 catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL chat preferences: {exception.Message}");}
@@ -419,6 +423,9 @@ static void ComparesReleaseVersions()
     True(!UpdateCheck.IsNewer("v0.64.0", "0.64.0"));
     True(!UpdateCheck.IsNewer("v0.63.9", "0.64.0"));
     True(!UpdateCheck.IsNewer("v0.64", "0.64.0"));
+    True(UpdateCheck.IsNewer("v0.64.0", "0.64.0-beta.1"));
+    True(!UpdateCheck.IsNewer("v0.64.0-beta.1", "0.64.0"));
+    True(UpdateCheck.IsNewer("v0.64.0-beta.2", "0.64.0-beta.1"));
 
     var available = UpdateCheck.FromReleaseJson(@"{""tag_name"":""v0.65.0"",""html_url"":""https://example.com/r""}", "0.64.0");
     Equal(UpdateCheckStatus.UpdateAvailable, available.Status);
@@ -427,7 +434,53 @@ static void ComparesReleaseVersions()
 
     Equal(UpdateCheckStatus.UpToDate, UpdateCheck.FromReleaseJson(@"{""tag_name"":""v0.64.0""}", "0.64.0").Status);
     Equal(UpdateCheckStatus.Unknown, UpdateCheck.FromReleaseJson(@"{""tag_name"":""v9.9.9"",""draft"":true}", "0.64.0").Status);
+    Equal(UpdateCheckStatus.Unknown, UpdateCheck.FromReleaseJson(@"{""tag_name"":""v9.9.9"",""prerelease"":true}", "0.64.0").Status);
     Equal(UpdateCheckStatus.Unknown, UpdateCheck.FromReleaseJson("not json", "0.64.0").Status);
+
+    var withAssets = UpdateCheck.FromReleaseJson("""
+        {
+          "tag_name": "v0.98.0",
+          "html_url": "https://github.com/cinmou/MicaGo/releases/tag/v0.98.0",
+          "body": "Unified updater notes",
+          "assets": [
+            {
+              "name": "micaGO-0.98.0-Windows.exe",
+              "browser_download_url": "https://github.com/cinmou/MicaGo/releases/download/v0.98.0/micaGO-0.98.0-Windows.exe",
+              "size": 42000000
+            },
+            {
+              "name": "SHA256SUMS",
+              "browser_download_url": "https://github.com/cinmou/MicaGo/releases/download/v0.98.0/SHA256SUMS"
+            }
+          ]
+        }
+        """, "0.97.1");
+    Equal(UpdateCheckStatus.UpdateAvailable, withAssets.Status);
+    True(withAssets.HasPlatformAsset);
+    True(withAssets.CanDirectDownload);
+    Equal("micaGO-0.98.0-Windows.exe", withAssets.AssetName!);
+    Equal("Unified updater notes", withAssets.ReleaseNotes!);
+
+    var missingWindowsAsset = UpdateCheck.FromReleaseJson("""
+        {
+          "tag_name": "v0.98.0",
+          "assets": [
+            {
+              "name": "micaGO-0.98.0-Android.apk",
+              "browser_download_url": "https://github.com/cinmou/MicaGo/releases/download/v0.98.0/micaGO-0.98.0-Android.apk"
+            }
+          ]
+        }
+        """, "0.97.1");
+    True(!missingWindowsAsset.HasPlatformAsset);
+    True(!missingWindowsAsset.CanDirectDownload);
+
+    const string sampleHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    Equal(sampleHash, UpdateCheck.ParseSha256ForFile($"# comment\n{sampleHash}  ./micaGO-0.98.0-Windows.exe\n", "micaGO-0.98.0-Windows.exe")!);
+
+    var cachedJson = UpdateCheck.ToCacheJson(withAssets);
+    Equal(UpdateCheckStatus.UpdateAvailable, UpdateCheck.FromCacheJson(cachedJson, "0.97.1")!.Status);
+    Equal(UpdateCheckStatus.UpToDate, UpdateCheck.FromCacheJson(cachedJson, "0.98.0")!.Status);
 }
 
 static void ReconcilesEmojiVariationSelectors()
@@ -466,6 +519,89 @@ static void ExcludesRetractedMediaFromPresentation()
     var retractedRow = rows.Single(row => row.IsPresentationSystem);
     Equal(0, retractedRow.Media.Count);
     Equal("Message unsent", MessageSemantics.PreviewText(retracted));
+}
+
+static void DetectsAndReplacesDisjointHistoryWindows()
+{
+    var oldMsg = new Message("m-old", "chat", "old", "", false, MessageDeliveryState.Read, DateCreated: 1000);
+    var livePending = new Message("local-1", "chat", "sending", "", true, MessageDeliveryState.Sending, DateCreated: 5000, IsPending: true);
+    var concurrentLive = new Message("m-live", "chat", "live", "", false, MessageDeliveryState.Read, DateCreated: 4500);
+    var latestPage = new[] { new Message("m-new", "chat", "new", "", false, MessageDeliveryState.Read, DateCreated: 4000) };
+
+    True(MessageSemantics.HasOfflineMiddleGap([oldMsg], latestPage));
+    True(!MessageSemantics.HasOfflineMiddleGap([oldMsg, latestPage[0]], latestPage));
+
+    var baseline = new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) { [oldMsg.ServerKey] = oldMsg };
+    var replaced = MessageSemantics.ReplaceServerRows([oldMsg, livePending, concurrentLive], latestPage, baseline);
+    True(!replaced.Any(m => m.Id == "m-old"));
+    True(replaced.Any(m => m.Id == "m-new"));
+    True(replaced.Any(m => m.Id == "m-live"));
+    True(replaced.Any(m => m.Id == "local-1"));
+}
+
+static void ParsesExpandedAttachmentsAndUrls()
+{
+    True(new Attachment("a1", "clip.mkv", "application/octet-stream", 1024).IsVideo);
+    True(new Attachment("a2", "voice.opus", "application/octet-stream", 1024).IsAudio);
+    True(new Attachment("a3", "diagram.svg", "application/octet-stream", 1024).IsImage);
+    True(new Attachment("a5", "payload.pluginPayloadAttachment", "application/octet-stream", 512).IsOpaquePreviewPayload);
+    True(new Attachment("a6", "card.bin", "application/octet-stream", 512, Kind: "plugin_payload").IsOpaquePreviewPayload);
+    Equal("PDF", new Attachment("a4", "report.pdf", "application/pdf", 1536).ExtensionBadge);
+    Equal("1.5 KB", Attachment.FormatCompactBytes(1536));
+    Equal("https://example.com/path?a=1", MessageSemantics.ExtractFirstUrl("Check https://example.com/path?a=1。")!);
+}
+
+static void AppliesLocalizedPresentationAndDisplayOptions()
+{
+    var emptyUnsupported = new Message("m-empty", "chat", "", "", false, MessageDeliveryState.Read, DateCreated: 1000);
+    var retracted = new Message("m-unsent", "chat", "", "", true, MessageDeliveryState.Sent, DateCreated: 1100, IsRetracted: true);
+    var slam = new Message("m-slam", "chat", "boom", "", true, MessageDeliveryState.Sent, DateCreated: 1200, ExpressiveSendStyleId: "com.apple.MobileSMS.expressivesend.impact");
+
+    var zhHidden = ThreadPresentation.Build([emptyUnsupported, retracted, slam], false, "zh-Hans", new MessageDisplayOptions(HideUnsupportedRows: true, ShowEffectHints: true))
+        .Where(r => !r.IsSeparator).ToArray();
+    Equal(2, zhHidden.Length);
+    Equal("你撤回了一条消息", zhHidden[0].GroupTitle!);
+    Equal("以震撼效果发送", zhHidden[1].EffectLabel!);
+
+    var zhShown = ThreadPresentation.Build([emptyUnsupported, retracted, slam], false, "zh-Hant", new MessageDisplayOptions(HideUnsupportedRows: false, MergeConsecutiveSystem: false, ShowEffectHints: false))
+        .Where(r => !r.IsSeparator).ToArray();
+    Equal(3, zhShown.Length);
+    Equal("暫不支援的訊息", zhShown[0].GroupTitle!);
+    Equal("你收回了一則訊息", zhShown[1].GroupTitle!);
+    True(zhShown[2].EffectLabel is null);
+}
+
+static void LocalCachePaginationDetailsAndSearch()
+{
+    var tempDb = Path.Combine(Path.GetTempPath(), $"micago-contract-{Guid.NewGuid():N}.db");
+    try
+    {
+        using var store = new MicaGo.Infrastructure.Storage.LocalCacheStore(tempDb);
+        store.InitializeAsync().GetAwaiter().GetResult();
+        var m1 = new Message("m1", "chat-1", "burst one", "", false, MessageDeliveryState.Read, DateCreated: 1000);
+        var m2 = new Message("m2", "chat-1", "burst two", "", false, MessageDeliveryState.Read, DateCreated: 1000);
+        var m3 = new Message("m3", "chat-1", "see https://micago.example/doc", "", false, MessageDeliveryState.Read, DateCreated: 2000);
+        var hidden = new Message("m4", "chat-1", "secret hidden", "", false, MessageDeliveryState.Read, DateCreated: 900);
+        store.UpsertMessagesAsync([m1, m2, m3, hidden]).GetAwaiter().GetResult();
+        store.HideMessagesAsync([hidden.ServerKey]).GetAwaiter().GetResult();
+
+        var older = store.GetMessagesBeforeAsync(["chat-1"], 1000, limit: 10, excludeGuids: ["m2"]).GetAwaiter().GetResult();
+        Equal(1, older.Count);
+        Equal("m1", older[0].Id);
+
+        var details = store.GetThreadDetailCandidatesAsync(["chat-1"], limit: 10).GetAwaiter().GetResult();
+        Equal(1, details.Count);
+        Equal("m3", details[0].Id);
+
+        var hits = store.SearchMessagesLocalAsync("burst", ["chat-1"], limit: 10).GetAwaiter().GetResult();
+        Equal(2, hits.Count);
+        var hiddenHits = store.SearchMessagesLocalAsync("secret", ["chat-1"], limit: 10).GetAwaiter().GetResult();
+        Equal(0, hiddenHits.Count);
+    }
+    finally
+    {
+        if (File.Exists(tempDb)) File.Delete(tempDb);
+    }
 }
 
 static void Equal<T>(T expected, T actual) where T : notnull

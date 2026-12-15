@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
+
+import 'glass_theme_widgets.dart';
+import 'miuix_theme_widgets.dart';
 
 /// Visual intent for a top banner.
 enum TopBannerKind { info, error }
@@ -173,6 +177,7 @@ class _TopBannerViewState extends State<_TopBannerView>
                       : () async {
                           if (_acting || _dismissing) return;
                           _acting = true;
+                          _autoHide?.cancel();
                           try {
                             await widget.onAction!();
                           } finally {
@@ -208,9 +213,74 @@ class AppNoticeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final error = kind == TopBannerKind.error;
-    final foreground = error
-        ? scheme.onErrorContainer
-        : scheme.onInverseSurface;
+    final glass = maybeIsGlassTheme(context, listen: true);
+    final miuix = maybeIsMiuixTheme(context, listen: true);
+    final dark = scheme.brightness == Brightness.dark;
+    final foreground = miuix
+        ? (error
+              ? MiuixTheme.of(context).colors.onErrorContainer
+              : MiuixTheme.of(context).colors.onSurfaceContainer)
+        : glass
+        ? (error ? scheme.onErrorContainer : scheme.onSurface)
+        : (error ? scheme.onErrorContainer : scheme.onInverseSurface);
+    final row = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: onAction == null ? 10 : 4,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            error ? Icons.error_outline : Icons.info_outline,
+            size: 16,
+            color: foreground,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: foreground),
+            ),
+          ),
+          if (onAction != null && actionLabel != null)
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                foregroundColor: (glass || miuix) && !error
+                    ? scheme.primary
+                    : foreground,
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: Text(actionLabel!),
+            ),
+        ],
+      ),
+    );
+    if (miuix) {
+      return Semantics(
+        container: true,
+        liveRegion: true,
+        child: MicaMiuixNoticeCard(isError: error, child: row),
+      );
+    }
+    if (glass) {
+      return Semantics(
+        container: true,
+        liveRegion: true,
+        child: MicaGlassSurface(
+          borderRadius: 22,
+          color: error
+              ? scheme.errorContainer.withValues(alpha: dark ? 0.80 : 0.88)
+              : liquidGlassSurfaceColor(context, alpha: dark ? 0.72 : 0.84),
+          child: row,
+        ),
+      );
+    }
     return Semantics(
       container: true,
       liveRegion: true,
@@ -218,42 +288,7 @@ class AppNoticeCard extends StatelessWidget {
         color: error ? scheme.errorContainer : scheme.inverseSurface,
         borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: onAction == null ? 8 : 4,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                error ? Icons.error_outline : Icons.info_outline,
-                size: 16,
-                color: foreground,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  message,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: foreground),
-                ),
-              ),
-              if (onAction != null && actionLabel != null)
-                TextButton(
-                  onPressed: onAction,
-                  style: TextButton.styleFrom(
-                    foregroundColor: foreground,
-                    minimumSize: const Size(48, 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  child: Text(actionLabel!),
-                ),
-            ],
-          ),
-        ),
+        child: row,
       ),
     );
   }

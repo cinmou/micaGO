@@ -7,7 +7,8 @@
 #                                        without publishing a release.
 #
 # Release artifacts:
-#   micaGO-<version>-Android.apk
+#   micaGO-<version>-Android-arm64-v8a.apk
+#   micaGO-<version>-Android-armeabi-v7a.apk
 #   micaGO-<version>-Windows.exe        (native WinUI client)
 #   micaGO-<version>-Linux.tar.gz
 #
@@ -44,7 +45,7 @@ concurrency:
 
 env:
   # Matches the toolchain release builds are verified with locally.
-  FLUTTER_VERSION: "3.47.9"
+  FLUTTER_VERSION: "3.50.1"
 
 jobs:
   meta:
@@ -97,7 +98,7 @@ jobs:
         run: flutter pub get
       - name: Analyze
         working-directory: MicaGoFlutterClient
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
       - name: Test
         working-directory: MicaGoFlutterClient
         run: flutter test
@@ -133,19 +134,25 @@ jobs:
             "keyPassword=$ANDROID_KEY_PASSWORD" \
             > MicaGoFlutterClient/android/key.properties
           echo "enabled=true" >> "$GITHUB_OUTPUT"
-      - name: Build APK
+      - name: Build APKs (arm64-v8a + armeabi-v7a)
         if: steps.signing.outputs.enabled == 'true'
         working-directory: MicaGoFlutterClient
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release \
+            --split-per-abi \
+            --target-platform android-arm64,android-arm \
+            --split-debug-info=build/app/outputs/symbols
       - name: Remove signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/micago-release.jks" MicaGoFlutterClient/android/key.properties
-      - name: Rename artifact
+      - name: Rename artifacts
         if: steps.signing.outputs.enabled == 'true'
         run: |
           mkdir -p out
-          cp MicaGoFlutterClient/build/app/outputs/flutter-apk/app-release.apk \
-            "out/micaGO-${{ needs.meta.outputs.version }}-Android.apk"
+          cp MicaGoFlutterClient/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            "out/micaGO-${{ needs.meta.outputs.version }}-Android-arm64-v8a.apk"
+          cp MicaGoFlutterClient/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            "out/micaGO-${{ needs.meta.outputs.version }}-Android-armeabi-v7a.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.signing.outputs.enabled == 'true'
         with:

@@ -80,6 +80,27 @@ class MessageCollection {
 
   Map<String, MessageModel> snapshot() => Map.of(_server);
 
+  /// Replaces confirmed server rows (preserving pending sends, reconciliation
+  /// bookkeeping, and any rows added or mutated since [baseline] while the
+  /// fetch was in flight) when a refresh or jump detects a middle gap.
+  void replaceServerRows(
+    Iterable<MessageModel> page, {
+    Map<String, MessageModel>? baseline,
+  }) {
+    final concurrent = <String, MessageModel>{};
+    if (baseline != null) {
+      for (final entry in _server.entries) {
+        if (!identical(entry.value, baseline[entry.key])) {
+          concurrent[entry.key] = entry.value;
+        }
+      }
+    }
+    _server
+      ..clear()
+      ..addAll(concurrent);
+    mergeServerPage(page, baseline: baseline, allowNewAttachmentFallback: true);
+  }
+
   void mergeServerPage(
     Iterable<MessageModel> page, {
     Map<String, MessageModel>? baseline,

@@ -281,6 +281,93 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 	return result, nil
 }
 
+// HistoryBackfillSource supplies older historical rows directly from chat.db
+// when a client pages past the messages currently cached in relay.db.
+type HistoryBackfillSource interface {
+	ListSyncMessagesBeforeForChats(ctx context.Context, chatGUIDs []string, beforeDateUnixMilli *int64, beforeRowID *int64, limit int) ([]store.SyncMessageRow, error)
+	ListSyncAttachmentsForMessages(ctx context.Context, messageGUIDs []string) ([]store.SyncAttachmentRow, error)
+}
+
+// BackfillHistoryBefore imports older historical messages for [chatGUIDs] from
+// [source] into relay.db without advancing last_message_rowid or emitting live
+// notifications. Respects current sync rules so blocked chats are never pulled.
+func BackfillHistoryBefore(
+	ctx context.Context,
+	relay *DB,
+	source HistoryBackfillSource,
+	chatGUIDs []string,
+	beforeDate *int64,
+	beforeRowID *int64,
+	limit int,
+) (int, error) {
+	if relay == nil || source == nil || len(chatGUIDs) == 0 || limit <= 0 {
+		return 0, nil
+	}
+	snapshot, err := relay.LoadRuleSnapshot(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("load sync rules for backfill: %w", err)
+	}
+
+	rawMessages, err := source.ListSyncMessagesBeforeForChats(ctx, chatGUIDs, beforeDate, beforeRowID, limit)
+	if err != nil {
+		return 0, fmt.Errorf("list chat.db backfill messages: %w", err)
+	}
+	if len(rawMessages) == 0 {
+		return 0, nil
+	}
+
+	chatService := make(map[string]*string, len(chatGUIDs))
+	for _, guid := range chatGUIDs {
+		var service sql.NullString
+		if err := relay.sqlDB.QueryRowContext(ctx, `SELECT service_name FROM chats WHERE guid = ?`, guid).Scan(&service); err == nil && service.Valid {
+			v := service.String
+			chatService[guid] = &v
+		}
+	}
+
+	allowed := make([]store.SyncMessageRow, 0, len(rawMessages))
+	guids := make([]string, 0, len(rawMessages))
+	for _, msg := range rawMessages {
+		if msg.Service == nil {
+			msg.Service = chatService[msg.ChatGUID]
+		}
+		if snapshot.SyncAllowed(msg.ChatGUID, msg.HandleID) {
+			allowed = append(allowed, msg)
+			guids = append(guids, msg.GUID)
+		}
+	}
+	if len(allowed) == 0 {
+		return 0, nil
+	}
+
+	attachments, err := source.ListSyncAttachmentsForMessages(ctx, guids)
+	if err != nil {
+		return 0, fmt.Errorf("list backfill attachments: %w", err)
+	}
+
+	tx, err := relay.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UnixMilli()
+	insertedGUIDs, written, _, err := upsertMessagesTx(tx, allowed, now)
+	if err != nil {
+		return 0, err
+	}
+	if _, _, err := upsertAttachmentsTx(tx, attachments, now); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if len(insertedGUIDs) > 0 {
+		return len(insertedGUIDs), nil
+	}
+	return written, nil
+}
+
 func buildNotificationEvents(messages []store.MessageJSON, rows []store.SyncMessageRow, chats []store.SyncChatRow, snapshot RuleSnapshot) []NotificationEvent {
 	if len(messages) == 0 {
 		return nil

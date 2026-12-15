@@ -90,6 +90,7 @@ public partial class App : Application
             AppServices.Current.Connection.CredentialRejected += OnCredentialRejected;
             AppServices.Current.Notifications.ChatActivated += OnNotificationChatActivated;
             AppServices.Current.Notifications.ReplyRequested += OnNotificationReplyRequested;
+            AppServices.Current.Notifications.MarkReadRequested += OnNotificationMarkReadRequested;
             AppServices.Current.Notifications.Register();
             if (await AppServices.Current.Cache.GetSettingAsync("settings.tray") == "true") await SetTrayEnabledAsync(true);
             // An already-paired PC goes straight to the chat window (which
@@ -158,6 +159,28 @@ public partial class App : Application
             catch { }
             if (result == MicaGo.Infrastructure.Connection.NotificationReplyResult.Sent) await services.Notifications.DismissChatThroughAsync(reply.ChatId, reply.Through);
             else services.Notifications.ShowReplyStatus(reply.ChatId, services.Localization[result == MicaGo.Infrastructure.Connection.NotificationReplyResult.Pending ? "notificationReplyPending" : result == MicaGo.Infrastructure.Connection.NotificationReplyResult.Rejected ? "notificationReplyRejected" : "notificationReplyFailed"]);
+        });
+    }
+
+    private static void OnNotificationMarkReadRequested(object? sender, (string ChatId, string DeviceId, long Through) request)
+    {
+        _dispatcher?.TryEnqueue(async () =>
+        {
+            var services = AppServices.Current;
+            if (services.Connection.TokenRejected) return;
+            var currentDeviceId = services.Connection.Profile?.DeviceId;
+            if (string.IsNullOrEmpty(currentDeviceId) || !string.Equals(request.DeviceId, currentDeviceId, StringComparison.Ordinal))
+                return;
+            var through = request.Through > 0 ? request.Through : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            try
+            {
+                await services.Cache.AdvanceReadWatermarkAsync(request.ChatId, through);
+                await services.Notifications.DismissChatThroughAsync(request.ChatId, through);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                if (!services.Connection.IsConnected) await services.Connection.TryRestoreAsync(timeout.Token);
+                await services.ReadState.MarkViewedAsync(new Dictionary<string, long> { [request.ChatId] = through }, timeout.Token);
+            }
+            catch { }
         });
     }
 
@@ -251,6 +274,8 @@ public partial class App : Application
         SetForegroundWindow(handle);
         if (window is MainWindow main) main.NotifyShownFromTray();
     }
+
+    internal static void RequestGracefulExit() => ExitFromTray();
 
     private static void ExitFromTray()
     {

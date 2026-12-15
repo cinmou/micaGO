@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"micagoserver/internal/send"
 	"micagoserver/internal/store"
@@ -484,5 +485,23 @@ INSERT INTO attachments (guid, message_guid, filename, mime_type, transfer_name,
 	}
 	if len(msgs) != 1 || len(msgs[0].Attachments) != 1 || msgs[0].Attachments[0].TotalBytes != 0 {
 		t.Fatalf("unexpected message attachments: %+v", msgs)
+	}
+}
+
+func TestChatPreviewWithOneConnection(t *testing.T) {
+	db := openTestDB(t)
+	db.sqlDB.SetMaxOpenConns(1)
+	_, err := db.sqlDB.Exec(`
+INSERT INTO chats (guid,chat_identifier,service_name,updated_at) VALUES ('a','a','iMessage',1),('b','b','iMessage',2);
+INSERT INTO messages (guid,chat_guid,source_rowid,service,date_created,created_at) VALUES ('photo','a',1,'iMessage',1,1),('recent','b',2,'iMessage',2,2);
+INSERT INTO attachments (guid,message_guid,mime_type,created_at) VALUES ('img','photo','image/jpeg',1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	chats, err := db.ListChats(ctx, 1, 1, false, "all", false)
+	if err != nil || len(chats) != 1 || chats[0].GUID != "a" || stringValue(chats[0].LatestRenderablePreview) != "（图片）" {
+		t.Fatalf("page=%+v err=%v", chats, err)
 	}
 }

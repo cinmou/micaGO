@@ -110,7 +110,8 @@ public static class PairingPayloadParser
                 baseUrl,
                 websocket,
                 GetInt(candidate, "priority") ?? 1,
- version >= 4 && kind == EndpointKind.Lan ? GetString(root, "tlsFingerprint") : null));
+                version >= 4 && kind == EndpointKind.Lan ? GetString(root, "tlsFingerprint") : null,
+                candidate.TryGetProperty("vpn", out _) ? GetBoolean(candidate, "vpn") : null));
         }
 
         var usable = parsed

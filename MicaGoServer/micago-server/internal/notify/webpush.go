@@ -335,13 +335,23 @@ func webPushDialer(privateHosts []string) func(context.Context, string, string) 
 			return nil, errors.New("push endpoint has no addresses")
 		}
 		privateAllowed := allowed[strings.ToLower(strings.TrimSuffix(host, "."))]
+		trustedGateway := isTrustedPublicPushGateway(host)
+		dialable := make([]netip.Addr, 0, len(ips))
 		for _, ip := range ips {
+			if trustedGateway {
+				if !webPushGatewayIPAllowed(ip) {
+					return nil, errors.New("push endpoint address is not allowed")
+				}
+				dialable = append(dialable, ip)
+				continue
+			}
 			if !webPushIPAllowed(ip, privateAllowed) {
 				return nil, errors.New("push endpoint address is not allowed")
 			}
+			dialable = append(dialable, ip)
 		}
 		dialer := net.Dialer{Timeout: 10 * time.Second}
-		for _, ip := range ips {
+		for _, ip := range dialable {
 			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 			if err == nil {
 				return conn, nil
@@ -367,6 +377,27 @@ var webPushReservedNetworks = []netip.Prefix{
 	netip.MustParsePrefix("2002::/16"),
 	netip.MustParsePrefix("3ffe::/16"), // Former 6bone and legacy Teredo.
 	netip.MustParsePrefix("3fff::/20"), // Documentation (RFC 9637).
+}
+
+// isTrustedPublicPushGateway identifies well-known public Web Push gateways
+// whose TLS certificate identity is enforced by Go's HTTPS client. On macOS
+// systems running VPN/TUN proxies (e.g. Clash/Surge Fake-IP), DNS returns a
+// virtual TUN address (198.18.0.0/15 or ULA fd00::/8) for these hosts so the
+// TUN interface can route the TLS stream to the real gateway.
+func isTrustedPublicPushGateway(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "fcm.googleapis.com"
+}
+
+func webPushGatewayIPAllowed(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	if ip.IsPrivate() || ip.IsGlobalUnicast() {
+		return true
+	}
+	return false
 }
 
 func webPushIPAllowed(ip netip.Addr, privateAllowed bool) bool {

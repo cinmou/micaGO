@@ -210,6 +210,20 @@ void main() {
       expect(a.isOpaquePreviewPayload, isTrue);
     });
 
+    test('preserves common office, archive, and text files with missing MIME', () {
+      for (final name in ['report.docx', 'budget.xlsx', 'notes.md', 'pack.7z']) {
+        final a = AttachmentModel.fromJson({
+          'guid': 'a-$name',
+          'transferName': name,
+          'uti': 'public.data',
+          'attachmentKind': 'file',
+          'displayKind': 'file',
+          'downloadUrl': '/x',
+        });
+        expect(a.isOpaquePreviewPayload, isFalse, reason: name);
+      }
+    });
+
     test('prefers transferName for displayName', () {
       final a = AttachmentModel.fromJson({
         'guid': 'a',

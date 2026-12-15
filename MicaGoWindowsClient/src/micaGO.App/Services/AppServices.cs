@@ -26,7 +26,7 @@ public sealed class AppServices : IDisposable
         Appearance = new AppearanceService(Cache);
         secrets.Delete("google-contacts-refresh-token");
         VcfContacts = new VcfContactImporter(Cache);
-        Backup = new SettingsBackupService(Cache);
+        ServerContacts = new ServerContactsSyncService(Cache, () => Connection.Api);
     }
 
     public ConnectionManager Connection { get; }
@@ -40,7 +40,7 @@ public sealed class AppServices : IDisposable
     public NotificationService Notifications { get; }
     public AppearanceService Appearance { get; }
     public VcfContactImporter VcfContacts { get; }
-    public SettingsBackupService Backup { get; }
+    public ServerContactsSyncService ServerContacts { get; }
 
     private readonly SemaphoreSlim _rejectedCacheGate = new(1, 1);
     public async Task ClearRejectedContentAsync(bool rejected = false)
@@ -51,6 +51,7 @@ public sealed class AppServices : IDisposable
             if (rejected) await Cache.SetSettingAsync("auth.rejected", "true");
             if (await Cache.GetSettingAsync("auth.rejected") != "true") return;
             await Cache.ClearContentCacheAsync(discardPending:true);
+            await ServerContacts.ClearAsync();
             OutgoingSendService.ClearOwnedFiles();
             await Media.ClearAsync();
             await Cache.SetSettingAsync("auth.rejected", "false");

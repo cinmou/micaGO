@@ -159,9 +159,14 @@ class AppController extends ChangeNotifier {
   static const _customAvatarPrefix = 'custom_avatar:';
   static const inAppNotificationsStorageKey =
       'micago.in_app_notifications_enabled.v1';
+  static const notificationPreviewStorageKey = 'micago.notif_preview.v1';
+  static const fcmTokenStorageKey = 'micago.fcm_token.v1';
   static const developerModeStorageKey = 'micago.developer_mode.v1';
   static const autoCheckUpdatesStorageKey = 'micago.auto_check_updates.v1';
   static const lastUpdateCheckAtStorageKey = 'micago.last_update_check_at.v1';
+  static const cachedUpdateResultStorageKey = 'micago.cached_update_result.v1';
+  static const skippedUpdateVersionStorageKey =
+      'micago.skipped_update_version.v1';
   static const Duration autoUpdateCheckInterval = Duration(hours: 24);
   static const mergedDisplayStorageKey = 'micago.merged_display.v1';
   final Map<String, String> _customAvatarPaths = {};
@@ -223,6 +228,7 @@ class AppController extends ChangeNotifier {
       try {
         await store.clearProfile();
         await clearSystemNotificationState();
+        await (onServerContactsClearRequested?.call() ?? Future<void>.value());
       } catch (_) {}
       try {
         await cache.clearAll();
@@ -307,6 +313,12 @@ class AppController extends ChangeNotifier {
       }
       if (e.type == 'chat-preferences:changed') {
         unawaited(chatPreferences.sync());
+      }
+      if (e.type == 'contacts:updated') {
+        unawaited(
+          (onServerContactsSyncRequested?.call() ?? Future<void>.value())
+              .catchError((Object _) {}),
+        );
       }
       if (e.type == 'connection:updated') {
         unawaited(refreshServerUrls());
@@ -486,6 +498,25 @@ class AppController extends ChangeNotifier {
   UpdateCheckResult? _latestUpdateCheck;
   UpdateCheckResult? get latestUpdateCheck => _latestUpdateCheck;
 
+  String? _skippedUpdateVersion;
+  String? get skippedUpdateVersion => _skippedUpdateVersion;
+
+  bool _updateBannerDismissedInSession = false;
+
+  /// True when a newer release with a build for this platform is known.
+  bool get hasAvailableUpdate =>
+      _latestUpdateCheck?.isUpdateAvailable == true &&
+      _latestUpdateCheck!.hasPlatformAsset;
+
+  /// True when an available update has not been explicitly skipped by the user.
+  bool get hasUnignoredUpdate =>
+      hasAvailableUpdate &&
+      _latestUpdateCheck!.latestVersion != _skippedUpdateVersion;
+
+  /// True when the home shell should surface the non-intrusive update banner.
+  bool get shouldShowUpdateBanner =>
+      hasUnignoredUpdate && !_updateBannerDismissedInSession;
+
   Future<UpdateCheckResult>? _updateCheckInFlight;
 
   Future<void> setAutoCheckUpdatesEnabled(bool enabled) async {
@@ -495,14 +526,47 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void dismissUpdateBannerForSession() {
+    if (_updateBannerDismissedInSession) return;
+    _updateBannerDismissedInSession = true;
+    notifyListeners();
+  }
+
+  Future<void> skipUpdateVersion(String version) async {
+    final normalized = version.trim();
+    if (normalized.isEmpty) return;
+    _skippedUpdateVersion = normalized;
+    _updateBannerDismissedInSession = true;
+    await store.writeValue(skippedUpdateVersionStorageKey, normalized);
+    notifyListeners();
+  }
+
+  Future<void> clearSkippedUpdateVersion() async {
+    if (_skippedUpdateVersion == null) return;
+    _skippedUpdateVersion = null;
+    await store.deleteValue(skippedUpdateVersionStorageKey);
+    notifyListeners();
+  }
+
   /// Checks GitHub releases for a newer build. Automatic checks honor the
   /// About-screen toggle and a 24-hour cooldown; manual taps always run now.
   Future<UpdateCheckResult> checkForUpdates({
     bool manual = false,
     Future<UpdateCheckResult> Function(String currentVersion)? checker,
     DateTime Function()? now,
+    String? currentVersionOverride,
   }) async {
     final clock = now ?? DateTime.now;
+    final runningVersion = currentVersionOverride ?? kAppVersion;
+    if (_latestUpdateCheck == null) {
+      final cachedRaw = await store.readValue(cachedUpdateResultStorageKey);
+      if (cachedRaw != null && cachedRaw.isNotEmpty) {
+        _latestUpdateCheck = UpdateCheckResult.fromJsonString(
+          cachedRaw,
+          runningVersion,
+        );
+      }
+    }
     if (!manual) {
       if (!_autoCheckUpdatesEnabled) {
         return _latestUpdateCheck ?? UpdateCheckResult.unknown;
@@ -512,6 +576,7 @@ class AppController extends ChangeNotifier {
       if (lastMs != null &&
           clock().millisecondsSinceEpoch - lastMs <
               autoUpdateCheckInterval.inMilliseconds) {
+        notifyListeners();
         return _latestUpdateCheck ?? UpdateCheckResult.unknown;
       }
     }
@@ -520,13 +585,27 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     final future = () async {
       try {
-        final result = await (checker ?? checkForUpdate)(kAppVersion);
-        _latestUpdateCheck = result;
+        final previousVersion = _latestUpdateCheck?.latestVersion;
+        final result = await (checker ?? checkForUpdate)(runningVersion);
+        if (manual ||
+            result.status != UpdateCheckStatus.unknown ||
+            _latestUpdateCheck == null) {
+          _latestUpdateCheck = result;
+        }
         if (result.status != UpdateCheckStatus.unknown) {
           await store.writeValue(
             lastUpdateCheckAtStorageKey,
             clock().millisecondsSinceEpoch.toString(),
           );
+          await store.writeValue(
+            cachedUpdateResultStorageKey,
+            result.toJsonString(),
+          );
+          if (result.isUpdateAvailable &&
+              result.latestVersion != previousVersion &&
+              result.latestVersion != _skippedUpdateVersion) {
+            _updateBannerDismissedInSession = false;
+          }
         }
         return result;
       } finally {
@@ -693,16 +772,6 @@ class AppController extends ChangeNotifier {
         _loadRealtimeDiagnostics,
         timeout: const Duration(seconds: 2),
       );
-      await _bootstrapStep(
-        'load notification preferences',
-        _loadNotificationPreferences,
-        timeout: const Duration(seconds: 2),
-      );
-      await _bootstrapStep(
-        'load custom avatars',
-        _loadCustomAvatars,
-        timeout: const Duration(seconds: 2),
-      );
       await _bootstrapStep('load profile', () async {
         if (await store.readValue(rejectedCredentialKey) == '1') {
           tokenRejected.value = true;
@@ -717,6 +786,16 @@ class AppController extends ChangeNotifier {
           await store.clearProfile();
         }
       }, timeout: const Duration(seconds: 35));
+      await _bootstrapStep(
+        'load notification preferences',
+        _loadNotificationPreferences,
+        timeout: const Duration(seconds: 10),
+      );
+      await _bootstrapStep(
+        'load custom avatars',
+        _loadCustomAvatars,
+        timeout: const Duration(seconds: 4),
+      );
       if (_profile != null) {
         _activeCandidate = connectionCandidatesForProfile(
           _profile!,
@@ -733,7 +812,7 @@ class AppController extends ChangeNotifier {
       await _bootstrapStep(
         'load keep alive',
         _loadKeepAlive,
-        timeout: const Duration(seconds: 2),
+        timeout: const Duration(seconds: 10),
       );
     } finally {
       _bootstrapped = true;
@@ -805,11 +884,34 @@ class AppController extends ChangeNotifier {
     }
     _inAppNotificationsEnabled =
         await store.readValue(inAppNotificationsStorageKey) == '1';
+    final savedPreview = (await store.readValue(notificationPreviewStorageKey))
+        ?.trim();
+    if (savedPreview == 'none' ||
+        savedPreview == 'sender' ||
+        savedPreview == 'sender_and_text') {
+      _notificationPreview = savedPreview!;
+    }
+    await _restorePersistedPushState();
     // Piggybacks on this small-prefs load step (bootstrap + restore-reload).
     _developerModeEnabled =
         await store.readValue(developerModeStorageKey) == '1';
     _autoCheckUpdatesEnabled =
         await store.readValue(autoCheckUpdatesStorageKey) != '0';
+    final skipped = await store.readValue(skippedUpdateVersionStorageKey);
+    if (skipped != null &&
+        skipped.trim().isNotEmpty &&
+        isNewerVersion(skipped, kAppVersion)) {
+      _skippedUpdateVersion = skipped.trim();
+    } else {
+      _skippedUpdateVersion = null;
+    }
+    final cachedUpdateRaw = await store.readValue(cachedUpdateResultStorageKey);
+    if (cachedUpdateRaw != null && cachedUpdateRaw.isNotEmpty) {
+      _latestUpdateCheck = UpdateCheckResult.fromJsonString(
+        cachedUpdateRaw,
+        kAppVersion,
+      );
+    }
     _mergedDisplayKeys.clear();
     try {
       final raw = await store.readValue(mergedDisplayStorageKey);
@@ -884,7 +986,11 @@ class AppController extends ChangeNotifier {
     ConnectionProfile profile,
   ) async {
     ConnectionCandidate? selected;
-    for (final candidate in connectionCandidatesForProfile(profile)) {
+    final routes = await _orderedCandidatesForCurrentNetwork(
+      profile,
+      connectionCandidatesForProfile(profile),
+    );
+    for (final candidate in routes) {
       final probe = ApiClient(
         baseUrl: candidate.baseUrl,
         token: '',
@@ -987,7 +1093,11 @@ class AppController extends ChangeNotifier {
             (serverUsesVisibilityFlags ||
                 currentLanBases.isEmpty ||
                 currentLanBases.contains(normalizeBaseUrl(e.baseUrl))))
-          EndpointRef(baseUrl: normalizeBaseUrl(e.baseUrl), wsUrl: e.wsUrl),
+          EndpointRef(
+            baseUrl: normalizeBaseUrl(e.baseUrl),
+            wsUrl: e.wsUrl,
+            vpn: e.vpn,
+          ),
     ];
     // C75: an empty LAN result is "the server didn't report any right now"
     // (Mac's Wi-Fi still coming up after wake, interface switch, or a query
@@ -1274,16 +1384,10 @@ class AppController extends ChangeNotifier {
         profile.mode != ConnectionMode.lanFirst) {
       return candidates;
     }
-    final public = candidates
-        .where((c) => c.kind == ConnectionCandidateKind.public)
-        .toList(growable: false);
-    if (public.isEmpty) return candidates;
-    if (!await _isLikelyCellularNetwork()) return candidates;
-    final lan = candidates
-        .where((c) => c.kind == ConnectionCandidateKind.lan)
-        .toList(growable: false);
-    _logConnectionSelection('cellular network detected: preferring Public');
-    return [...public, ...lan];
+    if (candidates.length < 2 || !await _isLikelyCellularNetwork()) {
+      return candidates;
+    }
+    return cellularCandidates(candidates);
   }
 
   Future<bool> _isLikelyCellularNetwork() async {
@@ -1420,6 +1524,10 @@ class AppController extends ChangeNotifier {
       await chatPreferences.sync();
       await messagePreferences.sync();
       await readState.sync();
+      unawaited(
+        (onServerContactsSyncRequested?.call() ?? Future<void>.value())
+            .catchError((Object _) {}),
+      );
       final cursor = realtimeDiagnostics.lastAppliedEventCursor;
       realtimeDiagnostics.lastCatchUpCursor = cursor;
       await cache.writeMetadata('last_catch_up_cursor', cursor ?? '');
@@ -1719,7 +1827,7 @@ class AppController extends ChangeNotifier {
     'iMessage;-;test@micago.cinmou',
     'iMessage;-;micago-test-group@micago.cinmou',
   ];
-  static const testContactAvatarAsset = 'lib/Assets/Server.png';
+  static const testContactAvatarAsset = 'lib/Assets/test_contact_avatar.png';
 
   bool isTestContactChat(String guid) => _testChatGuids.contains(guid);
 
@@ -1888,18 +1996,68 @@ class AppController extends ChangeNotifier {
       'ws: ${ws.status.name}',
       'serverReachable: $_serverReachable',
       'candidates: ${connectionCandidates.map((c) => c.baseUrl).join(", ")}',
-      'pushProvider: $_pushProvider  pushEnabled: $_pushEnabled  keepAlive: $_keepAliveEnabled',
+      if (!isLinuxDesktop)
+        'pushProvider: $_pushProvider  pushEnabled: $_pushEnabled  keepAlive: $_keepAliveEnabled',
       'lastRegister: ${_lastRegisterResult ?? "(never attempted)"}',
       cacheSummary,
     ].join('\n');
   }
 
   // C22: push capability reported on registration, set by PushService once it
-  // has (or loses) an FCM token. Defaults to "no push" so a missing/optional
-  // Firebase config simply keeps WebSocket + delta sync as the only paths.
+  // has (or loses) a push token. Restored from SecureStore during bootstrap so
+  // startup/reconnect device registration never wipes an existing server push
+  // registration with 'none' while PushService is still starting.
+  String? _selectedPushTransport;
+  String? get selectedPushTransport => _selectedPushTransport;
   String _pushProvider = 'none';
   String? _pushToken;
   bool _pushEnabled = false;
+
+  Future<void> _restorePersistedPushState() async {
+    final storedTransport = (await store.readValue(pushTransportKey))?.trim();
+    _selectedPushTransport =
+        (storedTransport == null || storedTransport.isEmpty)
+        ? null
+        : storedTransport;
+    if (_selectedPushTransport == 'off') {
+      _pushProvider = 'none';
+      _pushToken = null;
+      _pushEnabled = false;
+      return;
+    }
+    if (_selectedPushTransport?.startsWith('up:') == true) {
+      final savedUp = (await store.readValue(unifiedPushTokenKey))?.trim();
+      if (savedUp != null && savedUp.isNotEmpty) {
+        _pushProvider = 'unifiedpush';
+        _pushToken = savedUp;
+        _pushEnabled = true;
+      } else {
+        _pushProvider = 'none';
+        _pushToken = null;
+        _pushEnabled = false;
+      }
+      return;
+    }
+    final savedFcm = (await store.readValue(fcmTokenStorageKey))?.trim();
+    if (savedFcm != null && savedFcm.isNotEmpty) {
+      _pushProvider = 'fcm';
+      _pushToken = savedFcm;
+      _pushEnabled = true;
+    } else {
+      _pushProvider = 'none';
+      _pushToken = null;
+      _pushEnabled = false;
+    }
+  }
+
+  /// Persists the user's chosen Android push transport (`up:<pkg>`, `fcm`, or
+  /// `off`) and immediately reflects it in memory so Settings never flashes
+  /// back to "Off" while the transport initializes or while offline.
+  Future<void> setSelectedPushTransport(String choice) async {
+    _selectedPushTransport = choice;
+    await store.writeValue(pushTransportKey, choice);
+    notifyListeners();
+  }
 
   // C31 notification wiring (set during app composition / by PushService).
   // Both are optional: when unset the corresponding behavior simply no-ops.
@@ -1913,6 +2071,8 @@ class AppController extends ChangeNotifier {
   /// ContactsService). Used to show the sender's photo in the notification (C32).
   Future<Uint8List?> Function(String? handle)? contactAvatarResolver;
   String? Function(String? handle)? contactIdResolver;
+  Future<void> Function()? onServerContactsSyncRequested;
+  Future<void> Function()? onServerContactsClearRequested;
 
   /// Shows a native MessagingStyle local notification through the shared,
   /// already-initialized plugin (set by [PushService] once local notifications
@@ -1954,6 +2114,7 @@ class AppController extends ChangeNotifier {
       if (preview == null || preview.isEmpty) return;
       if (_notificationPreview == preview) return;
       _notificationPreview = preview;
+      await store.writeValue(notificationPreviewStorageKey, preview);
       if (isLinuxDesktop) await clearSystemNotificationState();
       notifyListeners();
     } catch (error) {
@@ -1968,6 +2129,7 @@ class AppController extends ChangeNotifier {
     if (_notificationPreview == next) return;
     final previous = _notificationPreview;
     _notificationPreview = next;
+    await store.writeValue(notificationPreviewStorageKey, next);
     notifyListeners();
     try {
       final updated = await api.setNotificationPreview(next);
@@ -1976,11 +2138,13 @@ class AppController extends ChangeNotifier {
           preview.isNotEmpty &&
           preview != _notificationPreview) {
         _notificationPreview = preview;
+        await store.writeValue(notificationPreviewStorageKey, preview);
         notifyListeners();
       }
       if (isLinuxDesktop) await clearSystemNotificationState();
     } catch (error) {
       _notificationPreview = previous;
+      await store.writeValue(notificationPreviewStorageKey, previous);
       notifyListeners();
       debugPrint('MicaGo notification preview update failed: $error');
     }
@@ -2442,8 +2606,13 @@ class AppController extends ChangeNotifier {
     _pushProvider = provider;
     _pushToken = token;
     _pushEnabled = enabled;
-    await _registerDeviceIfPossible();
+    if (provider == 'fcm' && enabled && token != null && token.isNotEmpty) {
+      unawaited(store.writeValue(fcmTokenStorageKey, token));
+    } else if (provider == 'none' && !enabled) {
+      unawaited(store.deleteValue(fcmTokenStorageKey));
+    }
     notifyListeners();
+    await _registerDeviceIfPossible();
   }
 
   // C27: push status surfaced to the Settings → Notifications card.
@@ -2652,6 +2821,9 @@ class AppController extends ChangeNotifier {
     _customAvatarPaths.clear();
     _redeemedInvitationCode = null;
     _redeemedProfile = null;
+    _pushProvider = 'none';
+    _pushToken = null;
+    _pushEnabled = false;
     _clearConnectionProblem();
     connectionHealthy.value = false;
     _refresh.dispose();
@@ -2662,7 +2834,10 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     final clearMedia = MediaCache.instance.clear();
     await store.clearProfile();
+    await store.deleteValue(unifiedPushTokenKey);
+    await store.deleteValue(fcmTokenStorageKey);
     await clearSystemNotificationState();
+    await (onServerContactsClearRequested?.call() ?? Future<void>.value());
     await cache.clearAll();
     await clearMedia;
   }

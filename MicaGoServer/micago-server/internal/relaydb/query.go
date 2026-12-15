@@ -43,35 +43,48 @@ func compareNullableInt64Asc(a, b *int64) int {
 	return cmp.Compare(*a, *b)
 }
 
-func serviceNamesForSettings(settings SyncSettings) []string {
-	var out []string
+func serviceFilterSQL(alias string, settings SyncSettings) (string, []any) {
+	col := "LOWER(COALESCE(" + alias + ".service, ''))"
+	if settings.IncludeUnknown {
+		var excluded []string
+		if !settings.IncludeIMessage {
+			excluded = append(excluded, "imessage", "imessagelite")
+		}
+		if !settings.IncludeSMS {
+			excluded = append(excluded, "sms", "text", "plain")
+		}
+		if !settings.IncludeRCS {
+			excluded = append(excluded, "rcs")
+		}
+		if len(excluded) == 0 {
+			return "1 = 1", nil
+		}
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(excluded)), ",")
+		args := make([]any, len(excluded))
+		for i, v := range excluded {
+			args[i] = v
+		}
+		return col + " NOT IN (" + placeholders + ")", args
+	}
+	var included []string
 	if settings.IncludeIMessage {
-		out = append(out, "iMessage", "iMessageLite")
+		included = append(included, "imessage", "imessagelite")
 	}
 	if settings.IncludeSMS {
-		out = append(out, "SMS", "Text", "Plain")
+		included = append(included, "sms", "text", "plain")
 	}
 	if settings.IncludeRCS {
-		out = append(out, "RCS")
+		included = append(included, "rcs")
 	}
-	if len(out) == 0 {
-		return []string{"iMessage"}
+	if len(included) == 0 {
+		included = []string{"imessage", "imessagelite"}
 	}
-	return out
-}
-
-func servicePlaceholders(settings SyncSettings) string {
-	names := serviceNamesForSettings(settings)
-	return strings.TrimRight(strings.Repeat("?,", len(names)), ",")
-}
-
-func serviceArgs(settings SyncSettings) []any {
-	names := serviceNamesForSettings(settings)
-	args := make([]any, len(names))
-	for i, name := range names {
-		args[i] = name
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(included)), ",")
+	args := make([]any, len(included))
+	for i, v := range included {
+		args[i] = v
 	}
-	return args
+	return col + " IN (" + placeholders + ")", args
 }
 
 func (db *DB) ListChats(ctx context.Context, limit, offset int, withArchived bool, service string, includeDebug bool) ([]store.ChatJSON, error) {
@@ -113,8 +126,10 @@ ORDER BY COALESCE(latest_at, 0) DESC, c.updated_at DESC;
 	}
 	defer rows.Close()
 
-	var all []store.ChatJSON
-	for rows.Next() {
+	page := []store.ChatJSON{}
+	var previewGUIDs []string
+	var previewIndexes []int
+	for len(page) < limit && rows.Next() {
 		var chat store.ChatJSON
 		var isArchived sql.NullInt64
 		var total, renderable int64
@@ -163,17 +178,18 @@ ORDER BY COALESCE(latest_at, 0) DESC, c.updated_at DESC;
 		chat.EffectiveService = ResolveEffectiveService(chat.ServiceName, latestService, imessageCount > 0)
 		chat.CanSendText, chat.CanSendAttachments = settings.SendCapabilities(chat.EffectiveService)
 		chat.LatestRenderableAt = latestAt
-		hasPreview := false
-		if latestText != nil {
-			if t := strings.TrimSpace(*latestText); t != "" {
-				chat.LatestRenderablePreview = &t
-				hasPreview = true
-			}
+		if !includeDebug && (!settings.IncludesCategory(chat.ServiceCategory) || (!effectiveDebug && !chat.HasRenderableMessages)) {
+			continue
 		}
-		if !hasPreview && latestGUID != nil {
-			if label, err := db.attachmentPreviewLabel(ctx, *latestGUID); err == nil && label != "" {
-				chat.LatestRenderablePreview = &label
-			}
+		if offset > 0 {
+			offset--
+			continue
+		}
+		if t := strings.TrimSpace(stringValue(latestText)); t != "" {
+			chat.LatestRenderablePreview = &t
+		} else if latestGUID != nil {
+			previewGUIDs = append(previewGUIDs, *latestGUID)
+			previewIndexes = append(previewIndexes, len(page))
 		}
 		chat.UnsupportedOnly = total > 0 && renderable == 0
 		if total == 0 {
@@ -181,36 +197,26 @@ ORDER BY COALESCE(latest_at, 0) DESC, c.updated_at DESC;
 		} else if renderable == 0 {
 			chat.HiddenReason = "debug_only"
 		}
-		all = append(all, chat)
+		page = append(page, chat)
+	}
+	// Release the list cursor before borrowing a connection for the page's previews.
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
-	// Hide noise unless the caller asked for debug. Filtering happens here (not
-	// in SQL) so limit/offset apply to the visible set.
-	filtered := all
-	if !includeDebug {
-		filtered = filtered[:0]
-		for _, c := range all {
-			if !settings.IncludesCategory(c.ServiceCategory) {
-				continue
-			}
-			if effectiveDebug || c.HasRenderableMessages {
-				filtered = append(filtered, c)
-			}
+	grouped, err := db.loadAttachmentsByMessageGUID(ctx, previewGUIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i, guid := range previewGUIDs {
+		if attachments := grouped[guid]; len(attachments) > 0 {
+			label := attachmentPreviewLabel(attachments[0])
+			page[previewIndexes[i]].LatestRenderablePreview = &label
 		}
 	}
-
-	// Apply offset/limit to the visible set.
-	if offset >= len(filtered) {
-		return []store.ChatJSON{}, nil
-	}
-	end := offset + limit
-	if end > len(filtered) {
-		end = len(filtered)
-	}
-	return filtered[offset:end], nil
+	return page, nil
 }
 
 func isGroupChat(guid string, style sql.NullInt64, participantCount int64) bool {
@@ -237,30 +243,21 @@ func splitParticipants(raw string) []string {
 	return out
 }
 
-func (db *DB) attachmentPreviewLabel(ctx context.Context, messageGUID string) (string, error) {
-	grouped, err := db.loadAttachmentsByMessageGUID(ctx, []string{messageGUID})
-	if err != nil {
-		return "", err
-	}
-	attachments := grouped[messageGUID]
-	if len(attachments) == 0 {
-		return "", nil
-	}
-	a := attachments[0]
+func attachmentPreviewLabel(a store.AttachmentJSON) string {
 	mime := stringValue(a.MimeType)
 	switch {
 	case a.IsSticker || a.DisplayKind == "sticker" || a.AttachmentKind == "sticker":
-		return "（贴纸）", nil
+		return "（贴纸）"
 	case a.IsVoiceMessage:
-		return "（语音）", nil
+		return "（语音）"
 	case a.AttachmentKind == "image" || strings.HasPrefix(mime, "image/"):
-		return "（图片）", nil
+		return "（图片）"
 	case a.AttachmentKind == "video" || strings.HasPrefix(mime, "video/"):
-		return "（视频）", nil
+		return "（视频）"
 	case a.AttachmentKind == "audio" || strings.HasPrefix(mime, "audio/"):
-		return "（音频）", nil
+		return "（音频）"
 	default:
-		return "（文件）", nil
+		return "（文件）"
 	}
 }
 
@@ -288,20 +285,21 @@ func (db *DB) ListRecentMessages(ctx context.Context, limit, offset int, service
 		return nil, err
 	}
 	effectiveDebug := includeDebug || settings.IncludeDebugInNormal
+	svcClause, svcArgs := serviceFilterSQL("m", settings)
 	query := relayMessageSelect + `
-WHERE (? = 'all' OR m.service = ?)
-  AND (? = 1 OR m.service IN (` + servicePlaceholders(settings) + `))
+WHERE (? = 'all' OR LOWER(COALESCE(m.service, '')) = LOWER(?))
+  AND (? = 1 OR ` + svcClause + `)
   AND (? = 1 OR COALESCE(m.is_debug_only, 0) = 0)
 ORDER BY m.source_rowid DESC, m.date_created DESC
 LIMIT ? OFFSET ?;
 `
 	args := []any{service, service, boolToInt(includeDebug)}
-	args = append(args, serviceArgs(settings)...)
+	args = append(args, svcArgs...)
 	args = append(args, boolToInt(effectiveDebug), limit, offset)
 	if service == "unknown" {
-		query = strings.Replace(query, "(? = 'all' OR m.service = ?)", "m.service NOT IN ('iMessage','iMessageLite','SMS','Text','Plain','RCS')", 1)
+		query = strings.Replace(query, "(? = 'all' OR LOWER(COALESCE(m.service, '')) = LOWER(?))", "LOWER(COALESCE(m.service, '')) NOT IN ('imessage','imessagelite','sms','text','plain','rcs')", 1)
 		args = []any{boolToInt(includeDebug)}
-		args = append(args, serviceArgs(settings)...)
+		args = append(args, svcArgs...)
 		args = append(args, boolToInt(effectiveDebug), limit, offset)
 	}
 	rows, err := db.sqlDB.QueryContext(ctx, query, args...)
@@ -446,15 +444,16 @@ func (db *DB) ListChatMessages(ctx context.Context, guid string, limit, offset i
 		return nil, err
 	}
 	effectiveDebug := includeDebug || settings.IncludeDebugInNormal
+	svcClause, svcArgs := serviceFilterSQL("m", settings)
 	query := relayMessageSelect + `
 WHERE m.chat_guid = ?
-  AND (? = 1 OR m.service IN (` + servicePlaceholders(settings) + `))
+  AND (? = 1 OR ` + svcClause + `)
   AND (? = 1 OR COALESCE(m.is_debug_only, 0) = 0)
 ORDER BY m.source_rowid DESC, m.date_created DESC
 LIMIT ? OFFSET ?;
 `
 	args := []any{guid, boolToInt(includeDebug)}
-	args = append(args, serviceArgs(settings)...)
+	args = append(args, svcArgs...)
 	args = append(args, boolToInt(effectiveDebug), limit, offset)
 	rows, err := db.sqlDB.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -477,18 +476,19 @@ func (db *DB) ListMergedMessages(ctx context.Context, guids []string, limit int,
 		return nil, err
 	}
 	effectiveDebug := includeDebug || settings.IncludeDebugInNormal
+	svcClause, svcArgs := serviceFilterSQL("m", settings)
 	chatPlaceholders := strings.TrimRight(strings.Repeat("?,", len(guids)), ",")
 	query := relayMessageSelect + `
 WHERE m.chat_guid IN (` + chatPlaceholders + `)
-  AND (? = 1 OR m.service IN (` + servicePlaceholders(settings) + `))
+  AND (? = 1 OR ` + svcClause + `)
   AND (? = 1 OR COALESCE(m.is_debug_only, 0) = 0)
 `
-	args := make([]any, 0, len(guids)+len(serviceArgs(settings))+5)
+	args := make([]any, 0, len(guids)+len(svcArgs)+5)
 	for _, guid := range guids {
 		args = append(args, guid)
 	}
 	args = append(args, boolToInt(includeDebug))
-	args = append(args, serviceArgs(settings)...)
+	args = append(args, svcArgs...)
 	args = append(args, boolToInt(effectiveDebug))
 	if beforeDate != nil && beforeRowID != nil {
 		query += `  AND (COALESCE(m.date_created, 0), COALESCE(m.source_rowid, 0)) < (?, ?)
@@ -498,6 +498,266 @@ WHERE m.chat_guid IN (` + chatPlaceholders + `)
 	query += `ORDER BY COALESCE(m.date_created, 0) DESC, COALESCE(m.source_rowid, 0) DESC
 LIMIT ?;`
 	args = append(args, limit)
+	rows, err := db.sqlDB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return db.scanRelayMessagesWithAttachments(ctx, rows)
+}
+
+// ListMessagesAround returns a context window centered on [anchorGUID] across
+// [guids] (ordered newest-first, matching ListMergedMessages) along with
+// whether older rows exist before the returned window.
+func (db *DB) ListMessagesAround(
+	ctx context.Context,
+	guids []string,
+	anchorGUID string,
+	limit int,
+	includeDebug bool,
+) ([]store.MessageJSON, bool, error) {
+	if len(guids) == 0 || strings.TrimSpace(anchorGUID) == "" || limit <= 0 {
+		return []store.MessageJSON{}, false, nil
+	}
+	chatPlaceholders := strings.TrimRight(strings.Repeat("?,", len(guids)), ",")
+	anchorArgs := make([]any, 0, len(guids)+1)
+	for _, guid := range guids {
+		anchorArgs = append(anchorArgs, guid)
+	}
+	anchorArgs = append(anchorArgs, strings.TrimSpace(anchorGUID))
+	var anchorDate, anchorRowID int64
+	err := db.sqlDB.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(date_created, 0), COALESCE(source_rowid, 0) FROM messages WHERE chat_guid IN (`+chatPlaceholders+`) AND guid = ? LIMIT 1;`,
+		anchorArgs...,
+	).Scan(&anchorDate, &anchorRowID)
+	if err == sql.ErrNoRows {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	settings, err := db.GetSyncSettings(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	effectiveDebug := includeDebug || settings.IncludeDebugInNormal
+	svcClause, svcArgs := serviceFilterSQL("m", settings)
+
+	newerLimit := limit / 2
+	olderLimit := limit - newerLimit
+
+	var newer []store.MessageJSON
+	if newerLimit > 0 {
+		qNewer := relayMessageSelect + `
+WHERE m.chat_guid IN (` + chatPlaceholders + `)
+  AND (? = 1 OR ` + svcClause + `)
+  AND (? = 1 OR COALESCE(m.is_debug_only, 0) = 0)
+  AND (COALESCE(m.date_created, 0), COALESCE(m.source_rowid, 0)) > (?, ?)
+ORDER BY COALESCE(m.date_created, 0) ASC, COALESCE(m.source_rowid, 0) ASC
+LIMIT ?;`
+		args := make([]any, 0, len(guids)+len(svcArgs)+5)
+		for _, guid := range guids {
+			args = append(args, guid)
+		}
+		args = append(args, boolToInt(includeDebug))
+		args = append(args, svcArgs...)
+		args = append(args, boolToInt(effectiveDebug), anchorDate, anchorRowID, newerLimit)
+		rows, qErr := db.sqlDB.QueryContext(ctx, qNewer, args...)
+		if qErr != nil {
+			return nil, false, qErr
+		}
+		newer, qErr = db.scanRelayMessagesWithAttachments(ctx, rows)
+		_ = rows.Close()
+		if qErr != nil {
+			return nil, false, qErr
+		}
+		for i, j := 0, len(newer)-1; i < j; i, j = i+1, j-1 {
+			newer[i], newer[j] = newer[j], newer[i]
+		}
+	}
+
+	qOlder := relayMessageSelect + `
+WHERE m.chat_guid IN (` + chatPlaceholders + `)
+  AND (? = 1 OR ` + svcClause + `)
+  AND (? = 1 OR COALESCE(m.is_debug_only, 0) = 0)
+  AND (COALESCE(m.date_created, 0), COALESCE(m.source_rowid, 0)) <= (?, ?)
+ORDER BY COALESCE(m.date_created, 0) DESC, COALESCE(m.source_rowid, 0) DESC
+LIMIT ?;`
+	args := make([]any, 0, len(guids)+len(svcArgs)+5)
+	for _, guid := range guids {
+		args = append(args, guid)
+	}
+	args = append(args, boolToInt(includeDebug))
+	args = append(args, svcArgs...)
+	args = append(args, boolToInt(effectiveDebug), anchorDate, anchorRowID, olderLimit+1)
+	rows, err := db.sqlDB.QueryContext(ctx, qOlder, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	older, err := db.scanRelayMessagesWithAttachments(ctx, rows)
+	_ = rows.Close()
+	if err != nil {
+		return nil, false, err
+	}
+	hasMoreOlder := len(older) > olderLimit
+	if hasMoreOlder {
+		older = older[:olderLimit]
+	}
+
+	out := make([]store.MessageJSON, 0, len(newer)+len(older))
+	out = append(out, newer...)
+	out = append(out, older...)
+	return out, hasMoreOlder, nil
+}
+
+// ListChatMedia returns paginated messages matching [kind] ("media", "files",
+// or "links") across one or more [guids], ordered newest-first.
+func (db *DB) ListChatMedia(
+	ctx context.Context,
+	guids []string,
+	kind string,
+	limit int,
+	beforeDate, beforeRowID *int64,
+) ([]store.MessageJSON, error) {
+	if len(guids) == 0 || limit <= 0 {
+		return []store.MessageJSON{}, nil
+	}
+	settings, err := db.GetSyncSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	svcClause, svcArgs := serviceFilterSQL("m", settings)
+	chatPlaceholders := strings.TrimRight(strings.Repeat("?,", len(guids)), ",")
+
+	var filterClause string
+	switch kind {
+	case "links":
+		filterClause = "(LOWER(COALESCE(m.text, '')) LIKE '%http://%' OR LOWER(COALESCE(m.text, '')) LIKE '%https://%')"
+	case "media", "files":
+		filterClause = "EXISTS (SELECT 1 FROM attachments AS a WHERE a.message_guid = m.guid AND COALESCE(a.hide_attachment, 0) = 0)"
+	default:
+		return []store.MessageJSON{}, nil
+	}
+
+	sqlLimit := limit
+	if kind == "media" || kind == "files" {
+		sqlLimit = min(limit*3+20, 600)
+	}
+
+	query := relayMessageSelect + `
+WHERE m.chat_guid IN (` + chatPlaceholders + `)
+  AND ` + svcClause + `
+  AND COALESCE(m.is_debug_only, 0) = 0
+  AND ` + filterClause + `
+`
+	args := make([]any, 0, len(guids)+len(svcArgs)+4)
+	for _, guid := range guids {
+		args = append(args, guid)
+	}
+	args = append(args, svcArgs...)
+	if beforeDate != nil && beforeRowID != nil {
+		query += `  AND (COALESCE(m.date_created, 0), COALESCE(m.source_rowid, 0)) < (?, ?)
+`
+		args = append(args, *beforeDate, *beforeRowID)
+	}
+	query += `ORDER BY COALESCE(m.date_created, 0) DESC, COALESCE(m.source_rowid, 0) DESC
+LIMIT ?;`
+	args = append(args, sqlLimit)
+
+	rows, err := db.sqlDB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	candidates, err := db.scanRelayMessagesWithAttachments(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "links" {
+		if len(candidates) > limit {
+			return candidates[:limit], nil
+		}
+		return candidates, nil
+	}
+
+	matched := make([]store.MessageJSON, 0, limit)
+	for _, m := range candidates {
+		filtered := make([]store.AttachmentJSON, 0, len(m.Attachments))
+		for _, a := range m.Attachments {
+			isVisualMedia := !a.IsSticker && (a.AttachmentKind == store.AttachmentKindImage || a.AttachmentKind == store.AttachmentKindVideo)
+			isFileOrAudio := !a.IsSticker && !isVisualMedia && (a.AttachmentKind == store.AttachmentKindFile || a.AttachmentKind == store.AttachmentKindAudio || a.AttachmentKind == store.AttachmentKindLocation)
+			if (kind == "media" && isVisualMedia) || (kind == "files" && isFileOrAudio) {
+				filtered = append(filtered, a)
+			}
+		}
+		if len(filtered) == 0 {
+			continue
+		}
+		m.Attachments = filtered
+		matched = append(matched, m)
+		if len(matched) >= limit {
+			break
+		}
+	}
+	return matched, nil
+}
+
+// SearchMessages searches message text and attachment filenames across all
+// allowed chats (when guids is empty) or the specified [guids].
+func (db *DB) SearchMessages(
+	ctx context.Context,
+	guids []string,
+	queryText string,
+	limit int,
+	beforeDate, beforeRowID *int64,
+) ([]store.MessageJSON, error) {
+	trimmed := strings.TrimSpace(queryText)
+	if trimmed == "" || limit <= 0 {
+		return []store.MessageJSON{}, nil
+	}
+	settings, err := db.GetSyncSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	svcClause, svcArgs := serviceFilterSQL("m", settings)
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(trimmed))
+	pattern := "%" + escaped + "%"
+
+	query := relayMessageSelect + `
+WHERE ` + svcClause + `
+  AND COALESCE(m.is_debug_only, 0) = 0
+  AND (
+    LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\'
+    OR EXISTS (
+      SELECT 1 FROM attachments AS a
+      WHERE a.message_guid = m.guid
+        AND COALESCE(a.hide_attachment, 0) = 0
+        AND (LOWER(COALESCE(a.transfer_name, '')) LIKE ? ESCAPE '\' OR LOWER(COALESCE(a.filename, '')) LIKE ? ESCAPE '\')
+    )
+  )
+`
+	args := make([]any, 0, len(svcArgs)+len(guids)+6)
+	args = append(args, svcArgs...)
+	args = append(args, pattern, pattern, pattern)
+	if len(guids) > 0 {
+		chatPlaceholders := strings.TrimRight(strings.Repeat("?,", len(guids)), ",")
+		query += `  AND m.chat_guid IN (` + chatPlaceholders + `)
+`
+		for _, guid := range guids {
+			args = append(args, guid)
+		}
+	}
+	if beforeDate != nil && beforeRowID != nil {
+		query += `  AND (COALESCE(m.date_created, 0), COALESCE(m.source_rowid, 0)) < (?, ?)
+`
+		args = append(args, *beforeDate, *beforeRowID)
+	}
+	query += `ORDER BY COALESCE(m.date_created, 0) DESC, COALESCE(m.source_rowid, 0) DESC
+LIMIT ?;`
+	args = append(args, limit)
+
 	rows, err := db.sqlDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

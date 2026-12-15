@@ -163,8 +163,10 @@ void main() {
     );
     expect(brandLight.primary, const Color(0xFF007AFF));
     expect(brandDark.primary, const Color(0xFF0A84FF));
-    expect(brandLight.surface, isNot(Colors.white));
-    expect(brandDark.surface, isNot(Colors.black));
+    expect(brandLight.surface, const Color(0xFFF2F2F7));
+    expect(brandDark.surface, const Color(0xFF000000));
+    expect(brandLight.surfaceContainer, const Color(0xFFFFFFFF));
+    expect(brandDark.surfaceContainer, const Color(0xFF1C1C1E));
 
     final bicaoBase = ColorScheme.fromSeed(seedColor: const Color(0xFF2E7D32));
     final bicaoGlass = MicaGoTheme.liquidGlassScheme(

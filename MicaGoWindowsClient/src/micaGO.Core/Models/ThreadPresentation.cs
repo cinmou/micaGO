@@ -2,26 +2,41 @@ using System.Globalization;
 
 namespace MicaGo.Core.Models;
 
+public sealed record MessageDisplayOptions(
+    bool HideUnsupportedRows = true,
+    bool MergeConsecutiveSystem = true,
+    bool MergeTapbacks = true,
+    bool ShowEffectHints = true,
+    bool ShowDebugChats = false)
+{
+    public static MessageDisplayOptions Default { get; } = new();
+}
+
 public static class ThreadPresentation
 {
-    private static readonly IReadOnlyDictionary<string,string> Effects=new Dictionary<string,string>
+    private static readonly IReadOnlyDictionary<string, (string En, string ZhHans, string ZhHant)> Effects =
+        new Dictionary<string, (string, string, string)>
     {
-        ["com.apple.MobileSMS.expressivesend.impact"]="Sent with Slam",
-        ["com.apple.MobileSMS.expressivesend.loud"]="Sent with Loud",
-        ["com.apple.MobileSMS.expressivesend.gentle"]="Sent with Gentle",
-        ["com.apple.MobileSMS.expressivesend.invisibleink"]="Sent with Invisible Ink",
-        ["com.apple.messages.effect.CKEchoEffect"]="Sent with Echo",
-        ["com.apple.messages.effect.CKSpotlightEffect"]="Sent with Spotlight",
-        ["com.apple.messages.effect.CKHappyBirthdayEffect"]="Sent with Balloons",
-        ["com.apple.messages.effect.CKConfettiEffect"]="Sent with Confetti",
-        ["com.apple.messages.effect.CKHeartEffect"]="Sent with Love",
-        ["com.apple.messages.effect.CKLasersEffect"]="Sent with Lasers",
-        ["com.apple.messages.effect.CKFireworksEffect"]="Sent with Fireworks",
-        ["com.apple.messages.effect.CKSparklesEffect"]="Sent with Celebration"
+        ["com.apple.MobileSMS.expressivesend.impact"] = ("Sent with Slam", "以震撼效果发送", "以震撼效果傳送"),
+        ["com.apple.MobileSMS.expressivesend.loud"] = ("Sent with Loud", "以放大效果发送", "以放大效果傳送"),
+        ["com.apple.MobileSMS.expressivesend.gentle"] = ("Sent with Gentle", "以轻柔效果发送", "以輕柔效果傳送"),
+        ["com.apple.MobileSMS.expressivesend.invisibleink"] = ("Sent with Invisible Ink", "以隐形墨水发送", "以隱形墨水傳送"),
+        ["com.apple.messages.effect.CKEchoEffect"] = ("Sent with Echo", "以回声效果发送", "以回聲效果傳送"),
+        ["com.apple.messages.effect.CKSpotlightEffect"] = ("Sent with Spotlight", "以聚光灯效果发送", "以聚光燈效果傳送"),
+        ["com.apple.messages.effect.CKHappyBirthdayEffect"] = ("Sent with Balloons", "以气球效果发送", "以氣球效果傳送"),
+        ["com.apple.messages.effect.CKConfettiEffect"] = ("Sent with Confetti", "以五彩纸屑发送", "以五彩紙屑傳送"),
+        ["com.apple.messages.effect.CKHeartEffect"] = ("Sent with Love", "以爱心效果发送", "以愛心效果傳送"),
+        ["com.apple.messages.effect.CKLasersEffect"] = ("Sent with Lasers", "以激光效果发送", "以雷射效果傳送"),
+        ["com.apple.messages.effect.CKFireworksEffect"] = ("Sent with Fireworks", "以烟花效果发送", "以煙火效果傳送"),
+        ["com.apple.messages.effect.CKSparklesEffect"] = ("Sent with Celebration", "以欢庆效果发送", "以歡慶效果傳送"),
     };
 
-    public static IReadOnlyList<Message> Build(IEnumerable<Message> source,bool isGroup,string language)
+    public static IReadOnlyList<Message> Build(IEnumerable<Message> source, bool isGroup, string language) =>
+        Build(source, isGroup, language, MessageDisplayOptions.Default);
+
+    public static IReadOnlyList<Message> Build(IEnumerable<Message> source, bool isGroup, string language, MessageDisplayOptions? options)
     {
+        var opts = options ?? MessageDisplayOptions.Default;
         var raw=source.Where(row=>!row.IsSeparator)
             .OrderBy(row=>row.DateCreated).ThenBy(row=>row.SourceRowId)
             .ThenBy(row=>row.ChatId,StringComparer.OrdinalIgnoreCase).ThenBy(row=>row.Id,StringComparer.OrdinalIgnoreCase).ToList();
@@ -35,7 +50,7 @@ public static class ThreadPresentation
             {
                 byId[targetKey]=target with{Attachments=target.Media.Concat(associated.Media).DistinctBy(item=>item.Id).ToArray()};consumed.Add((associated.ChatId,associated.Id));continue;
             }
-            if (!associated.IsReaction) continue;
+            if (!associated.IsReaction || !opts.MergeTapbacks) continue;
             var emoji = ReactionEmoji(associated);
             if (!reactionSenders.TryGetValue(targetKey, out var senders))
                 reactionSenders[targetKey] = senders = new Dictionary<string, string>();
@@ -54,13 +69,14 @@ public static class ThreadPresentation
         {
             if(consumed.Contains((original.ChatId,original.Id))||IsKeptAudioNotice(original)||IsInteractiveUpdate(original))continue;
             var row=byId.GetValueOrDefault((original.ChatId,original.Id),original);var system=IsSystem(row);
+            if(system && opts.HideUnsupportedRows && IsUnsupportedEmptyRow(row)) continue;
             if(!string.IsNullOrWhiteSpace(row.ReplyToGuid))
             {
-                var targetId=Target(row.ReplyToGuid);var preview=targetId is not null&&byId.TryGetValue((row.ChatId,targetId),out var reply)?ReplyLabel(reply):"Original message unavailable";
+                var targetId=Target(row.ReplyToGuid);var preview=targetId is not null&&byId.TryGetValue((row.ChatId,targetId),out var reply)?ReplyLabel(reply, language):Localize(language, "Original message unavailable", "原消息不可用", "原訊息無法使用");
                 row=row with{ReplyPreview=preview};
             }
-            if(system)row=row with{GroupTitle=SystemLabel(row),IsPresentationSystem=true,Attachments=row.IsRetracted?Array.Empty<Attachment>():row.Attachments};
-            if(system&&visible.Count>0&&visible[^1].IsPresentationSystem)
+            if(system)row=row with{GroupTitle=SystemLabel(row, language),IsPresentationSystem=true,Attachments=row.IsRetracted?Array.Empty<Attachment>():row.Attachments};
+            if(system&&opts.MergeConsecutiveSystem&&visible.Count>0&&visible[^1].IsPresentationSystem)
             {
                 visible[^1]=row with{MergedSystemCount=visible[^1].MergedSystemCount+1};continue;
             }
@@ -86,22 +102,50 @@ public static class ThreadPresentation
                 CompactWithPrevious=compactPrevious,CompactWithNext=compactNext,ShowBubbleTail=!row.IsPresentationSystem&&(!compactNext||(next is not null&&IsBigEmoji(MessageSemantics.VisibleText(next.Text)))),
                 ShowFooter=row.IsOutgoing&&!row.IsPresentationSystem&&(row.DeliveryState==MessageDeliveryState.Failed||row.IsEdited||(!isGroup&&(i==latestOutgoing||i==latestRead||i==latestDelivered))),IsBigEmoji=bigEmoji,IsStickerOnly=stickerOnly,
                 ShowSenderLabel=incomingGroup&&!sameSenderPrevious,ShowSenderAvatar=incomingGroup&&!sameSenderNext,
-                EffectLabel=row.IsPresentationSystem?null:Effect(row.ExpressiveSendStyleId),ReserveSenderAvatarSpace=incomingGroup
+                EffectLabel=row.IsPresentationSystem||!opts.ShowEffectHints?null:Effect(row.ExpressiveSendStyleId, language),ReserveSenderAvatarSpace=incomingGroup
             });
         }
         return result;
     }
 
     private static bool IsSystem(Message row)=>row.IsRetracted||row.IsServiceEvent||row.IsReaction||row.SemanticKind is "deleted" or "unavailable" or "missing_attachment_rows" or "empty_edited_residue"||MessageSemantics.VisibleText(row.Text).Length==0&&row.Media.Count==0&&string.IsNullOrWhiteSpace(row.BalloonBundleId);
+    private static bool IsUnsupportedEmptyRow(Message row)=>!row.IsRetracted&&!row.IsServiceEvent&&!row.IsReaction&&row.SemanticKind is not ("deleted" or "unavailable" or "missing_attachment_rows" or "empty_edited_residue")&&MessageSemantics.VisibleText(row.Text).Length==0&&row.Media.Count==0&&string.IsNullOrWhiteSpace(row.BalloonBundleId);
     private static bool IsInteractiveUpdate(Message row)=>row.AssociatedMessageType>=4000&&!string.IsNullOrWhiteSpace(row.AssociatedMessageGuid)&&!string.IsNullOrWhiteSpace(row.BalloonBundleId);
     private static bool IsKeptAudioNotice(Message row)=>row.ItemType==5&&!string.IsNullOrWhiteSpace(row.Subject);
-    private static string SystemLabel(Message row)
+    private static string Localize(string language, string en, string zhHans, string zhHant) => language switch
     {
-        var text=MessageSemantics.VisibleText(row.Text);if(row.IsRetracted||row.SemanticKind is "missing_attachment_rows" or "empty_edited_residue")return row.IsOutgoing?"You unsent a message":$"{DisplaySender(row)} unsent a message";
-        if(row.IsServiceEvent)return text.Length>0?text:"Conversation event";if(row.IsReaction){var emoji=ReactionEmoji(row)??"";return row.AssociatedMessageType>=3000?$"Removed a {emoji} reaction":$"{emoji} Reacted to a message";}
-        return row.SemanticKind=="deleted"?"Message deleted":row.SemanticKind=="unavailable"?"Message unavailable":"Unsupported message";
+        "zh-Hant" => zhHant,
+        "zh-Hans" => zhHans,
+        _ => en,
+    };
+    private static string SystemLabel(Message row, string language)
+    {
+        var text=MessageSemantics.VisibleText(row.Text);
+        if(row.IsRetracted||row.SemanticKind is "missing_attachment_rows" or "empty_edited_residue")
+            return row.IsOutgoing
+                ? Localize(language, "You unsent a message", "你撤回了一条消息", "你收回了一則訊息")
+                : Localize(language, $"{DisplaySender(row)} unsent a message", $"{DisplaySender(row)} 撤回了一条消息", $"{DisplaySender(row)} 收回了一則訊息");
+        if(row.IsServiceEvent)
+            return text.Length>0?text:Localize(language, "Conversation event", "会话事件", "對話事件");
+        if(row.IsReaction)
+        {
+            var emoji=ReactionEmoji(row)??"";
+            return row.AssociatedMessageType>=3000
+                ? Localize(language, $"Removed a {emoji} reaction", $"移除了 {emoji} 回应", $"移除了 {emoji} 回應")
+                : Localize(language, $"{emoji} Reacted to a message", $"{emoji} 回应了一条消息", $"{emoji} 回應了一則訊息");
+        }
+        return row.SemanticKind=="deleted"
+            ? Localize(language, "Message deleted", "消息已删除", "訊息已刪除")
+            : row.SemanticKind=="unavailable"
+                ? Localize(language, "Message unavailable", "消息不可用", "訊息無法使用")
+                : Localize(language, "Unsupported message", "暂不支持的消息", "暫不支援的訊息");
     }
-    private static string ReplyLabel(Message row){var sender=row.IsOutgoing?"You":DisplaySender(row);var text=MessageSemantics.VisibleText(row.Text);return $"{sender}: {(text.Length>0?text:row.AttachmentLabel??"Attachment")}";}
+    private static string ReplyLabel(Message row, string language)
+    {
+        var sender=row.IsOutgoing?Localize(language, "You", "你", "你"):DisplaySender(row);
+        var text=MessageSemantics.VisibleText(row.Text);
+        return $"{sender}: {(text.Length>0?text:row.AttachmentLabel??Localize(language, "Attachment", "附件", "附件"))}";
+    }
     private static string DisplaySender(Message row)=>string.IsNullOrWhiteSpace(row.SenderName)?row.SenderIdentity??"Unknown":row.SenderName;
     private static bool SameRun(Message? left,Message? right)=>left is not null&&right is not null&&!left.IsPresentationSystem&&!right.IsPresentationSystem&&left.IsOutgoing==right.IsOutgoing&&(left.IsOutgoing||Identity(left)==Identity(right))&&left.DateCreated>0&&right.DateCreated>0&&Math.Abs(right.DateCreated-left.DateCreated)<=TimeSpan.FromMinutes(5).TotalMilliseconds;
     private static bool SameSender(Message? left,Message? right)=>left is not null&&right is not null&&!left.IsOutgoing&&!right.IsOutgoing&&Identity(left).Length>0&&Identity(left)==Identity(right)&&left.DateCreated>0&&right.DateCreated>0&&Math.Abs(right.DateCreated-left.DateCreated)<=TimeSpan.FromMinutes(5).TotalMilliseconds;
@@ -114,7 +158,13 @@ public static class ThreadPresentation
         0 => "❤️", 1 => "👍", 2 => "👎", 3 => "😂", 4 => "‼️", 5 => "❓",
         6 => message.AssociatedMessageEmoji?.Trim(), _ => null
     };
-    private static string? Effect(string? id)=>string.IsNullOrWhiteSpace(id)?null:Effects.GetValueOrDefault(id,"Sent with an effect");
+    private static string? Effect(string? id, string language)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        if (Effects.TryGetValue(id, out var label))
+            return Localize(language, label.En, label.ZhHans, label.ZhHant);
+        return Localize(language, "Sent with an effect", "以特效发送", "以特效傳送");
+    }
     private static bool IsBigEmoji(string text){if(string.IsNullOrWhiteSpace(text))return false;var elements=StringInfo.GetTextElementEnumerator(text);var count=0;while(elements.MoveNext()){var element=elements.GetTextElement();if(string.IsNullOrWhiteSpace(element))continue;count++;if(count>3||!element.EnumerateRunes().Any(r=>r.Value is >=0x1F000 and <=0x1FAFF or >=0x2600 and <=0x27BF or >=0x1F1E6 and <=0x1F1FF or 0xE50A))return false;}return count is>=1 and<=3;}
     private static string Timestamp(DateTime value,string language){var culture=language switch{"zh-Hans"=>CultureInfo.GetCultureInfo("zh-CN"),"zh-Hant"=>CultureInfo.GetCultureInfo("zh-TW"),_=>CultureInfo.CurrentCulture};var time=value.ToString("t",culture);var days=(DateTime.Today-value.Date).Days;if(days<=0)return time;if(days==1)return (language.StartsWith("zh",StringComparison.Ordinal)?"昨天 ":"Yesterday ")+time;if(days<7)return value.ToString("dddd",culture)+" "+time;return value.ToString("d",culture)+" "+time;}
 }

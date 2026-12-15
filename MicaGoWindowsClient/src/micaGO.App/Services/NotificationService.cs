@@ -18,6 +18,7 @@ public sealed class NotificationService : IDisposable
     /// <summary>Raised (on a background thread) when the user clicks a message notification.</summary>
     public event EventHandler<(string ChatId, string? DeviceId, long Through)>? ChatActivated;
     public event EventHandler<(string ChatId, string DeviceId, string Text, long Through)>? ReplyRequested;
+    public event EventHandler<(string ChatId, string DeviceId, long Through)>? MarkReadRequested;
 
     public bool Register()
     {
@@ -57,15 +58,28 @@ public sealed class NotificationService : IDisposable
     {
         if (args.Arguments.TryGetValue("chat", out var chatId) && !string.IsNullOrWhiteSpace(chatId))
         {
-            if (args.Arguments.TryGetValue("action", out var action) && action == "reply")
+            if (args.Arguments.TryGetValue("action", out var action))
             {
-                if (args.Arguments.TryGetValue("device", out var device) && args.UserInput.TryGetValue("replyText", out var text) && !string.IsNullOrWhiteSpace(text))
+                if (action == "reply")
                 {
-                    args.Arguments.TryGetValue("through", out var cutoff);
-                    long.TryParse(cutoff, out var replyThrough);
-                    ReplyRequested?.Invoke(this, (chatId, device, text, replyThrough));
+                    if (args.Arguments.TryGetValue("device", out var device) && args.UserInput.TryGetValue("replyText", out var text) && !string.IsNullOrWhiteSpace(text))
+                    {
+                        args.Arguments.TryGetValue("through", out var cutoff);
+                        long.TryParse(cutoff, out var replyThrough);
+                        ReplyRequested?.Invoke(this, (chatId, device, text, replyThrough));
+                    }
+                    return;
                 }
-                return;
+                if (action == "markRead")
+                {
+                    if (args.Arguments.TryGetValue("device", out var device))
+                    {
+                        args.Arguments.TryGetValue("through", out var cutoff);
+                        long.TryParse(cutoff, out var readThrough);
+                        MarkReadRequested?.Invoke(this, (chatId, device, readThrough));
+                    }
+                    return;
+                }
             }
             args.Arguments.TryGetValue("device", out var owner);
             args.Arguments.TryGetValue("through", out var throughValue);
@@ -116,11 +130,14 @@ public sealed class NotificationService : IDisposable
             builder.SetAppLogoOverride(avatarUri, AppNotificationImageCrop.Circle, title);
         if (AppServices.Current.Connection.Profile?.DeviceId is {Length:>0} device)
         {
+            var throughArg = through.ToString(System.Globalization.CultureInfo.InvariantCulture);
             builder.AddArgument("device", device);
             var l=AppServices.Current.Localization;
             builder.AddTextBox("replyText", l["message"], string.Empty)
                 .AddButton(new AppNotificationButton(l["notificationReply"])
-                    .AddArgument("action", "reply").AddArgument("chat", chatId).AddArgument("device", device).AddArgument("through", through.ToString(System.Globalization.CultureInfo.InvariantCulture)).SetInputId("replyText"));
+                    .AddArgument("action", "reply").AddArgument("chat", chatId).AddArgument("device", device).AddArgument("through", throughArg).SetInputId("replyText"))
+                .AddButton(new AppNotificationButton(l["markRead"])
+                    .AddArgument("action", "markRead").AddArgument("chat", chatId).AddArgument("device", device).AddArgument("through", throughArg));
         }
         var notification=builder.BuildNotification();
         notification.Group=ChatNotificationGroup(chatId);

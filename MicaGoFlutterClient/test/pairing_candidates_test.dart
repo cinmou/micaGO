@@ -37,6 +37,27 @@ String _v4Custom(List<Map<String, Object?>> candidates) => jsonEncode({
 });
 
 void main() {
+  test('manual VPN marks survive v4 pairing and profile reload', () {
+    final payload = parsePairingPayload(
+      _v4Custom([
+        {..._lanCandidate, 'vpn': true},
+        {
+          ..._lanCandidate,
+          'baseUrl': 'https://100.64.2.3:3001',
+          'wsUrl': 'wss://100.64.2.3:3001/ws',
+          'vpn': false,
+          'priority': 2,
+        },
+        {..._publicCandidate, 'priority': 3},
+      ]),
+    );
+    final saved = ConnectionProfile.fromJson(payload.toProfile().toJson());
+    final routes = cellularCandidates(connectionCandidatesForProfile(saved));
+    expect(routes.map((c) => c.label), ['VPN', 'Public', 'LAN']);
+    expect(saved.pinFor(routes.first.baseUrl), 'a' * 64);
+    expect(saved.pinFor(routes.last.baseUrl), 'a' * 64);
+  });
+
   group('secure v4 connection candidates', () {
     test('parses LAN + Public candidates, no manual mode', () {
       final p = parsePairingPayload(_v4(withPublic: true));

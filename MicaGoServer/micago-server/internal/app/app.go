@@ -36,6 +36,7 @@ type Options struct {
 	Addr            string
 	Token           string
 	PublicURL       string
+	LocalOnly       bool
 }
 
 type syncDiagnostics struct {
@@ -430,6 +431,14 @@ func Run(options Options) error {
 	handlers.SetSyncSettingsService(relay)           // C13 service scope + backfill strategy
 	handlers.SetNotificationConfigurator(dispatcher) // v0.12 live FCM/Firebase config
 	handlers.SetContactCacheReceiver(dispatcher)     // local-only contact names for notification titles
+	handlers.SetMacContactsService(relay, hub)       // persisted Mac contacts & thumbnail avatars
+	if persistedContacts, cerr := relay.ListAllMacContacts(ctx); cerr == nil && len(persistedContacts) > 0 {
+		notifyContacts := make([]notify.ContactEntry, 0, len(persistedContacts))
+		for _, c := range persistedContacts {
+			notifyContacts = append(notifyContacts, notify.ContactEntry{Name: c.Name, Addresses: c.Addresses})
+		}
+		dispatcher.SetContactCache(notifyContacts)
+	}
 	handlers.SetMessageActionPerformer(imessage.NewHelperPerformer(""))
 	handlers.SetSyncNow(func(ctx context.Context) (store.ServerSyncDiagnostics, error) {
 		if _, err := syncAndBroadcast(ctx, "client_request"); err != nil {
@@ -442,6 +451,9 @@ func Run(options Options) error {
 	// surface iMessage fields the synced relay does not keep. Reuses the probed
 	// `message` column set. Auth-protected at the router.
 	handlers.SetDebugService(queries, messageColumns)
+	handlers.SetHistoryBackfiller(func(ctx context.Context, routes []string, beforeDate, beforeRowID *int64, limit int) (int, error) {
+		return relaydb.BackfillHistoryBefore(ctx, relay, queries, routes, beforeDate, beforeRowID, limit)
+	})
 
 	tlsConfig, fingerprint, err := security.ServerTLS(filepath.Join(filepath.Dir(cfg.ConfigPath), "tls"))
 	if err != nil {
@@ -473,7 +485,10 @@ func Run(options Options) error {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	publicServer := &http.Server{Addr: net.JoinHostPort(host, tlsPort), Handler: handler, ReadHeaderTimeout: 5 * time.Second, TLSConfig: tlsConfig}
+	var publicServer *http.Server
+	if !options.LocalOnly {
+		publicServer = &http.Server{Addr: net.JoinHostPort(host, tlsPort), Handler: handler, ReadHeaderTimeout: 5 * time.Second, TLSConfig: tlsConfig}
+	}
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
@@ -482,11 +497,17 @@ func Run(options Options) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
-		_ = publicServer.Shutdown(shutdownCtx)
+		if publicServer != nil {
+			_ = publicServer.Shutdown(shutdownCtx)
+		}
 	}()
 
 	log.Printf("api-store: relaydb (single canonical path)")
-	log.Printf("local control on http://%s; clients on https://%s", srv.Addr, publicServer.Addr)
+	if options.LocalOnly {
+		log.Printf("local-only mode on http://%s (LAN TLS port disabled)", srv.Addr)
+	} else {
+		log.Printf("local control on http://%s; clients on https://%s", srv.Addr, publicServer.Addr)
+	}
 	go func() {
 		timer := time.NewTimer(500 * time.Millisecond)
 		defer timer.Stop()
@@ -501,20 +522,26 @@ func Run(options Options) error {
 		}
 	}()
 
-	listener, listenErr := net.Listen("tcp", publicServer.Addr)
-	if listenErr != nil {
-		return listenErr
+	if options.LocalOnly {
+		err = srv.ListenAndServe()
+	} else {
+		listener, listenErr := net.Listen("tcp", publicServer.Addr)
+		if listenErr != nil {
+			return listenErr
+		}
+		defer listener.Close()
+		errorsCh := make(chan error, 2)
+		go func() { errorsCh <- publicServer.Serve(tls.NewListener(listener, tlsConfig)) }()
+		go func() { errorsCh <- srv.ListenAndServe() }()
+		err = <-errorsCh
 	}
-	defer listener.Close()
-	errorsCh := make(chan error, 2)
-	go func() { errorsCh <- publicServer.Serve(tls.NewListener(listener, tlsConfig)) }()
-	go func() { errorsCh <- srv.ListenAndServe() }()
-	err = <-errorsCh
 	if err == http.ErrServerClosed && ctx.Err() != nil {
 		<-shutdownDone
 		return nil
 	}
-	_ = publicServer.Close()
+	if publicServer != nil {
+		_ = publicServer.Close()
+	}
 	_ = srv.Close()
 	if err != nil && err != http.ErrServerClosed {
 		if errors.Is(err, syscall.EADDRINUSE) {

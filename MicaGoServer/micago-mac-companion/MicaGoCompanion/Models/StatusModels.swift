@@ -217,9 +217,47 @@ struct PermissionCheck: Codable {
     var detail: String?
 }
 
+// GET /api/server/stats?days=7 -> ServerStatsResponse
+struct ServerStatsResponse: Codable, Equatable {
+    var days: Int
+    var todayCount: Int
+    var periodTotal: Int
+    var incomingCount: Int
+    var outgoingCount: Int
+    var activeChats: Int
+    var daily: [DailyMessageStat]
+    var topContacts: [TopContactStat]
+}
+
+struct DailyMessageStat: Codable, Equatable, Identifiable {
+    var date: String
+    var incoming: Int
+    var outgoing: Int
+
+    var id: String { date }
+    var total: Int { incoming + outgoing }
+}
+
+struct TopContactStat: Codable, Equatable, Identifiable {
+    var chatGuid: String
+    var displayName: String
+    var identifier: String
+    var isGroup: Bool
+    var messageCount: Int
+    var incomingCount: Int
+    var outgoingCount: Int
+    var lastMessageAt: Int64
+
+    var id: String { chatGuid }
+}
+
 // GET /api/devices -> { "data": [DeviceInfo] }
 struct DeviceListResponse: Codable {
     var data: [DeviceInfo]
+}
+
+struct DeviceSingleResponse: Codable {
+    var data: DeviceInfo
 }
 
 struct DeviceInfo: Codable, Identifiable {
@@ -270,6 +308,96 @@ struct DeviceInfo: Codable, Identifiable {
     /// Background (FCM wake) capability for the secondary line (C22).
     var backgroundLabel: String {
         (background ?? false) ? "enabled" : "disabled"
+    }
+
+    var platformAssetName: String? {
+        switch platform.lowercased() {
+        case "android": return "platform-android"
+        case "linux": return "platform-linux"
+        case "windows": return "platform-windows"
+        case "ios": return "platform-ios"
+        case "harmonyos": return "platform-harmonyos"
+        case "web":
+            let m = (mode ?? "").lowercased()
+            let n = name.lowercased()
+            if m == "web-firefox" || n.contains("firefox") {
+                return "platform-firefox"
+            }
+            if m == "web-safari" || n.contains("safari") {
+                return "platform-safari"
+            }
+            if m == "web-chromium" || n.contains("chrome") || n.contains("chromium") || n.contains("edge") || n.contains("opera") || n.contains("brave") || n.contains("arc") {
+                return "platform-chromium"
+            }
+            return nil
+        default: return nil
+        }
+    }
+
+    var platformSymbol: String {
+        switch platform.lowercased() {
+        case "ios": return "iphone"
+        case "web":
+            let m = (mode ?? "").lowercased()
+            let n = name.lowercased()
+            if m == "web-safari" || n.contains("safari") {
+                return "safari"
+            }
+            return "globe"
+        default: return "laptopcomputer"
+        }
+    }
+
+    var versionLabel: String? {
+        guard let raw = appVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw.hasPrefix("v") ? raw : "v\(raw)"
+    }
+
+    /// Concise push status for the paired-device row (no mode/background noise).
+    var compactPushLabel: String {
+        if pushProvider == "none" || pushProvider.isEmpty {
+            return L10n.tr("devices.push.none")
+        }
+        guard pushEnabled else { return L10n.tr("devices.push.off") }
+        switch pushProvider.lowercased() {
+        case "unifiedpush":
+            if let host = pushEndpointHost, !host.isEmpty {
+                if host == "fcm.googleapis.com" {
+                    return "Google Play Web Push"
+                }
+                return "UnifiedPush (\(host))"
+            }
+            return "UnifiedPush"
+        case "fcm":
+            return L10n.tr("devices.push.selfHostedFcm")
+        default:
+            return pushProvider
+        }
+    }
+
+    /// Desktop clients (Windows / Linux / macOS) receive live notifications over
+    /// WebSocket rather than mobile push, so omit "Push: Not configured" unless
+    /// a push provider was actually registered.
+    var showsPushStatus: Bool {
+        let p = platform.lowercased()
+        if p == "web" || p.contains("win") || p.contains("linux") || p.contains("mac") || p.contains("darwin") {
+            return pushEnabled && !pushProvider.isEmpty && pushProvider != "none"
+        }
+        return true
+    }
+
+    /// Secondary metadata line: version + push (when applicable).
+    var compactMetaLine: String {
+        var parts: [String] = []
+        if let v = versionLabel {
+            parts.append(v)
+        }
+        if showsPushStatus {
+            parts.append("\(L10n.tr("devices.push.prefix")): \(compactPushLabel)")
+        }
+        return parts.joined(separator: " · ")
     }
 
     var isConnected: Bool { connected ?? false }

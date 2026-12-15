@@ -64,10 +64,10 @@ String? unifiedPushHost(String? token) {
 }
 
 /// Pure: friendly label for a distributor package id. This app's own id (with
-/// any build suffix) appears in the list because the embedded FCM distributor
-/// is bundled.
+/// any build suffix) appears in the list because the embedded Web Push
+/// distributor (via Google Play Services + local VAPID key) is bundled.
 String distributorLabel(String id) {
-  if (id.startsWith(micaGoAndroidPackage)) return 'FCM (Google Play)';
+  if (id.startsWith(micaGoAndroidPackage)) return 'Google Play Web Push';
   return switch (id) {
     'io.heckel.ntfy' => 'ntfy',
     'org.unifiedpush.distributor.nextpush' => 'NextPush',
@@ -94,6 +94,10 @@ class UnifiedPushBridge {
 
   /// Re-runs push setup after the user changes the push service.
   static Future<void> Function()? restart;
+
+  /// Suppresses stale asynchronous `onUnregistered` broadcasts emitted by a
+  /// previous distributor right after switching transports in `restart()`.
+  static DateTime? suppressUnregisteredUntil;
 }
 
 bool _initialized = false;
@@ -128,6 +132,13 @@ Future<void> initializeUnifiedPush() async {
       },
       onUnregistered: (instance) {
         if (instance != unifiedPushInstance) return;
+        final suppressUntil = UnifiedPushBridge.suppressUnregisteredUntil;
+        if (suppressUntil != null && DateTime.now().isBefore(suppressUntil)) {
+          debugPrint(
+            'UnifiedPush: ignored stale unregistered callback during transport switch',
+          );
+          return;
+        }
         unawaited(UnifiedPushBridge.persistToken?.call(null));
         UnifiedPushBridge.onUnregistered?.call();
       },

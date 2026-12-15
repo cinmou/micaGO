@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_localizations.dart';
+import '../../core/platform/linux_desktop.dart';
+import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/miuix_theme_widgets.dart';
 import '../chats/message_display.dart';
 import 'message_display_controller.dart';
 
@@ -16,44 +20,45 @@ class MessageDisplayPage extends StatelessWidget {
     final p = controller.prefs;
     void set(MessageDisplayPrefs next) => controller.update(next);
 
+    final topPad = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true)
+        ? micaGlassTopClearance(context, extra: 8)
+        : 16.0;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        topPad,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           child: Column(
             children: [
-              SwitchListTile(
+              MicaGlassSwitchTile(
                 title: Text(strings.t('display.hideUnsupported')),
                 subtitle: Text(strings.t('display.hideUnsupportedBody')),
                 value: p.hideUnsupportedRows,
                 onChanged: (v) => set(p.copyWith(hideUnsupportedRows: v)),
               ),
               const Divider(height: 1),
-              SwitchListTile(
+              MicaGlassSwitchTile(
                 title: Text(strings.t('display.mergeSystem')),
                 value: p.mergeConsecutiveSystem,
                 onChanged: (v) => set(p.copyWith(mergeConsecutiveSystem: v)),
               ),
               const Divider(height: 1),
-              SwitchListTile(
+              MicaGlassSwitchTile(
                 title: Text(strings.t('display.mergeTapbacks')),
                 subtitle: Text(strings.t('display.mergeTapbacksBody')),
                 value: p.mergeTapbacks,
                 onChanged: (v) => set(p.copyWith(mergeTapbacks: v)),
               ),
               const Divider(height: 1),
-              SwitchListTile(
+              MicaGlassSwitchTile(
                 title: Text(strings.t('display.effectHints')),
                 subtitle: Text(strings.t('display.effectHintsBody')),
                 value: p.showEffectHints,
                 onChanged: (v) => set(p.copyWith(showEffectHints: v)),
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                title: Text(strings.t('display.debugChats')),
-                subtitle: Text(strings.t('display.debugChatsBody')),
-                value: p.showDebugChats,
-                onChanged: (v) => set(p.copyWith(showDebugChats: v)),
               ),
             ],
           ),
@@ -105,6 +110,14 @@ class _ChoiceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!isLinuxDesktop && maybeIsMiuixTheme(context, listen: true)) {
+      return MiuixRadioButtonPreference(
+        title: label,
+        selected: selected,
+        radioButtonLocation: MiuixRadioButtonLocation.end,
+        onClick: onTap,
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     return ListTile(
       title: Text(label),

@@ -69,6 +69,16 @@ const String messageGroupKey = 'micago.messages';
 const String notificationReplyActionId = 'micago_reply';
 const String notificationReadActionId = 'micago_mark_read';
 
+/// Default quick-reply choices exposed on Android RemoteInput so Wear OS and
+/// other smartwatch notification bridges offer one-tap replies alongside voice
+/// dictation and system Smart Replies.
+const List<String> defaultNotificationQuickReplies = <String>[
+  'OK',
+  'Got it',
+  'On my way',
+  'Talk later',
+];
+
 /// The Android channel created at init time. High importance so messages can
 /// surface as heads-up notifications.
 const AndroidNotificationChannel messageNotificationChannel =
@@ -140,6 +150,7 @@ Future<void> showMessageNotification(
   String replyLabel = 'Reply',
   String replyHint = 'Message',
   String readLabel = 'Mark as read',
+  List<String> replyChoices = defaultNotificationQuickReplies,
   required String senderName,
   required String conversationTitle,
   String? senderKey,
@@ -275,7 +286,7 @@ Future<void> showMessageNotification(
   ];
 
   final style = MessagingStyleInformation(
-    const Person(name: 'You'),
+    const Person(name: 'You', key: 'micago_self'),
     conversationTitle: isGroup ? conversationTitle : null,
     groupConversation: isGroup,
     messages: messages,
@@ -330,7 +341,14 @@ Future<void> showMessageNotification(
             AndroidNotificationAction(
               notificationReplyActionId,
               replyLabel,
-              inputs: [AndroidNotificationActionInput(label: replyHint)],
+              allowGeneratedReplies: true,
+              inputs: [
+                AndroidNotificationActionInput(
+                  label: replyHint,
+                  choices: replyChoices,
+                  allowFreeFormInput: true,
+                ),
+              ],
               cancelNotification: false,
               showsUserInterface: false,
             ),

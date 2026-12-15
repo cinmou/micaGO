@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +8,7 @@ import '../../core/l10n/app_localizations.dart';
 import '../../core/theme_controller.dart';
 import '../../core/platform/linux_desktop.dart';
 import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/miuix_theme_widgets.dart';
 import 'chat_list_screen.dart';
 import 'message_thread_screen.dart';
 import 'models/merged_chat.dart';
@@ -19,12 +21,14 @@ import 'models/merged_chat.dart';
 /// The selected chat is held in state, so it survives rotation / window resize.
 class ChatsPane extends StatefulWidget {
   final ValueListenable<int>? searchRequests;
+  final ChatSelectionNotifier? selectionBar;
   final VoidCallback? onSearchRequested;
   final VoidCallback? onOpenSettings;
 
   const ChatsPane({
     super.key,
     this.searchRequests,
+    this.selectionBar,
     this.onSearchRequested,
     this.onOpenSettings,
   });
@@ -108,6 +112,7 @@ class _ChatsPaneState extends State<ChatsPane> {
         if (!tablet) {
           return ChatListScreen(
             searchRequests: widget.searchRequests,
+            selectionBar: widget.selectionBar,
             onOpenRoute: (merged, initialRouteGuid) =>
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -123,7 +128,9 @@ class _ChatsPaneState extends State<ChatsPane> {
         final scheme = Theme.of(context).colorScheme;
         final theme = context.watch<ThemeController>();
         final glass = theme.useLiquidGlass;
-        final neutralSurfaces = theme.useBlackWhite || theme.useLinuxTheme;
+        final miuix = theme.useMiuix && !theme.useLinuxTheme;
+        final neutralSurfaces =
+            theme.useBlackWhite || theme.useLinuxTheme || miuix;
         final headerBg = glass
             ? liquidGlassHeaderColor(context)
             : neutralSurfaces
@@ -151,6 +158,7 @@ class _ChatsPaneState extends State<ChatsPane> {
                   _TabletSidebarHeader(
                     compact: compact,
                     height: _tabletHeaderHeight,
+                    selectionBar: widget.selectionBar,
                     onSearch: widget.onSearchRequested,
                     onSettings: widget.onOpenSettings,
                   ),
@@ -165,6 +173,7 @@ class _ChatsPaneState extends State<ChatsPane> {
                           searchRequests: compact
                               ? null
                               : widget.searchRequests,
+                          selectionBar: widget.selectionBar,
                           compact: compact,
                           sidebar: true,
                           onOpenRoute: (merged, initialRouteGuid) => setState(() {
@@ -208,24 +217,50 @@ class _ChatsPaneState extends State<ChatsPane> {
 class _TabletSidebarHeader extends StatelessWidget {
   final bool compact;
   final double height;
+  final ValueListenable<ChatSelectionBarState?>? selectionBar;
   final VoidCallback? onSearch;
   final VoidCallback? onSettings;
 
   const _TabletSidebarHeader({
     required this.compact,
     required this.height,
+    this.selectionBar,
     required this.onSearch,
     required this.onSettings,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (selectionBar != null) {
+      return ValueListenableBuilder<ChatSelectionBarState?>(
+        valueListenable: selectionBar!,
+        builder: (context, selection, _) {
+          if (selection != null) {
+            return ChatSelectionBar(
+              state: selection,
+              compact: compact,
+              height: height,
+            );
+          }
+          return _buildNormalHeader(context);
+        },
+      );
+    }
+    return _buildNormalHeader(context);
+  }
+
+  Widget _buildNormalHeader(BuildContext context) {
     final strings = MicaLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final theme = context.watch<ThemeController>();
-    final headerColor = theme.useLiquidGlass
+    final hasUpdateBadge = context.select<AppController, bool>(
+      (a) => a.hasUnignoredUpdate,
+    );
+    final glass = theme.useLiquidGlass;
+    final miuix = theme.useMiuix && !theme.useLinuxTheme;
+    final headerColor = glass
         ? liquidGlassHeaderColor(context)
-        : (theme.useBlackWhite || theme.useLinuxTheme)
+        : (theme.useBlackWhite || theme.useLinuxTheme || miuix)
         ? scheme.surface
         : _chatsAccent1_100(scheme);
     if (compact) {
@@ -234,11 +269,28 @@ class _TabletSidebarHeader extends StatelessWidget {
         child: SizedBox(
           height: height,
           child: Center(
-            child: IconButton(
-              tooltip: strings.t('nav.settings'),
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: onSettings,
-            ),
+            child: miuix
+                ? MicaMiuixIconButton(
+                    tooltip: strings.t('nav.settings'),
+                    icon: const Icon(Icons.settings_outlined),
+                    showBadge: hasUpdateBadge,
+                    onPressed: onSettings,
+                  )
+                : glass
+                ? MicaGlassNavButton(
+                    tooltip: strings.t('nav.settings'),
+                    icon: const Icon(CupertinoIcons.settings),
+                    showBadge: hasUpdateBadge,
+                    onPressed: onSettings,
+                  )
+                : IconButton(
+                    tooltip: strings.t('nav.settings'),
+                    icon: Badge(
+                      isLabelVisible: hasUpdateBadge,
+                      child: const Icon(Icons.settings_outlined),
+                    ),
+                    onPressed: onSettings,
+                  ),
           ),
         ),
       );
@@ -250,11 +302,24 @@ class _TabletSidebarHeader extends StatelessWidget {
         child: Row(
           children: [
             const SizedBox(width: 12),
-            IconButton(
-              tooltip: MicaLocalizations.of(context).t('chat.search'),
-              icon: const Icon(Icons.search),
-              onPressed: onSearch,
-            ),
+            if (miuix)
+              MicaMiuixIconButton(
+                tooltip: MicaLocalizations.of(context).t('chat.search'),
+                icon: const Icon(Icons.search_rounded),
+                onPressed: onSearch,
+              )
+            else if (glass)
+              MicaGlassNavButton(
+                tooltip: MicaLocalizations.of(context).t('chat.search'),
+                icon: const Icon(CupertinoIcons.search),
+                onPressed: onSearch,
+              )
+            else
+              IconButton(
+                tooltip: MicaLocalizations.of(context).t('chat.search'),
+                icon: const Icon(Icons.search),
+                onPressed: onSearch,
+              ),
             const SizedBox(width: 4),
             Expanded(
               child: Text(
@@ -262,15 +327,35 @@ class _TabletSidebarHeader extends StatelessWidget {
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleLarge,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: (glass || miuix) ? FontWeight.w600 : null,
+                ),
               ),
             ),
             const SizedBox(width: 4),
-            IconButton(
-              tooltip: strings.t('nav.settings'),
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: onSettings,
-            ),
+            if (miuix)
+              MicaMiuixIconButton(
+                tooltip: strings.t('nav.settings'),
+                icon: const Icon(Icons.settings_outlined),
+                showBadge: hasUpdateBadge,
+                onPressed: onSettings,
+              )
+            else if (glass)
+              MicaGlassNavButton(
+                tooltip: strings.t('nav.settings'),
+                icon: const Icon(CupertinoIcons.settings),
+                showBadge: hasUpdateBadge,
+                onPressed: onSettings,
+              )
+            else
+              IconButton(
+                tooltip: strings.t('nav.settings'),
+                icon: Badge(
+                  isLabelVisible: hasUpdateBadge,
+                  child: const Icon(Icons.settings_outlined),
+                ),
+                onPressed: onSettings,
+              ),
             const SizedBox(width: 12),
           ],
         ),
@@ -306,7 +391,7 @@ class _SplitHandleState extends State<_SplitHandle> {
     final active = _hovering || widget.dragging;
     final idleColor = theme.useLiquidGlass
         ? liquidGlassHeaderColor(context)
-        : (theme.useBlackWhite || theme.useLinuxTheme)
+        : (theme.useBlackWhite || theme.useLinuxTheme || theme.useMiuix)
         ? scheme.surface
         : _chatsAccent1_100(scheme);
     final activeColor = Color.alphaBlend(

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The values the companion needs from ~/.micago/config.yaml.
-struct MicaConfig {
+struct MicaConfig: Equatable {
     var addr: String
     var token: String
 }

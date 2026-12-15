@@ -58,6 +58,7 @@ public sealed class ShellViewModel : IAsyncDisposable
     public string SyncStatus { get; private set; } = "Cached";
     public bool IsLoadingOlder { get; private set; }
     public bool HasMoreMessages { get; private set; }
+    public bool IsViewingHistoricalWindow { get; private set; }
     public int HiddenChatCount => HiddenChats.Count;
     public int HiddenMessageCount => _hiddenMessageKeys.Count;
     public IReadOnlyList<ChatSummary> HiddenChats => _allChats.Where(IsChatHidden).Concat(
@@ -68,6 +69,19 @@ public sealed class ShellViewModel : IAsyncDisposable
 
     public event EventHandler? StateChanged;
     public event EventHandler? RealtimeChanged;
+    public event EventHandler? DiagnosticsChanged;
+
+    public RealtimeDiagnosticsSnapshot? GetRealtimeDiagnostics() => _realtime?.GetDiagnostics();
+    public void ClearRealtimeLog() => _realtime?.ClearLog();
+    public void RequestReconnect() => _realtime?.RequestReconnect();
+    public async Task SyncNowAsync(CancellationToken cancellationToken = default)
+    {
+        if (_realtime is not null) await _realtime.CatchUpAsync(cancellationToken);
+        await ReloadChatsAsync(cancellationToken);
+    }
+
+    public static string ConversationPreferenceKey(ChatSummary chat) =>
+        string.IsNullOrWhiteSpace(chat.ContactId) ? chat.Id : "contact:" + chat.ContactId.ToUpperInvariant();
 
     private void OnChatPreferencesChanged(object? sender,EventArgs args) => Dispatch(async () => {
         if(_hiddenChatGuids.SetEquals(_services.ChatPreferences.Hidden))return;
@@ -110,11 +124,14 @@ public sealed class ShellViewModel : IAsyncDisposable
         _services.ChatPreferences.Changed += OnChatPreferencesChanged;
         _services.MessagePreferences.Changed += OnMessagePreferencesChanged;
         _services.ReadState.Changed += OnReadStateChanged;
+        _services.Appearance.DisplayOptionsChanged += OnDisplayOptionsChanged;
         await _services.ReadState.SyncAsync(cancellationToken);
         await _services.MessagePreferences.SyncAsync(cancellationToken);
         _hiddenMessageKeys = _services.MessagePreferences.Hidden;
         await _services.ChatPreferences.SyncAsync(cancellationToken);
         _hiddenChatGuids = _services.ChatPreferences.Hidden;
+        await _services.ServerContacts.InitializeStatusAsync(cancellationToken);
+        try { await _services.ServerContacts.SyncAsync(cancellationToken: cancellationToken); } catch { }
         var cached = await _services.Cache.GetChatsAsync(cancellationToken);
         ApplyChatSnapshot(await ApplyContactNamesAsync(cached, cancellationToken));
         try
@@ -133,6 +150,15 @@ public sealed class ShellViewModel : IAsyncDisposable
             try { await RefreshContactsAsync(); }
             catch { SyncStatus = _services.Localization["prefsOffline"]; StateChanged?.Invoke(this, EventArgs.Empty); }
         });
+        _realtime.ContactsChanged += (_, _) => Dispatch(async () =>
+        {
+            try
+            {
+                await _services.ServerContacts.SyncAsync();
+                await RefreshContactsAsync();
+            }
+            catch { }
+        });
         _realtime.MessagesChanged += OnRealtimeMessagesChanged;
         _realtime.CapabilitiesChanged += (_, capabilities) => Dispatch(() => {
             ActionCapabilities=capabilities;
@@ -143,8 +169,15 @@ public sealed class ShellViewModel : IAsyncDisposable
             _services.Connection.SetRealtimeLive(status == "Live");
             Dispatch(() => { SyncStatus = status; StateChanged?.Invoke(this, EventArgs.Empty); });
         };
+        _realtime.DiagnosticsChanged += (_, _) => Dispatch(() => DiagnosticsChanged?.Invoke(this, EventArgs.Empty));
         _realtime.Start();
     }
+
+    private void OnDisplayOptionsChanged(object? sender, EventArgs e) => Dispatch(() =>
+    {
+        ApplyMessages(_rawMessages);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    });
 
     public void ApplyFilter(string query)
     {
@@ -163,11 +196,6 @@ public sealed class ShellViewModel : IAsyncDisposable
         .Where(route => !route.IsGroup && !IsChatHidden(route) &&
             (chat.ContactId is not null ? string.Equals(route.ContactId,chat.ContactId,StringComparison.OrdinalIgnoreCase) : route.Id==chat.Id))
         .OrderByDescending(route=>route.UpdatedAt).ToArray();
-
-    public IReadOnlyList<ChatSummary> GetLinkableContactAccounts(ChatSummary chat) => _routeChats.Values
-        .Where(route => !route.IsGroup && !IsChatHidden(route) && route.ContactId is not null
-            && !string.Equals(route.ContactId, chat.ContactId, StringComparison.OrdinalIgnoreCase))
-        .OrderBy(route => route.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
     public async Task RefreshContactsAsync(CancellationToken cancellationToken=default)
     {
@@ -193,17 +221,67 @@ public sealed class ShellViewModel : IAsyncDisposable
         await _services.ReadState.SetMarkedUnreadAsync(positions,unread,ct);
     }
 
-    public async Task HideChatAsync(ChatSummary chat,CancellationToken cancellationToken=default)
+    public async Task SetChatsUnreadAsync(IReadOnlyList<ChatSummary> chats, bool unread, CancellationToken ct = default)
     {
-        var routes=chat.RouteIds is{Count:>0}?chat.RouteIds:[chat.Id];
-        await _services.ChatPreferences.SetHiddenAsync(routes,true,cancellationToken);
-        _hiddenChatGuids=_services.ChatPreferences.Hidden;
-        if(SelectedChat is{} selected&&(selected.Id==chat.Id||routes.Contains(selected.Id)||selected.RouteIds?.Any(routes.Contains)==true))
+        if (_services.Connection.TokenRejected || chats.Count == 0) return;
+        var positions = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var chat in chats)
         {
-            SelectedChat=null;_selectedRouteIds.Clear();_rawMessages=[];SyncMessages([]);
+            foreach (var route in chat.RouteIds is { Count: > 0 } ? chat.RouteIds : [chat.Id])
+                positions[route] = _routeChats.GetValueOrDefault(route)?.UpdatedAt ?? chat.UpdatedAt;
         }
-        ApplyVisibleChats(false);StateChanged?.Invoke(this,EventArgs.Empty);
+        await _services.ReadState.SetMarkedUnreadAsync(positions, unread, ct);
     }
+
+    public async Task SetChatsPinnedAsync(IReadOnlyList<ChatSummary> chats, bool pinned, CancellationToken ct = default)
+    {
+        if (chats.Count == 0) return;
+        foreach (var chat in chats)
+        {
+            await _services.Cache.SetSettingAsync("chat.pinned." + ConversationPreferenceKey(chat), pinned ? "1" : "0", ct);
+            foreach (var route in chat.RouteIds is { Count: > 0 } ? chat.RouteIds : [chat.Id])
+                await _services.Cache.SetSettingAsync("chat.pinned." + route, pinned ? "1" : "0", ct);
+        }
+        await RefreshContactsAsync(ct);
+    }
+
+    public async Task SetChatsMutedAsync(IReadOnlyList<ChatSummary> chats, bool muted, CancellationToken ct = default)
+    {
+        if (chats.Count == 0) return;
+        var api = _api as MicaGo.Infrastructure.Api.MicaGoApi
+            ?? throw new InvalidOperationException("Connect to the Mac to change conversation notifications.");
+        var routes = chats
+            .SelectMany(chat => chat.RouteIds is { Count: > 0 } ? chat.RouteIds : [chat.Id])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        await api.SetChatsMutedAsync(routes, muted, ct);
+        foreach (var chat in chats)
+            await _services.Cache.SetSettingAsync("chat.muted." + ConversationPreferenceKey(chat), "0", ct);
+        foreach (var route in routes)
+            await _services.Cache.SetSettingAsync("chat.muted." + route, muted ? "1" : "0", ct);
+        await RefreshContactsAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<string>> HideChatsAsync(IReadOnlyList<ChatSummary> chats, CancellationToken cancellationToken = default)
+    {
+        if (chats.Count == 0) return [];
+        var routes = chats
+            .SelectMany(chat => chat.RouteIds is { Count: > 0 } ? chat.RouteIds : [chat.Id])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        await _services.ChatPreferences.SetHiddenAsync(routes, true, cancellationToken);
+        _hiddenChatGuids = _services.ChatPreferences.Hidden;
+        if (SelectedChat is { } selected && (routes.Contains(selected.Id, StringComparer.OrdinalIgnoreCase)
+            || selected.RouteIds?.Any(r => routes.Contains(r, StringComparer.OrdinalIgnoreCase)) == true))
+        {
+            SelectedChat = null; _selectedRouteIds.Clear(); _rawMessages = []; SyncMessages([]);
+        }
+        ApplyVisibleChats(false); StateChanged?.Invoke(this, EventArgs.Empty);
+        return routes;
+    }
+
+    public async Task HideChatAsync(ChatSummary chat,CancellationToken cancellationToken=default) =>
+        await HideChatsAsync([chat], cancellationToken);
 
     public async Task<int> RestoreHiddenChatsAsync(IEnumerable<string> chatIds,CancellationToken cancellationToken=default)
     {
@@ -242,6 +320,7 @@ public sealed class ShellViewModel : IAsyncDisposable
             SyncMessages([]);
         }
         SelectedChat = chat;
+        IsViewingHistoricalWindow = false;
         // Publish capabilities before awaiting history so composer actions are ready immediately.
         StateChanged?.Invoke(this, EventArgs.Empty);
         _historyCursor=null;
@@ -254,10 +333,25 @@ public sealed class ShellViewModel : IAsyncDisposable
             MergeSnapshotMessages(await DecorateMessageSendersAsync(cached,chat.IsGroup,token));
             foreach(var route in _selectedRouteIds)await RestorePendingSendsAsync(route,token);
 
+            var baseline = _rawMessages
+                .Where(row => !row.IsSeparator && !row.IsPending)
+                .GroupBy(row => row.ServerKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+
             var remote=await _api.GetMessageHistoryAsync(routes,MessagePageSize,cancellationToken:token);
             await _services.Cache.UpsertMessagesAsync(remote.Messages, token);
             token.ThrowIfCancellationRequested(); if(SelectedChat?.ListKey!=chat.ListKey)return;
-            MergeSnapshotMessages(await DecorateMessageSendersAsync(remote.Messages,chat.IsGroup,token));
+            var decoratedRemote = await DecorateMessageSendersAsync(remote.Messages, chat.IsGroup, token);
+            if (MessageSemantics.HasOfflineMiddleGap(baseline.Values, decoratedRemote) && remote.HasMore)
+            {
+                // Avoid stitching a stale pre-offline slice directly against the
+                // latest page with an invisible hole in between.
+                ReplaceServerRowsMessages(decoratedRemote, baseline);
+            }
+            else
+            {
+                MergeSnapshotMessages(decoratedRemote);
+            }
             foreach(var route in _selectedRouteIds)await RestorePendingSendsAsync(route,token);
             _historyCursor=remote.NextCursor;
             HasMoreMessages=remote.HasMore;
@@ -270,6 +364,26 @@ public sealed class ShellViewModel : IAsyncDisposable
             catch (OperationCanceledException){return;}
         }
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RefreshPresentation()
+    {
+        if (_rawMessages.Count > 0) ApplyMessages(_rawMessages);
+    }
+
+    public async Task RefreshCurrentThreadAsync(CancellationToken cancellationToken = default)
+    {
+        if (SelectedChat is not { } chat) return;
+        IsViewingHistoricalWindow = false;
+        await SelectChatAsync(chat, cancellationToken);
+    }
+
+    public async Task ReturnToLatestAsync(CancellationToken cancellationToken = default)
+    {
+        if (SelectedChat is not { } chat) return;
+        IsViewingHistoricalWindow = false;
+        _historyCursor = null;
+        await SelectChatAsync(chat, cancellationToken);
     }
 
     public void SetConversationViewed(bool viewed)
@@ -304,7 +418,148 @@ public sealed class ShellViewModel : IAsyncDisposable
             MergeSnapshotMessages(await DecorateMessageSendersAsync(page.Messages.Concat(_rawMessages),chat.IsGroup,token));
         }
         catch(OperationCanceledException)when(token.IsCancellationRequested){}
+        catch
+        {
+            try
+            {
+                if(SelectedChat?.ListKey!=chat.ListKey)return;
+                var routes=chat.RouteIds is{Count:>0}?chat.RouteIds:[chat.Id];
+                var confirmed=_rawMessages.Where(row=>!row.IsPending&&row.DateCreated>0).ToArray();
+                var oldest=confirmed.Select(row=>row.DateCreated).DefaultIfEmpty(0).Min();
+                if(oldest<=0){HasMoreMessages=false;return;}
+                var excludeGuids=confirmed.Where(row=>row.DateCreated==oldest).Select(row=>row.Id).ToArray();
+                var localOlder=await _services.Cache.GetMessagesBeforeAsync(routes,oldest,MessagePageSize,token,excludeGuids);
+                if(SelectedChat?.ListKey!=chat.ListKey)return;
+                if(localOlder.Count==0){HasMoreMessages=false;return;}
+                HasMoreMessages=localOlder.Count>=MessagePageSize;
+                MergeSnapshotMessages(await DecorateMessageSendersAsync(localOlder.Concat(_rawMessages),chat.IsGroup,token));
+            }
+            catch{}
+        }
         finally{IsLoadingOlder=false;StateChanged?.Invoke(this,EventArgs.Empty);}
+    }
+
+    public async Task<bool> LoadAroundMessageAsync(string messageGuid,CancellationToken cancellationToken=default)
+    {
+        if(SelectedChat is not{} chat||string.IsNullOrWhiteSpace(messageGuid))return false;
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,_selectionCts?.Token??CancellationToken.None);var token=linked.Token;
+        var routes=chat.RouteIds is{Count:>0}?chat.RouteIds:[chat.Id];
+        var baseline = _rawMessages
+            .Where(row => !row.IsSeparator && !row.IsPending)
+            .GroupBy(row => row.ServerKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var page=await _api.GetMessageHistoryAsync(routes,MessagePageSize,before:null,cancellationToken:token,around:messageGuid);
+            if(page.Messages.Count>0)
+            {
+                await _services.Cache.UpsertMessagesAsync(page.Messages,token);
+                if(SelectedChat?.ListKey!=chat.ListKey)return false;
+                var decorated = await DecorateMessageSendersAsync(page.Messages, chat.IsGroup, token);
+                var overlaps = baseline.Count == 0 || decorated.Any(m => baseline.ContainsKey(m.ServerKey));
+                if (overlaps)
+                {
+                    MergeSnapshotMessages(decorated.Concat(_rawMessages));
+                }
+                else
+                {
+                    ReplaceServerRowsMessages(decorated, baseline);
+                    IsViewingHistoricalWindow = true;
+                }
+                _historyCursor = page.NextCursor;
+                HasMoreMessages = page.HasMore;
+                StateChanged?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+        }
+        catch{}
+        try
+        {
+            var cached=(await Task.WhenAll(routes.Select(r=>_services.Cache.GetMessagesAsync(r,1000,0,token)))).SelectMany(p=>p).OrderBy(m=>m.DateCreated).ToArray();
+            var idx=Array.FindIndex(cached,m=>string.Equals(m.Id,messageGuid,StringComparison.OrdinalIgnoreCase)||string.Equals(ThreadPresentation.NormalizeTarget(m.Id),messageGuid,StringComparison.OrdinalIgnoreCase));
+            if(idx>=0&&SelectedChat?.ListKey==chat.ListKey)
+            {
+                var start=Math.Max(0,idx-25);
+                var count=Math.Min(cached.Length-start,50);
+                var slice = await DecorateMessageSendersAsync(cached.Skip(start).Take(count), chat.IsGroup, token);
+                var overlaps = baseline.Count == 0 || slice.Any(m => baseline.ContainsKey(m.ServerKey));
+                if (overlaps) MergeSnapshotMessages(slice.Concat(_rawMessages));
+                else
+                {
+                    ReplaceServerRowsMessages(slice, baseline);
+                    IsViewingHistoricalWindow = true;
+                }
+                StateChanged?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+        }
+        catch{}
+        return false;
+    }
+
+    public async Task<IReadOnlyList<Message>> SearchConversationMessagesAsync(string query, CancellationToken cancellationToken = default)
+    {
+        if (SelectedChat is not { } chat || string.IsNullOrWhiteSpace(query)) return [];
+        var routes = chat.RouteIds is { Count: > 0 } ? chat.RouteIds : [chat.Id];
+        var merged = new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase);
+        var trimmed = query.Trim();
+        foreach (var live in _rawMessages)
+        {
+            if (live.IsSeparator || live.IsPending || live.IsRetracted || live.IsReaction) continue;
+            if (_hiddenMessageKeys.Contains(live.ServerKey) || _hiddenMessageKeys.Contains(live.Id)) continue;
+            if (MessageSemantics.VisibleText(live.Text).Contains(trimmed, StringComparison.OrdinalIgnoreCase)
+                || live.Media.Any(a => a.FileName.Contains(trimmed, StringComparison.OrdinalIgnoreCase)))
+                merged[live.ServerKey] = live;
+        }
+        try
+        {
+            foreach (var local in await _services.Cache.SearchMessagesLocalAsync(trimmed, routes, 50, cancellationToken))
+                merged.TryAdd(local.ServerKey, local);
+        }
+        catch { }
+        try
+        {
+            var remote = await _api.SearchMessagesAsync(trimmed, routes, 50, cancellationToken: cancellationToken);
+            foreach (var item in remote.Messages)
+            {
+                if (_hiddenMessageKeys.Contains(item.ServerKey) || _hiddenMessageKeys.Contains(item.Id)) continue;
+                merged.TryAdd(item.ServerKey, item);
+            }
+        }
+        catch { }
+        var ordered = merged.Values.OrderByDescending(m => m.DateCreated).ToArray();
+        return await DecorateMessageSendersAsync(ordered, chat.IsGroup, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<(ChatSummary Chat, Message Message)>> SearchGlobalMessagesAsync(string query, CancellationToken cancellationToken = default)
+    {
+        var trimmed = query.Trim();
+        if (trimmed.Length == 0) return [];
+        var merged = new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var local in await _services.Cache.SearchMessagesLocalAsync(trimmed, null, 24, cancellationToken))
+                merged.TryAdd(local.ServerKey, local);
+        }
+        catch { }
+        try
+        {
+            var remote = await _api.SearchMessagesAsync(trimmed, null, 24, cancellationToken: cancellationToken);
+            foreach (var item in remote.Messages)
+            {
+                if (_hiddenMessageKeys.Contains(item.ServerKey) || _hiddenMessageKeys.Contains(item.Id)) continue;
+                merged.TryAdd(item.ServerKey, item);
+            }
+        }
+        catch { }
+        var hits = new List<(ChatSummary Chat, Message Message)>();
+        foreach (var message in merged.Values.OrderByDescending(m => m.DateCreated))
+        {
+            var chat = _allChats.FirstOrDefault(c => !IsChatHidden(c) && MatchesRoute(c, message.ChatId));
+            if (chat is not null) hits.Add((chat, message));
+            if (hits.Count >= 12) break;
+        }
+        return hits;
     }
 
     private async Task MarkSelectedChatReadAsync(ChatSummary chat,CancellationToken token,string? notificationRoute = null,long? notificationThrough = null)
@@ -375,20 +630,26 @@ public sealed class ShellViewModel : IAsyncDisposable
     /// is re-sent as text; attachments are staged from the media cache under
     /// their original file name and re-uploaded.
     /// </summary>
-    public IReadOnlyList<ChatSummary> ForwardTargets(IReadOnlyList<Message> messages)=>_allChats.Where(chat=>ForwardRoute(chat,messages) is not null&&!IsChatHidden(chat)).ToArray();
+    public IReadOnlyList<ChatSummary> ForwardTargets(IReadOnlyList<Message> messages) =>
+        _allChats.Where(chat => !IsTestContactChat(chat) && !IsChatHidden(chat) && ForwardRoute(chat, messages) is not null).ToArray();
     private string? ForwardRoute(ChatSummary target,IReadOnlyList<Message> messages)
     {
-        var attachments=messages.Any(row=>row.Media.Count>0);var text=messages.Any(row=>MessageSemantics.VisibleText(row.Text).Length>0);
+        var eligible = messages.Where(row => !row.IsSeparator && !row.IsPresentationSystem && !row.IsPending && !row.IsRetracted).ToArray();
+        if (eligible.Length == 0) return null;
+        var attachments = eligible.Any(row => row.Media.Any(att => !att.IsLinkPreview && !att.IsOpaquePreviewPayload));
+        var text = eligible.Any(row => MessageSemantics.VisibleText(row.Text).Length > 0);
+        if (!attachments && !text) return null;
         var routes=(target.RouteIds is {Count:>0}?target.RouteIds:[target.Id]).Select(id=>_routeChats.GetValueOrDefault(id)).OfType<ChatSummary>();
         return ContactConversationSemantics.ForwardRoute(routes,target.PrimaryRouteId,text,attachments)?.Id;
     }
     public async Task ForwardMessagesAsync(ChatSummary target,IReadOnlyList<Message> messages,CancellationToken cancellationToken=default)
     {
         var route=ForwardRoute(target,messages)??throw new InvalidOperationException("No compatible send route.");
-        foreach(var message in messages.Where(row=>!row.IsSeparator&&!row.IsPresentationSystem&&!row.IsPending).OrderBy(row=>row.DateCreated)) {
+        foreach(var message in messages.Where(row=>!row.IsSeparator&&!row.IsPresentationSystem&&!row.IsPending&&!row.IsRetracted).OrderBy(row=>row.DateCreated)) {
             var text=MessageSemantics.VisibleText(message.Text);
             if(text.Length>0&&await _outgoing.SendTextAsync(route,text,cancellationToken)!=MessageDeliveryState.Sent)throw new InvalidOperationException(_services.Localization["forwardIncomplete"]);
             foreach(var attachment in message.Media) {
+                if (attachment.IsLinkPreview || attachment.IsOpaquePreviewPayload) continue;
                 var source=_services.Media.TryGetPath(attachment.Id)??await _services.Media.GetAsync(_api,attachment.Id,cancellationToken:cancellationToken);
                 var result=await _outgoing.SendForwardFileAsync(route,source,attachment.FileName,attachment.IsVoiceMessage,cancellationToken);
                 if(result!=MessageDeliveryState.Sent)throw new InvalidOperationException(_services.Localization["forwardIncomplete"]);
@@ -638,6 +899,7 @@ public sealed class ShellViewModel : IAsyncDisposable
             catch { serverMuted = null; /* Retain cached mute state if refresh or migration failed. */ }
         }
         var result = new List<ChatSummary>(rows.Count);
+        var missingAvatarHashes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var snapshot in rows)
         {
             var chat = snapshot;
@@ -658,7 +920,9 @@ public sealed class ShellViewModel : IAsyncDisposable
             }
             var marked=_services.ReadState.UnreadMarks.GetValueOrDefault(chat.Id);
             var hasUnread=marked||(!chat.LatestFromMe&&chat.UpdatedAt>0&&chat.UpdatedAt>watermark);
-            var decorated=chat with{UnreadCount=hasUnread&&!marked?Math.Max(chat.UnreadCount,_routeChats.GetValueOrDefault(chat.Id)?.UnreadCount??0):0,IsMuted=serverMuted is not null ? locallyMuted : chat.IsMuted||locallyMuted,IsPinned=chat.IsPinned||locallyPinned,HasUnread=hasUnread};
+            var testAvatar = IsTestContactChat(chat) ? ResolveTestContactAvatarPath() : null;
+            var routeCustomAvatar = _services.Appearance.GetCustomAvatarPath(chat.Id);
+            var decorated=chat with{UnreadCount=hasUnread&&!marked?Math.Max(chat.UnreadCount,_routeChats.GetValueOrDefault(chat.Id)?.UnreadCount??0):0,IsMuted=serverMuted is not null ? locallyMuted : chat.IsMuted||locallyMuted,IsPinned=chat.IsPinned||locallyPinned,HasUnread=hasUnread,AvatarPath=routeCustomAvatar??testAvatar??chat.AvatarPath};
             if (chat.IsGroup || chat.Participants is not { Count: > 0 }) { result.Add(decorated); continue; }
             var contact = await _services.Cache.ResolveContactAsync(chat.Participants[0], cancellationToken);
             if (contact is null) { result.Add(decorated); continue; }
@@ -666,8 +930,12 @@ public sealed class ShellViewModel : IAsyncDisposable
             var conversationKey="contact:"+contact.ContactId.ToUpperInvariant();
             var contactMuted=await _services.Cache.GetSettingAsync("chat.muted."+conversationKey,cancellationToken)=="1";
             var contactPinned=await _services.Cache.GetSettingAsync("chat.pinned."+conversationKey,cancellationToken)=="1";
-            result.Add(decorated with { Title = contact.DisplayName, Initials = string.IsNullOrWhiteSpace(initials) ? chat.Initials : initials, AvatarPath=contact.AvatarPath,RouteIds=[chat.Id],PrimaryRouteId=chat.Id,ContactId=contact.ContactId,IsMuted=decorated.IsMuted||(serverMuted is null && contactMuted),IsPinned=decorated.IsPinned||contactPinned });
+            var contactCustomAvatar = _services.Appearance.GetCustomAvatarPath(conversationKey);
+            if (!IsChatHidden(decorated) && string.IsNullOrWhiteSpace(contactCustomAvatar) && string.IsNullOrWhiteSpace(routeCustomAvatar) && string.IsNullOrWhiteSpace(contact.AvatarPath) && !string.IsNullOrWhiteSpace(contact.AvatarHash))
+                missingAvatarHashes.Add(contact.AvatarHash!);
+            result.Add(decorated with { Title = contact.DisplayName, Initials = string.IsNullOrWhiteSpace(initials) ? chat.Initials : initials, AvatarPath=contactCustomAvatar??routeCustomAvatar??testAvatar??contact.AvatarPath,RouteIds=[chat.Id],PrimaryRouteId=chat.Id,ContactId=contact.ContactId,IsMuted=decorated.IsMuted||(serverMuted is null && contactMuted),IsPinned=decorated.IsPinned||contactPinned });
         }
+        if (missingAvatarHashes.Count > 0) _ = EnsureVisibleContactAvatarsAsync(missingAvatarHashes);
         _routeChats.Clear();
         foreach(var route in result) _routeChats[route.Id]=route;
         var merged=new List<ChatSummary>();
@@ -682,6 +950,19 @@ public sealed class ShellViewModel : IAsyncDisposable
         }
         return merged.OrderByDescending(chat=>chat.IsPinned).ThenByDescending(chat=>chat.UpdatedAt).Select(chat=>chat with{Time=ChatTimestamp(chat.UpdatedAt),ContactId=IsChatHidden(chat)?null:chat.ContactId}).ToArray();
     }
+
+    private async Task EnsureVisibleContactAvatarsAsync(HashSet<string> hashes)
+    {
+        var fetchedAny = false;
+        foreach (var hash in hashes)
+        {
+            if (_services.Connection.TokenRejected) return;
+            var path = await _services.ServerContacts.EnsureAvatarAsync(hash);
+            if (!string.IsNullOrWhiteSpace(path)) fetchedAny = true;
+        }
+        if (fetchedAny)
+            Dispatch(async () => { try { await RefreshContactsAsync(); } catch { } });
+    }
     private string ChatTimestamp(long milliseconds)
     {
         if(milliseconds<=0)return string.Empty;var value=DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).LocalDateTime;var now=DateTime.Now;var difference=now-value;var language=_services.Localization.Language;
@@ -689,19 +970,43 @@ public sealed class ShellViewModel : IAsyncDisposable
         if(difference.TotalMinutes<60){var minutes=Math.Max(1,(int)difference.TotalMinutes);return language=="zh-Hant"?$"{minutes} 分鐘前":language=="zh-Hans"?$"{minutes} 分钟前":$"{minutes}m";}
         var days=(now.Date-value.Date).Days;if(days<=0)return value.ToString("t");if(days==1)return language.StartsWith("zh",StringComparison.Ordinal)?"昨天":"Yesterday";if(days<7)return value.ToString("dddd");return value.ToString("d");
     }
+    private static bool IsTestContactChat(ChatSummary chat) =>
+        string.Equals(chat.Id, "iMessage;-;test@micago.cinmou", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(chat.Id, "iMessage;-;micago-test-group@micago.cinmou", StringComparison.OrdinalIgnoreCase)
+        || (chat.Participants is { Count: > 0 } && chat.Participants.Any(p => string.Equals(p, "test@micago.cinmou", StringComparison.OrdinalIgnoreCase)));
+
+    private static string? ResolveTestContactAvatarPath()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "test_contact_avatar.png");
+        return File.Exists(path) ? path : null;
+    }
+
     private async Task<IReadOnlyList<Message>> DecorateMessageSendersAsync(IEnumerable<Message> rows,bool isGroup,CancellationToken token)
     {
         var result=rows.ToArray();if(!isGroup)return result;
         var contacts=new Dictionary<string,ContactMatch?>(StringComparer.OrdinalIgnoreCase);
+        var testAvatar=ResolveTestContactAvatarPath();
         for(var i=0;i<result.Length;i++)
         {
             var row=result[i];if(row.IsOutgoing)continue;var identity=(row.SenderIdentity??row.SenderName)?.Trim();if(string.IsNullOrWhiteSpace(identity))continue;
+            if(string.Equals(identity,"test@micago.cinmou",StringComparison.OrdinalIgnoreCase))
+            {
+                result[i]=row with{SenderIdentity=identity,SenderName="MicaGo Test",SenderAvatarPath=testAvatar};
+                continue;
+            }
             if(!contacts.TryGetValue(identity,out var contact)){contact=await _services.Cache.ResolveContactAsync(identity,token);contacts[identity]=contact;}
             result[i]=row with{SenderIdentity=identity,SenderName=contact?.DisplayName??identity,SenderAvatarPath=contact?.AvatarPath};
         }
         return result;
     }
     private void MergeSnapshotMessages(IEnumerable<Message> rows) => SetMessages(rows, mergeSnapshot: true);
+    private void ReplaceServerRowsMessages(IEnumerable<Message> rows, IReadOnlyDictionary<string, Message> baseline)
+    {
+        var scopedRows = rows.Where(row => !row.IsSeparator && _selectedRouteIds.Contains(row.ChatId)).ToArray();
+        _rawMessages = MessageSemantics.ReplaceServerRows(_rawMessages, scopedRows, baseline, _selectedRouteIds).ToList();
+        var visible = _hiddenMessageKeys.Count == 0 ? _rawMessages : _rawMessages.Where(row => !_hiddenMessageKeys.Contains(row.ServerKey) && !_hiddenMessageKeys.Contains(row.TimelineKey) && !_hiddenMessageKeys.Contains(row.Id)).ToList();
+        SyncMessages(ThreadPresentation.Build(visible, SelectedChat?.IsGroup == true, _services.Localization.Language, _services.Appearance.DisplayOptions));
+    }
     private void ApplyMessages(IEnumerable<Message> rows,IReadOnlyDictionary<string,MessageEntranceKind>? entrances=null) => SetMessages(rows, mergeSnapshot: false,entrances);
 
     private static bool CanAnimateNewMessage(Message message) => !message.IsReaction
@@ -721,7 +1026,7 @@ public sealed class ShellViewModel : IAsyncDisposable
             ? MessageSemantics.MergeSnapshot(_rawMessages,scopedRows,_selectedRouteIds).ToList()
             : OrderTimeline(scopedRows).ToList();
         var visible=_hiddenMessageKeys.Count==0?_rawMessages:_rawMessages.Where(row=>!_hiddenMessageKeys.Contains(row.ServerKey)&&!_hiddenMessageKeys.Contains(row.TimelineKey)&&!_hiddenMessageKeys.Contains(row.Id)).ToList();
-        SyncMessages(ThreadPresentation.Build(visible,SelectedChat?.IsGroup==true,_services.Localization.Language),entrances);
+        SyncMessages(ThreadPresentation.Build(visible,SelectedChat?.IsGroup==true,_services.Localization.Language,_services.Appearance.DisplayOptions),entrances);
     }
 
     /// <summary>
@@ -828,5 +1133,5 @@ public sealed class ShellViewModel : IAsyncDisposable
         }
     }
     private void Dispatch(Action action) { if (_services.Connection.TokenRejected) return; if (_dispatcher.HasThreadAccess) action(); else _dispatcher.TryEnqueue(() => { if (!_services.Connection.TokenRejected) action(); }); }
-    public async ValueTask DisposeAsync() { _services.ReadState.Changed-=OnReadStateChanged;_services.ChatPreferences.Changed-=OnChatPreferencesChanged;_services.MessagePreferences.Changed-=OnMessagePreferencesChanged; _outgoing.Dispose();_selectionCts?.Cancel();_selectionCts?.Dispose();if (_realtime is not null) await _realtime.DisposeAsync(); }
+    public async ValueTask DisposeAsync() { _services.ReadState.Changed-=OnReadStateChanged;_services.ChatPreferences.Changed-=OnChatPreferencesChanged;_services.MessagePreferences.Changed-=OnMessagePreferencesChanged;_services.Appearance.DisplayOptionsChanged-=OnDisplayOptionsChanged; _outgoing.Dispose();_selectionCts?.Cancel();_selectionCts?.Dispose();if (_realtime is not null) await _realtime.DisposeAsync(); }
 }

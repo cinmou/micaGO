@@ -2,6 +2,7 @@
 class ServerEndpoint {
   final String baseUrl;
   final String wsUrl;
+  final bool? vpn;
   final bool hidden;
   final bool enabled;
   final bool hasVisibilityFlags;
@@ -9,6 +10,7 @@ class ServerEndpoint {
   const ServerEndpoint({
     required this.baseUrl,
     required this.wsUrl,
+    this.vpn,
     this.hidden = false,
     this.enabled = true,
     this.hasVisibilityFlags = false,
@@ -18,6 +20,7 @@ class ServerEndpoint {
 
   factory ServerEndpoint.fromJson(Map<String, dynamic> json) {
     return ServerEndpoint(
+      vpn: json['vpn'] as bool?,
       hasVisibilityFlags: [
         'hidden',
         'isHidden',

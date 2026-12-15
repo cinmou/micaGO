@@ -34,21 +34,30 @@ String connectionModeToWire(ConnectionMode mode) {
 class EndpointRef {
   final String baseUrl;
   final String wsUrl;
-  const EndpointRef({required this.baseUrl, required this.wsUrl});
+  final bool? vpn;
+  const EndpointRef({required this.baseUrl, required this.wsUrl, this.vpn});
 
-  Map<String, dynamic> toJson() => {'baseUrl': baseUrl, 'wsUrl': wsUrl};
+  Map<String, dynamic> toJson() => {
+    'baseUrl': baseUrl,
+    'wsUrl': wsUrl,
+    'vpn': ?vpn,
+  };
 
   factory EndpointRef.fromJson(Map<String, dynamic> json) => EndpointRef(
+    vpn: json['vpn'] as bool?,
     baseUrl: (json['baseUrl'] as String?)?.trim() ?? '',
     wsUrl: (json['wsUrl'] as String?)?.trim() ?? '',
   );
 
   @override
   bool operator ==(Object other) =>
-      other is EndpointRef && other.baseUrl == baseUrl && other.wsUrl == wsUrl;
+      other is EndpointRef &&
+      other.baseUrl == baseUrl &&
+      other.wsUrl == wsUrl &&
+      other.vpn == vpn;
 
   @override
-  int get hashCode => Object.hash(baseUrl, wsUrl);
+  int get hashCode => Object.hash(baseUrl, wsUrl, vpn);
 }
 
 /// A saved MicaGo server connection. Persisted locally (token in secure

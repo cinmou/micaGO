@@ -15,12 +15,13 @@
                     </TransitionCollection>
                 </StackPanel.ChildrenTransitions>
 
-                <!-- Unigram-style profile header: back | avatar | name + status. -->
+                <!-- Unigram-style profile header: back | avatar | name + status | quick actions. -->
                 <Grid Margin="0,4,0,8" ColumnSpacing="14">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Button VerticalAlignment="Center"
                             Style="{StaticResource MicaGoIconButtonStyle}"
@@ -41,6 +42,18 @@
                                    FontSize="12"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                            <Button x:Name="SetAvatarButton" Click="SetAvatarButton_Click" />
+                            <Button x:Name="RemoveAvatarButton" Visibility="Collapsed" Click="RemoveAvatarButton_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button x:Name="DetailsSearchButton"
+                                Style="{StaticResource MicaGoIconButtonStyle}"
+                                ToolTipService.ToolTip="Search in conversation"
+                                Click="DetailsSearchButton_Click">
+                            <FontIcon FontSize="15" Glyph="&#xE721;" />
+                        </Button>
                     </StackPanel>
                 </Grid>
 
@@ -112,8 +125,6 @@
                                        TextWrapping="Wrap" />
                             <TextBlock x:Name="MergeRoutesHint" TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <Button x:Name="LinkAccountsButton" Margin="0,8,0,0"
-                                    HorizontalAlignment="Left" Click="LinkAccountsButton_Click" />
                             <TextBlock x:Name="SendRouteLabel"
                                        Margin="0,7,0,0"
                                        Text="Send using"
@@ -145,24 +156,43 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon VerticalAlignment="Center"
-                                              FontSize="14"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                              Glyph="&#xE77B;" />
-                                    <TextBlock Grid.Column="1"
-                                               VerticalAlignment="Center"
-                                               Text="{Binding}"
-                                               TextTrimming="CharacterEllipsis" />
+                                    <PersonPicture Width="34"
+                                                   Height="34"
+                                                   VerticalAlignment="Center"
+                                                   DisplayName="{Binding DisplayName}"
+                                                   ProfilePicture="{Binding AvatarImage}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="{Binding DisplayName}"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding HandleSubtitle}"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Visibility="{Binding SubtitleVisibility}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </Border>
 
-                <TextBlock x:Name="MediaHeader"
-                           Style="{StaticResource MicaGoSettingsHeaderStyle}"
-                           Text="Shared media" />
-                <ItemsControl x:Name="MediaList">
+                <Grid x:Name="MediaHeaderRow" Margin="1,16,0,4" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="MediaHeader"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               VerticalAlignment="Center"
+                               Text="Shared media" />
+                    <HyperlinkButton x:Name="ShowAllMediaButton"
+                                     Grid.Column="1"
+                                     Padding="8,2"
+                                     Visibility="Collapsed"
+                                     Click="ShowAllMediaButton_Click" />
+                </Grid>
+                <ItemsControl x:Name="MediaList" Visibility="Collapsed">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <ItemsWrapGrid Orientation="Horizontal" />
@@ -170,16 +200,113 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Grid Margin="0,0,8,8" ToolTipService.ToolTip="{Binding Label}">
+                            <Grid Margin="0,0,8,8" ToolTipService.ToolTip="{Binding Label}" Tapped="MediaTile_Tapped">
                                 <Rectangle Width="148"
                                            Height="112"
                                            Fill="{Binding PreviewBrush}"
                                            RadiusX="8"
                                            RadiusY="8" />
+                                <Border HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Margin="6"
+                                        Padding="6,2"
+                                        CornerRadius="4"
+                                        Background="#99000000"
+                                        Visibility="{Binding VideoBadgeVisibility}">
+                                    <FontIcon FontSize="11" Foreground="White" Glyph="&#xE768;" />
+                                </Border>
                             </Grid>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+
+                <TextBlock x:Name="FilesHeader"
+                           Style="{StaticResource MicaGoSettingsHeaderStyle}"
+                           Text="Shared files"
+                           Visibility="Collapsed" />
+                <Border x:Name="FilesCard"
+                        Style="{StaticResource MicaGoSettingsCardStyle}"
+                        Padding="8,4"
+                        Visibility="Collapsed">
+                    <ItemsControl x:Name="FilesList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="8,8"
+                                        CornerRadius="4"
+                                        Click="SharedFileButton_Click">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="34" Height="34" CornerRadius="6"
+                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                            <FontIcon FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Glyph="{Binding IconGlyph}" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding MetaText}" FontSize="12"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon Grid.Column="2" VerticalAlignment="Center" FontSize="12"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  Glyph="&#xE8A7;" />
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <TextBlock x:Name="LinksHeader"
+                           Style="{StaticResource MicaGoSettingsHeaderStyle}"
+                           Text="Shared links"
+                           Visibility="Collapsed" />
+                <Border x:Name="LinksCard"
+                        Style="{StaticResource MicaGoSettingsCardStyle}"
+                        Padding="8,4"
+                        Visibility="Collapsed">
+                    <ItemsControl x:Name="LinksList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="8,8"
+                                        CornerRadius="4"
+                                        Click="SharedLinkButton_Click">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon VerticalAlignment="Center" FontSize="16"
+                                                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                  Glyph="&#xE71B;" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="{Binding Url}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Host}" FontSize="12"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon Grid.Column="2" VerticalAlignment="Center" FontSize="12"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  Glyph="&#xE8A7;" />
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </Grid>

@@ -52,6 +52,14 @@ func (d *Dispatcher) SetContactCache(entries []ContactEntry) {
 	d.contacts.Set(entries)
 }
 
+// ResolveContactName looks up a cached display name for a phone/email handle.
+func (d *Dispatcher) ResolveContactName(raw string) string {
+	if d == nil || d.contacts == nil {
+		return ""
+	}
+	return d.contacts.Resolve(raw)
+}
+
 func (d *Dispatcher) apply(cfg config.Config) {
 	providers := map[string]Provider{
 		"webhook": WebhookProvider{URL: cfg.WebhookURL},

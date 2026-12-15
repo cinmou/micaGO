@@ -13,6 +13,7 @@ import 'package:mica_go/core/platform/linux_desktop.dart';
 import 'package:mica_go/core/storage/media_cache.dart';
 import 'package:mica_go/features/chats/attachment_panel.dart';
 import 'package:mica_go/features/chats/attachment_views.dart';
+import 'package:mica_go/features/chats/emoji_catalog.dart';
 import 'package:mica_go/features/chats/image_input_helpers.dart';
 import 'package:mica_go/features/chats/message_thread_screen.dart'
     show withCompatSymbolFallback;
@@ -26,6 +27,44 @@ final Uint8List _samplePng = base64Decode(
 void main() {
   tearDown(() {
     AndroidUpdatedEmojiFont.resetForTest();
+  });
+
+  group('EmojiCatalog compatibility', () {
+    test('omits national/regional flags completely', () {
+      expect(kEmojiCategories.containsKey('Flags'), isFalse);
+      final regionalIndicator = RegExp(r'[\u{1F1E6}-\u{1F1FF}]', unicode: true);
+      for (final glyphs in kEmojiCategories.values) {
+        for (final g in glyphs) {
+          expect(regionalIndicator.hasMatch(g), isFalse, reason: 'Found flag: $g');
+        }
+      }
+    });
+
+    test('filters newer Unicode emoji cleanly for older Android SDK levels', () {
+      expect(maxEmojiUnicodeVersionForAndroidSdk(24), 90);
+      expect(maxEmojiUnicodeVersionForAndroidSdk(28), 110);
+      expect(maxEmojiUnicodeVersionForAndroidSdk(30), 130);
+      expect(maxEmojiUnicodeVersionForAndroidSdk(32), 140);
+      expect(maxEmojiUnicodeVersionForAndroidSdk(34), 150);
+      expect(
+        maxEmojiUnicodeVersionForAndroidSdk(26, hasUpdatedEmojiFont: true),
+        150,
+      );
+
+      final api24 = emojiCategoriesForUnicodeVersion(
+        maxEmojiUnicodeVersionForAndroidSdk(24),
+      );
+      expect(api24['Smileys'], contains('😀'));
+      expect(api24['Smileys'], isNot(contains('🥹')));
+      expect(api24['Smileys'], isNot(contains('🫨')));
+      expect(api24['Hearts'], isNot(contains('🩷')));
+
+      final api34 = emojiCategoriesForUnicodeVersion(
+        maxEmojiUnicodeVersionForAndroidSdk(34),
+      );
+      expect(api34['Smileys'], containsAll(['😀', '🥹', '🫨']));
+      expect(api34['Hearts'], contains('🩷'));
+    });
   });
 
   group('AndroidUpdatedEmojiFont', () {

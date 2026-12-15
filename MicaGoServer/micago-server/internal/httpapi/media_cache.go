@@ -7,12 +7,46 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
-// One conversion at a time bounds native converter memory/CPU and coalesces
-// concurrent requests: waiters recheck the completed file before converting.
-var mediaConversionSlot = make(chan struct{}, 1)
+// Separate fast image/audio conversions from slow multi-minute video transcodes
+// so one large video never blocks chat thumbnails across the whole server.
+var mediaConversionSlot = make(chan struct{}, 3)
+var slowVideoConversionSlot = make(chan struct{}, 1)
+
+type pathLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var (
+	mediaPathLocksMu sync.Mutex
+	mediaPathLocks   = map[string]*pathLockEntry{}
+)
+
+func lockMediaPath(path string) func() {
+	mediaPathLocksMu.Lock()
+	entry := mediaPathLocks[path]
+	if entry == nil {
+		entry = &pathLockEntry{}
+		mediaPathLocks[path] = entry
+	}
+	entry.refs++
+	mediaPathLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		mediaPathLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(mediaPathLocks, path)
+		}
+		mediaPathLocksMu.Unlock()
+	}
+}
 
 const mediaCacheBytes int64 = 512 << 20 // per derived-media directory
 const mediaCacheAge = 7 * 24 * time.Hour
@@ -20,14 +54,27 @@ const mediaCacheAge = 7 * 24 * time.Hour
 // cachedMedia opens the result before releasing the slot. Eviction can unlink
 // a cached file without interrupting a response already reading its descriptor.
 func cachedMedia(ctx context.Context, path string, convert func(string) error) (*os.File, error) {
+	return cachedMediaWithSlot(ctx, mediaConversionSlot, path, convert)
+}
+
+func cachedSlowMedia(ctx context.Context, path string, convert func(string) error) (*os.File, error) {
+	return cachedMediaWithSlot(ctx, slowVideoConversionSlot, path, convert)
+}
+
+func cachedMediaWithSlot(ctx context.Context, slot chan struct{}, path string, convert func(string) error) (*os.File, error) {
 	// Existing previews must remain responsive while a different large video
 	// is converting. Open descriptors remain valid if eviction unlinks a path.
 	if f := openFreshMedia(path); f != nil {
 		return f, nil
 	}
+	unlockPath := lockMediaPath(path)
+	defer unlockPath()
+	if f := openFreshMedia(path); f != nil {
+		return f, nil
+	}
 	select {
-	case mediaConversionSlot <- struct{}{}:
-		defer func() { <-mediaConversionSlot }()
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

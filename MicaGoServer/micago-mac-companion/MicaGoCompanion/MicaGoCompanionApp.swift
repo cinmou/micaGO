@@ -12,7 +12,7 @@ struct MicaGoCompanionApp: App {
     @StateObject private var model = AppModel.shared
     @StateObject private var runtime = RuntimeMonitor.shared
     @StateObject private var backend = BackendController.shared
-    @StateObject private var contacts = ContactsStore()
+    @StateObject private var contacts = ContactsStore.shared
     @StateObject private var tunnel = TunnelController.shared
     @StateObject private var updates = SparkleUpdater.shared
 
@@ -36,16 +36,16 @@ struct MicaGoCompanionApp: App {
                 .task {
                     await contacts.loadIfAuthorized()
                     if contacts.loaded {
-                        await model.syncContactCache(contacts.serverEntries)
+                        await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash)
                     }
                 }
                 .onReceive(contacts.$contactRevision) { _ in
                     guard contacts.loaded else { return }
-                    Task { await model.syncContactCache(contacts.serverEntries) }
+                    Task { await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash) }
                 }
                 .onReceive(model.$authValid) { valid in
                     guard valid, contacts.loaded else { return }
-                    Task { await model.syncContactCache(contacts.serverEntries) }
+                    Task { await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash) }
                 }
         } defaultValue: {
             "dashboard"
@@ -291,12 +291,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Bootstrap regardless of whether a window is shown.
         Task { @MainActor in
             installTunnelFollower()
+            RuntimeMonitor.shared.restoreKeepAwakeIfEnabled()
+            RuntimeMonitor.shared.ensureMessagesRunningIfEnabled()
             await AppModel.shared.refresh()
             await BackendController.shared.resumeAfterAppUpdateIfNeeded(externalReachable: AppModel.shared.reachable)
             BackendController.shared.autoStartIfNeeded(externalReachable: AppModel.shared.reachable)
             AppModel.shared.refreshAfterBackendStart()
             AppModel.shared.startPolling()
             RuntimeMonitor.shared.startMonitoring()
+            await ContactsStore.shared.loadIfAuthorized()
+            if ContactsStore.shared.loaded {
+                await AppModel.shared.syncContactCache(
+                    ContactsStore.shared.serverEntries,
+                    avatars: ContactsStore.shared.avatarUploadsByHash
+                )
+            }
         }
     }
 
@@ -332,7 +341,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { state in
                 guard case .running = state else { return }
                 Task { @MainActor in
+                    RuntimeMonitor.shared.ensureMessagesRunningIfEnabled()
                     AppModel.shared.refreshAfterBackendStart()
+                }
+            }
+            .store(in: &cancellables)
+        ContactsStore.shared.$contactRevision
+            .dropFirst()
+            .sink { _ in
+                Task { @MainActor in
+                    guard ContactsStore.shared.loaded else { return }
+                    await AppModel.shared.syncContactCache(
+                        ContactsStore.shared.serverEntries,
+                        avatars: ContactsStore.shared.avatarUploadsByHash
+                    )
+                }
+            }
+            .store(in: &cancellables)
+        AppModel.shared.$authValid
+            .removeDuplicates()
+            .filter { $0 }
+            .sink { _ in
+                Task { @MainActor in
+                    guard ContactsStore.shared.loaded else { return }
+                    await AppModel.shared.syncContactCache(
+                        ContactsStore.shared.serverEntries,
+                        avatars: ContactsStore.shared.avatarUploadsByHash
+                    )
                 }
             }
             .store(in: &cancellables)

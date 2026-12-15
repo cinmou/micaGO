@@ -31,42 +31,135 @@
             </Grid.Transitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="56" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition x:Name="ConnectionStatusRow" Height="38" />
             </Grid.RowDefinitions>
 
-            <Grid Padding="12,8,8,8" ColumnSpacing="4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <AutoSuggestBox x:Name="SearchBox"
-                                VerticalAlignment="Center"
-                                PlaceholderText="Search conversations"
-                                TextMemberPath="Title"
-                                TextChanged="SearchBox_TextChanged"
-                                SuggestionChosen="SearchBox_SuggestionChosen"
-                                QuerySubmitted="SearchBox_QuerySubmitted">
-                    <AutoSuggestBox.QueryIcon>
-                        <SymbolIcon Symbol="Find" />
-                    </AutoSuggestBox.QueryIcon>
-                </AutoSuggestBox>
-                <Button x:Name="SidebarSettingsButton"
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        Style="{StaticResource MicaGoIconButtonStyle}"
-                        ToolTipService.ToolTip="Settings"
-                        Click="SidebarSettingsButton_Click">
-                    <FontIcon FontSize="15" Glyph="&#xE713;" />
-                </Button>
+            <Grid Grid.Row="0">
+                <Grid x:Name="SidebarSearchBar" Padding="12,8,8,8" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <AutoSuggestBox x:Name="SearchBox"
+                                    VerticalAlignment="Center"
+                                    PlaceholderText="Search conversations"
+                                    TextMemberPath="DisplayLabel"
+                                    TextChanged="SearchBox_TextChanged"
+                                    SuggestionChosen="SearchBox_SuggestionChosen"
+                                    QuerySubmitted="SearchBox_QuerySubmitted">
+                        <AutoSuggestBox.QueryIcon>
+                            <SymbolIcon Symbol="Find" />
+                        </AutoSuggestBox.QueryIcon>
+                        <AutoSuggestBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Padding="0,4" Spacing="1">
+                                    <TextBlock Text="{Binding DisplayLabel}"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Subtitle}"
+                                               FontSize="11"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Visibility="{Binding SubtitleVisibility}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </AutoSuggestBox.ItemTemplate>
+                    </AutoSuggestBox>
+                    <Button x:Name="SidebarSettingsButton"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource MicaGoIconButtonStyle}"
+                            ToolTipService.ToolTip="Settings"
+                            Click="SidebarSettingsButton_Click">
+                        <Grid>
+                            <FontIcon FontSize="15" Glyph="&#xE713;" />
+                            <Ellipse x:Name="SettingsUpdateDot"
+                                     Width="7"
+                                     Height="7"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Top"
+                                     Margin="0,-2,-2,0"
+                                     Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                     Visibility="Collapsed" />
+                        </Grid>
+                    </Button>
+                </Grid>
+
+                <Grid x:Name="SidebarSelectionBar"
+                      Padding="8,8,8,8"
+                      ColumnSpacing="2"
+                      Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="ChatSelectionCloseButton"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource MicaGoIconButtonStyle}"
+                            Click="ChatSelectionCloseButton_Click">
+                        <FontIcon FontSize="14" Glyph="&#xE711;" />
+                    </Button>
+                    <TextBlock x:Name="ChatSelectionCountText"
+                               Grid.Column="1"
+                               Margin="4,0"
+                               VerticalAlignment="Center"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button x:Name="ChatSelectionPinButton"
+                                Style="{StaticResource MicaGoIconButtonStyle}"
+                                Click="ChatSelectionPinButton_Click">
+                            <FontIcon x:Name="ChatSelectionPinIcon" FontSize="14" Glyph="&#xE718;" />
+                        </Button>
+                        <Button x:Name="ChatSelectionMuteButton"
+                                Style="{StaticResource MicaGoIconButtonStyle}"
+                                Click="ChatSelectionMuteButton_Click">
+                            <FontIcon x:Name="ChatSelectionMuteIcon" FontSize="14" Glyph="&#xE74F;" />
+                        </Button>
+                        <Button x:Name="ChatSelectionReadButton"
+                                Style="{StaticResource MicaGoIconButtonStyle}"
+                                Click="ChatSelectionReadButton_Click">
+                            <FontIcon x:Name="ChatSelectionReadIcon" FontSize="14" Glyph="&#xE8C3;" />
+                        </Button>
+                        <Button x:Name="ChatSelectionHideButton"
+                                Style="{StaticResource MicaGoIconButtonStyle}"
+                                Click="ChatSelectionHideButton_Click">
+                            <FontIcon FontSize="14" Glyph="&#xED1A;" />
+                        </Button>
+                        <Button x:Name="ChatSelectionAllButton"
+                                Style="{StaticResource MicaGoIconButtonStyle}"
+                                Click="ChatSelectionAllButton_Click">
+                            <FontIcon FontSize="14" Glyph="&#xE8B3;" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
             </Grid>
 
-            <Grid x:Name="ChatSelectionRegion" Grid.Row="1">
+            <InfoBar x:Name="UpdateInfoBar"
+                     Grid.Row="1"
+                     Margin="12,0,12,6"
+                     IsOpen="False"
+                     IsClosable="True"
+                     Severity="Informational"
+                     Closed="UpdateInfoBar_Closed">
+                <InfoBar.ActionButton>
+                    <Button x:Name="UpdateInfoBarActionButton"
+                            Click="UpdateInfoBarActionButton_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <Grid x:Name="ChatSelectionRegion" Grid.Row="2">
             <ListView x:Name="ChatList"
                       Background="Transparent"
                       IsItemClickEnabled="True"
                       ItemClick="ChatList_ItemClick"
                       RightTapped="ChatList_RightTapped"
+                      SelectionChanged="ChatList_SelectionChanged"
                       SelectionMode="Single"
                       ItemContainerStyle="{StaticResource MicaGoChatListStyle}">
                 <ListView.Resources>
@@ -159,7 +252,7 @@
                 </Canvas>
             </Grid>
 
-            <Grid x:Name="ConnectionStatusPanel" Grid.Row="2" Padding="16,0,12,4">
+            <Grid x:Name="ConnectionStatusPanel" Grid.Row="3" Padding="16,0,12,4">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -248,6 +341,12 @@
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <FontIcon FontSize="16" Glyph="&#xE946;" />
                             <TextBlock x:Name="AboutSettingsLabel" VerticalAlignment="Center" Text="About" />
+                            <Ellipse x:Name="AboutUpdateDot"
+                                     Width="7"
+                                     Height="7"
+                                     VerticalAlignment="Center"
+                                     Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                     Visibility="Collapsed" />
                         </StackPanel>
                     </ListViewItem>
             </ListView>
@@ -320,14 +419,22 @@
                         </StackPanel>
                         </Grid>
                         </Button>
-                        <Button x:Name="ThreadDetailsButton"
-                                Grid.Column="2"
-                                VerticalAlignment="Center"
-                                Style="{StaticResource MicaGoIconButtonStyle}"
-                                ToolTipService.ToolTip="Conversation details"
-                                Click="ConversationMoreButton_Click">
-                            <FontIcon FontSize="16" Glyph="&#xE712;" />
-                        </Button>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button x:Name="ThreadSearchButton"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MicaGoIconButtonStyle}"
+                                    ToolTipService.ToolTip="Search in conversation"
+                                    Click="ThreadSearchButton_Click">
+                                <FontIcon FontSize="15" Glyph="&#xE721;" />
+                            </Button>
+                            <Button x:Name="ThreadDetailsButton"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MicaGoIconButtonStyle}"
+                                    ToolTipService.ToolTip="Conversation details"
+                                    Click="ConversationMoreButton_Click">
+                                <FontIcon FontSize="16" Glyph="&#xE712;" />
+                            </Button>
+                        </StackPanel>
                     </Grid>
                     </Border>
 
@@ -393,11 +500,31 @@
                         </ListView.Header>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:MessageRow">
-                                <controls:MessageBubble Message="{x:Bind Value, Mode=OneWay}"
-                                                        MessageContextRequested="MessageText_ContextMenuOpening" />
+                                <Grid MaxWidth="920" HorizontalAlignment="Stretch">
+                                    <controls:MessageBubble Message="{x:Bind Value, Mode=OneWay}"
+                                                            MessageContextRequested="MessageText_ContextMenuOpening" />
+                                </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
+
+                    <Button x:Name="ReturnToLatestButton"
+                            Margin="0,0,0,16"
+                            Padding="14,7"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                            BorderThickness="0"
+                            Canvas.ZIndex="2"
+                            CornerRadius="16"
+                            Visibility="Collapsed"
+                            Click="ReturnToLatestButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontSize="12" Glyph="&#xE74B;" />
+                            <TextBlock x:Name="ReturnToLatestText" FontSize="12" FontWeight="SemiBold" Text="Back to latest" />
+                        </StackPanel>
+                    </Button>
 
                     <Button x:Name="JumpToBottomButton"
                             Width="40"
@@ -423,6 +550,93 @@
                     </Grid>
                     <Border x:Name="ComposerRegion" Grid.Row="1" VerticalAlignment="Bottom"
                             Margin="12,0,12,12" SizeChanged="ComposerRegion_SizeChanged">
+                    <StackPanel Spacing="6">
+                        <Border x:Name="StagedAttachmentsBorder"
+                                MaxWidth="920"
+                                HorizontalAlignment="Stretch"
+                                Background="{ThemeResource MicaGoComposerAcrylicBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="16"
+                                Padding="8,6"
+                                Visibility="Collapsed">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                              HorizontalScrollMode="Enabled"
+                                              VerticalScrollBarVisibility="Disabled"
+                                              VerticalScrollMode="Disabled">
+                                    <ItemsControl x:Name="StagedAttachmentsList">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="8" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Width="156" Height="64"
+                                                      CornerRadius="10"
+                                                      Background="{ThemeResource MicaGoChatCardBrush}"
+                                                      BorderBrush="{ThemeResource MicaGoSubtleStrokeBrush}"
+                                                      BorderThickness="1"
+                                                      Padding="6"
+                                                      ToolTipService.ToolTip="{Binding FileName}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid Width="48" Height="48" CornerRadius="6"
+                                                          Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                                        <Image Source="{Binding Thumbnail}"
+                                                               Stretch="UniformToFill"
+                                                               Visibility="{Binding ThumbnailVisibility}" />
+                                                        <TextBlock Text="{Binding Badge}"
+                                                                   FontSize="10"
+                                                                   FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center"
+                                                                   VerticalAlignment="Center"
+                                                                   Visibility="{Binding BadgeVisibility}" />
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="1" Margin="8,0,4,0" VerticalAlignment="Center" Spacing="1">
+                                                        <TextBlock Text="{Binding FileName}"
+                                                                   FontSize="12"
+                                                                   FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding SizeText}"
+                                                                   FontSize="11"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2"
+                                                            Width="24" Height="24" Padding="0"
+                                                            VerticalAlignment="Top"
+                                                            Background="Transparent" BorderThickness="0" CornerRadius="12"
+                                                            Tag="{Binding Id}"
+                                                            Click="RemoveStagedAttachment_Click">
+                                                        <FontIcon FontSize="10" Glyph="&#xE711;" />
+                                                    </Button>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="4,0">
+                                    <TextBlock x:Name="StagedSummaryText"
+                                               HorizontalAlignment="Right"
+                                               FontSize="12"
+                                               FontWeight="SemiBold" />
+                                    <HyperlinkButton x:Name="ClearStagedButton"
+                                                     Padding="4,2"
+                                                     HorizontalAlignment="Right"
+                                                     FontSize="11"
+                                                     Click="ClearStagedButton_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                     <Grid>
                         <!-- Floating composer retains native TextBox focus, selection and IME behavior. -->
                         <Grid x:Name="ComposerBorder" MaxWidth="920" ColumnSpacing="8">
@@ -551,14 +765,17 @@
                                     <EntranceThemeTransition FromHorizontalOffset="0" FromVerticalOffset="8" IsStaggeringEnabled="False" />
                                 </TransitionCollection>
                             </Border.Transitions>
-                            <Grid Padding="14,5,5,5" ColumnSpacing="10">
+                            <Grid Padding="14,5,5,5" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Ellipse Width="10"
+                                <Ellipse x:Name="VoiceRecordingDot"
+                                         Width="10"
                                          Height="10"
                                          VerticalAlignment="Center"
                                          Fill="{ThemeResource SystemFillColorCriticalBrush}" />
@@ -567,13 +784,29 @@
                                            VerticalAlignment="Center"
                                            FontSize="13"
                                            Text="0:00" />
-                                <Button x:Name="VoiceCancelButton"
+                                <Button x:Name="VoicePreviewButton"
                                         Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed"
+                                        Click="VoicePreviewButton_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon x:Name="VoicePreviewIcon" FontSize="12" Glyph="&#xE768;" />
+                                        <TextBlock x:Name="VoicePreviewLabel" Text="Listen" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="VoiceStopButton"
+                                        Grid.Column="3"
+                                        VerticalAlignment="Center"
+                                        Click="VoiceStopButton_Click">
+                                    <FontIcon FontSize="12" Glyph="&#xE71A;" />
+                                </Button>
+                                <Button x:Name="VoiceCancelButton"
+                                        Grid.Column="4"
                                         VerticalAlignment="Center"
                                         Content="Cancel"
                                         Click="VoiceCancelButton_Click" />
                                 <Button x:Name="VoiceSendButton"
-                                        Grid.Column="3"
+                                        Grid.Column="5"
                                         Width="36"
                                         Height="36"
                                         Padding="0"
@@ -604,9 +837,11 @@
                                     <EntranceThemeTransition FromHorizontalOffset="0" FromVerticalOffset="8" IsStaggeringEnabled="False" />
                                 </TransitionCollection>
                             </Border.Transitions>
-                            <Grid Padding="14,5,5,5" ColumnSpacing="8">
+                            <Grid Padding="14,5,5,5" ColumnSpacing="6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
@@ -614,18 +849,28 @@
                                 <TextBlock x:Name="SelectionCountText"
                                            VerticalAlignment="Center"
                                            FontSize="13" />
-                                <Button x:Name="SelectionForwardButton"
+                                <Button x:Name="SelectionSelectAllButton"
                                         Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Content="Select all"
+                                        Click="SelectionSelectAllButton_Click" />
+                                <Button x:Name="SelectionCopyButton"
+                                        Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        Content="Copy"
+                                        Click="SelectionCopyButton_Click" />
+                                <Button x:Name="SelectionForwardButton"
+                                        Grid.Column="3"
                                         VerticalAlignment="Center"
                                         Content="Forward"
                                         Click="SelectionForwardButton_Click" />
                                 <Button x:Name="SelectionHideButton"
-                                        Grid.Column="2"
+                                        Grid.Column="4"
                                         VerticalAlignment="Center"
                                         Content="Hide"
                                         Click="SelectionHideButton_Click" />
                                 <Button x:Name="SelectionCancelButton"
-                                        Grid.Column="3"
+                                        Grid.Column="5"
                                         VerticalAlignment="Center"
                                         Style="{StaticResource MicaGoIconButtonStyle}"
                                         Click="SelectionCancelButton_Click">
@@ -634,6 +879,7 @@
                             </Grid>
                         </Border>
                     </Grid>
+                    </StackPanel>
 
                     </Border>
 

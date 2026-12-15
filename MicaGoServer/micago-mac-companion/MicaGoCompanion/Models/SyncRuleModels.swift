@@ -14,7 +14,7 @@ struct SyncRule: Codable, Identifiable, Hashable {
     var id: String { "\(targetKind):\(targetValue)" }
 }
 
-struct SyncRulesResponse: Codable {
+struct SyncRulesResponse: Codable, Equatable {
     var defaultSyncPolicy: String   // "allow_all" | "block_all"
     var defaultPushPolicy: String   // "enabled" | "muted"
     var rules: [SyncRule]
@@ -103,7 +103,7 @@ struct ChatListResponse: Codable {
     var data: [ChatSummary]
 }
 
-struct ChatSummary: Codable, Identifiable {
+struct ChatSummary: Codable, Identifiable, Equatable {
     var guid: String
     var chatIdentifier: String?
     var displayName: String?

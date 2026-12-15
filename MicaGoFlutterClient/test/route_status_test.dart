@@ -76,6 +76,35 @@ void main() {
     });
   });
 
+  test('cellular prefers shared VPN space and retains direct TLS pins', () {
+    const vpn = 'https://100.64.0.1:3001';
+    const last = 'https://100.127.255.255:3001';
+    const below = 'https://100.63.255.255:3001';
+    const above = 'https://100.128.0.0:3001';
+    final profile = ConnectionProfile(
+      baseUrl: below,
+      token: 't',
+      tlsFingerprint: 'pin',
+      lanRoutes: [
+        for (final url in [below, vpn, above, last])
+          EndpointRef(baseUrl: url, wsUrl: ''),
+      ],
+      publicBaseUrl: _pub,
+    );
+    final routes = connectionCandidatesForProfile(profile);
+    expect(cellularCandidates(routes).map((r) => r.baseUrl), [
+      vpn,
+      last,
+      _pub,
+      below,
+      above,
+    ]);
+    expect(cellularCandidates(routes.take(2).toList()).first.baseUrl, vpn);
+    expect(routes.first.baseUrl, below);
+    expect(profile.pinFor(vpn), 'pin');
+    expect(profile.pinFor(_pub), isNull);
+  });
+
   group('connectionCandidatesForProfile pinFirst', () {
     final profile = ConnectionProfile(
       baseUrl: _lan,

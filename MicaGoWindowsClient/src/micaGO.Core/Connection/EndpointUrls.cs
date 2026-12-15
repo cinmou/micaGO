@@ -2,6 +2,17 @@ namespace MicaGo.Core.Connection;
 
 public static class EndpointUrls
 {
+    public static string RouteTitle(ConnectionEndpoint route)
+    {
+        var baseUrl = route.BaseUrl;
+        var host = new Uri(baseUrl).Host;
+        var sharedSpace = System.Net.IPAddress.TryParse(host, out var ip) &&
+            ip.GetAddressBytes() is [100, >= 64 and < 128, _, _];
+        if (route.Kind == EndpointKind.Lan && (route.Vpn ?? sharedSpace))
+            return $"VPN · {baseUrl}";
+        return host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase) ? $"Tailscale · {baseUrl}" : baseUrl;
+    }
+
     public static string NormalizeBaseUrl(string value)
     {
         var candidate = value.Trim();

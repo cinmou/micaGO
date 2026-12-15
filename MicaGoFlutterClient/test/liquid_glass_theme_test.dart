@@ -10,6 +10,7 @@ import 'package:mica_go/core/l10n/app_localizations.dart';
 import 'package:mica_go/core/storage/local_cache_store.dart';
 import 'package:mica_go/core/storage/secure_store.dart';
 import 'package:mica_go/core/theme_controller.dart';
+import 'package:mica_go/core/ui/app_dialog.dart';
 import 'package:mica_go/core/ui/glass_theme_widgets.dart';
 import 'package:mica_go/features/chats/chats_pane.dart';
 import 'package:mica_go/features/chats/message_thread_screen.dart';
@@ -101,10 +102,7 @@ Widget _wrapProviders({
         final scheme = activeTheme.useLiquidGlass
             ? MicaGoTheme.liquidGlassScheme(
                 Brightness.light,
-                base: baseLight,
-                isBrandDefault:
-                    !activeTheme.useBlackWhite &&
-                    activeTheme.colorChoice == ThemeColorChoice.micago,
+                isBrandDefault: true,
               )
             : baseLight;
         return MaterialApp(
@@ -146,24 +144,25 @@ void main() {
       await tester.tap(find.text('Appearance'));
       await tester.pumpAndSettle();
 
-      final toggle = find.widgetWithText(SwitchListTile, 'Liquid glass');
+      final toggle = find.text('Liquid glass');
       expect(toggle, findsOneWidget);
       expect(find.widgetWithText(ChoiceChip, 'Glass'), findsNothing);
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(theme.useLiquidGlass, isTrue);
+      expect(find.byType(GlassSlider), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Bicao'));
+      // Color section is hidden under Liquid Glass and uses Apple default blue.
+      expect(find.widgetWithText(ChoiceChip, 'Bicao'), findsNothing);
+      final ctx = tester.element(find.byType(GlassSlider));
+      expect(Theme.of(ctx).colorScheme.primary, const Color(0xFF007AFF));
+
+      // Glass material switcher updates quality between Liquid / Balanced / Frosted.
+      expect(theme.liquidGlassQuality, GlassQuality.premium);
+      await tester.tap(find.text('Frosted'));
       await tester.pumpAndSettle();
-      expect(theme.useLiquidGlass, isTrue);
-      expect(theme.colorChoice, ThemeColorChoice.bicao);
-
-      final ctx = tester.element(find.widgetWithText(ChoiceChip, 'Bicao'));
-      final expectedBicao = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF2E7D32),
-      ).primary;
-      expect(Theme.of(ctx).colorScheme.primary, expectedBicao);
+      expect(theme.liquidGlassQuality, GlassQuality.minimal);
     },
   );
 
@@ -291,11 +290,204 @@ void main() {
       );
 
       final outgoingCtx = tester.element(outgoingText);
-      final expectedPrimary = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF2E7D32),
-      ).primary;
-      expect(Theme.of(outgoingCtx).colorScheme.primary, expectedPrimary);
+      expect(
+        Theme.of(outgoingCtx).colorScheme.primary,
+        const Color(0xFF007AFF),
+      );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'liquid glass mode uses Apple GlassAppBar, GlassSwitch, GlassSegmentedControl, and GlassDialog without changing default mode',
+    (tester) async {
+      final app = _TestApp();
+      final theme = ThemeController(store: app.store);
+      final contacts = ContactsService(store: app.store);
+      final display = MessageDisplayController(store: app.store);
+      addTearDown(app.dispose);
+      addTearDown(theme.dispose);
+      addTearDown(contacts.dispose);
+      addTearDown(display.dispose);
+
+      await tester.pumpWidget(
+        _wrapProviders(
+          app: app,
+          theme: theme,
+          contacts: contacts,
+          display: display,
+          home: const SettingsScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default (non-glass) UI remains unchanged: standard AppBar + no GlassAppBar.
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byType(GlassAppBar), findsNothing);
+
+      await tester.tap(find.text('Appearance'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SegmentedButton<AppThemeStyle>), findsOneWidget);
+      expect(find.byType(SegmentedButton<ThemeMode>), findsOneWidget);
+      expect(find.byType(GlassSegmentedControl), findsNothing);
+
+      // Enable Liquid Glass via the 3-way theme segmented control.
+      await tester.tap(find.text('Liquid glass'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GlassAppBar), findsOneWidget);
+      expect(find.byType(GlassSlider), findsOneWidget);
+      expect(find.byType(GlassSegmentedControl), findsNWidgets(3));
+      expect(find.byType(SegmentedButton<ThemeMode>), findsNothing);
+
+      // AppDialog switches to GlassDialog under Liquid Glass.
+      final ctx = tester.element(find.byType(GlassSegmentedControl).first);
+      showAppDialog<void>(
+        context: ctx,
+        builder: (dCtx) => AppDialog(
+          title: const Text('Glass Alert'),
+          content: const Text('Body text'),
+          cancelLabel: 'Cancel',
+          onCancel: () => Navigator.pop(dCtx),
+          confirmLabel: 'OK',
+          onConfirm: () => Navigator.pop(dCtx),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(GlassDialog), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GlassDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('preserveLegacyDynamicSurfaces keeps dynamic surfaceContainer roles aligned with surface', () {
+    final seeded = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF007AFF),
+      brightness: Brightness.dark,
+    );
+    expect(seeded.surfaceContainerLowest, isNot(seeded.surface));
+    final preserved = MicaGoTheme.preserveLegacyDynamicSurfaces(seeded);
+    expect(preserved.surfaceContainerLowest, seeded.surface);
+    expect(preserved.surfaceContainerLow, seeded.surface);
+    expect(preserved.surfaceContainer, seeded.surface);
+    expect(preserved.surfaceContainerHigh, seeded.surface);
+    expect(preserved.surfaceContainerHighest, seeded.surface);
+  });
+
+  testWidgets(
+    'iOS 27 liquid glass theme uses GlassStyle.ios27, zero frostClamp at 0%, solid cards, and GlassScaffold metrics',
+    (tester) async {
+      final clearData = buildMicaGlassThemeData(
+        brightness: Brightness.light,
+        opacity: 0.0,
+        quality: GlassQuality.premium,
+      );
+      expect(clearData.style, GlassStyle.ios27);
+      expect(clearData.light.quality, GlassQuality.premium);
+      expect(clearData.light.settings?.frostClamp, 0.0);
+      expect(clearData.light.settings?.frost, 0.0);
+      expect(clearData.light.settings?.glassColor?.a, 0.0);
+      expect(clearData.light.settings?.lensModel, GlassLensModel.paraxial);
+
+      final lightTheme = MicaGoTheme.liquidGlass(
+        MicaGoTheme.liquidGlassScheme(Brightness.light, isBrandDefault: true),
+      );
+      final darkTheme = MicaGoTheme.liquidGlass(
+        MicaGoTheme.liquidGlassScheme(Brightness.dark, isBrandDefault: true),
+      );
+      expect(lightTheme.cardTheme.color, const Color(0xFFFFFFFF));
+      expect(darkTheme.cardTheme.color, const Color(0xFF1C1C1E));
+
+      double? measuredTop;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lightTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(padding: EdgeInsets.only(top: 24)),
+            child: GlassTheme(
+              data: clearData,
+              child: MicaGlassScaffold(
+                appBar: buildMicaGlassAppBar(title: const Text('Test')),
+                body: Builder(
+                  builder: (ctx) {
+                    measuredTop = micaGlassTopClearance(ctx, extra: 8);
+                    return const SizedBox.expand();
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(GlassScaffold), findsOneWidget);
+      expect(measuredTop, 24 + 52 + 8);
+    },
+  );
+
+  testWidgets(
+    'MicaGlassCircleButton follows liquidGlassOpacity for both neutral and prominent buttons',
+    (tester) async {
+      final app = _TestApp();
+      final theme = ThemeController(store: app.store);
+      await theme.setLiquidGlassEnabled(true);
+      await theme.setLiquidGlassOpacity(0.0);
+      final contacts = ContactsService(store: app.store);
+      final display = MessageDisplayController(store: app.store);
+      addTearDown(app.dispose);
+      addTearDown(theme.dispose);
+      addTearDown(contacts.dispose);
+      addTearDown(display.dispose);
+
+      await tester.pumpWidget(
+        _wrapProviders(
+          app: app,
+          theme: theme,
+          contacts: contacts,
+          display: display,
+          home: Scaffold(
+            body: Row(
+              children: [
+                MicaGlassCircleButton(
+                  key: const ValueKey('plus-btn'),
+                  onPressed: () {},
+                  icon: const Icon(Icons.add),
+                ),
+                MicaGlassCircleButton(
+                  key: const ValueKey('send-btn'),
+                  prominent: true,
+                  onPressed: () {},
+                  icon: const Icon(Icons.arrow_upward),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      double surfaceAlpha(Key buttonKey) {
+        final surface = tester.widget<MicaGlassSurface>(
+          find.descendant(
+            of: find.byKey(buttonKey),
+            matching: find.byType(MicaGlassSurface),
+          ),
+        );
+        return surface.color!.a;
+      }
+
+      final plusLow = surfaceAlpha(const ValueKey('plus-btn'));
+      final sendLow = surfaceAlpha(const ValueKey('send-btn'));
+
+      await theme.setLiquidGlassOpacity(0.85);
+      await tester.pumpAndSettle();
+
+      final plusHigh = surfaceAlpha(const ValueKey('plus-btn'));
+      final sendHigh = surfaceAlpha(const ValueKey('send-btn'));
+
+      expect(plusHigh, greaterThan(plusLow + 0.4));
+      expect(sendHigh, greaterThan(sendLow + 0.3));
     },
   );
 }

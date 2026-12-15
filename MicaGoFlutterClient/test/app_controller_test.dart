@@ -320,18 +320,23 @@ void main() {
     final row = find.byKey(const ValueKey('chat-row-chat:row'));
     await tester.longPress(row);
     await tester.pumpAndSettle();
-    expect(find.text('Mark read'), findsOneWidget);
-    expect(find.text(MicaLocalizations.current.t('chat.pin')), findsOneWidget);
-    await tester.tap(find.text('Mark read'));
+    expect(find.byKey(const ValueKey('chat-selection-bar')), findsOneWidget);
+    expect(find.byTooltip('Mark read'), findsOneWidget);
+    expect(
+      find.byTooltip(MicaLocalizations.current.t('chat.pin')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Mark read'));
     await tester.pumpAndSettle();
     expect(cache.rows.single.hasUnread, false);
+    expect(find.byKey(const ValueKey('chat-selection-bar')), findsNothing);
     await tester.drag(row, const Offset(650, 0));
     await tester.pumpAndSettle();
     expect(app.chatPreferences.isHidden('row'), false);
     await tester.longPress(row);
     await tester.pumpAndSettle();
-    expect(find.text('Mark unread'), findsOneWidget);
-    await tester.tap(find.text('Mark unread'));
+    expect(find.byTooltip('Mark unread'), findsOneWidget);
+    await tester.tap(find.byTooltip('Mark unread'));
     await tester.pumpAndSettle();
     expect(cache.rows.single.hasUnread, true);
     await tester.drag(row, const Offset(650, 0));
@@ -360,6 +365,136 @@ void main() {
     TopBanner.dismiss();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'chat list multi-select toggles rows, selects all, and batch hides with undo',
+    (tester) async {
+      final store = _MemoryStore();
+      final cache = _ChatFixtureCache();
+      cache.metadata['read_state.v1'] =
+          '{"serverId":"test-server","rows":{"a":100,"b":100,"c":100},"pending":{},"marks":{},"pendingMarks":{}}';
+      cache.metadata['chat_preferences.v1'] =
+          '{"serverId":"test-server","revision":0,"rows":[],"queue":[],"conflicts":[],"legacy":[]}';
+      cache.rows = [
+        ChatSummary(
+          guid: 'a',
+          chatIdentifier: '+1001',
+          displayName: 'Alice',
+          isGroupRaw: false,
+          hasUnread: true,
+          unreadCount: 2,
+        ),
+        ChatSummary(
+          guid: 'b',
+          chatIdentifier: '+1002',
+          displayName: 'Bob',
+          isGroupRaw: false,
+          hasUnread: false,
+          unreadCount: 0,
+        ),
+        ChatSummary(
+          guid: 'c',
+          chatIdentifier: '+1003',
+          displayName: 'Carol',
+          isGroupRaw: false,
+          hasUnread: true,
+          unreadCount: 1,
+        ),
+      ];
+      final app = _CachedApp(store: store, fixture: cache);
+      final contacts = ContactsService(store: store);
+      final display = MessageDisplayController(store: store);
+      addTearDown(app.dispose);
+      addTearDown(contacts.dispose);
+      addTearDown(display.dispose);
+
+      var opened = 0;
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppController>.value(value: app),
+            ChangeNotifierProvider<ContactsService>.value(value: contacts),
+            ChangeNotifierProvider<MessageDisplayController>.value(
+              value: display,
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(body: ChatListScreen(onOpen: (_) => opened++)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rowA = find.byKey(const ValueKey('chat-row-chat:a'));
+      final rowB = find.byKey(const ValueKey('chat-row-chat:b'));
+
+      // Long-press enters multi-select with 1 selected.
+      await tester.longPress(rowA);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-selection-bar')), findsOneWidget);
+      expect(find.text('1'), findsWidgets);
+
+      // Tapping another row selects it instead of opening the thread.
+      await tester.tap(rowB);
+      await tester.pumpAndSettle();
+      expect(opened, 0);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-selection-bar')),
+          matching: find.text('2'),
+        ),
+        findsOneWidget,
+      );
+
+      // Batch mark read clears unread on selected rows and exits select mode.
+      await tester.tap(find.byTooltip('Mark read'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-selection-bar')), findsNothing);
+      expect(cache.rows.firstWhere((r) => r.guid == 'a').hasUnread, false);
+      expect(cache.rows.firstWhere((r) => r.guid == 'c').hasUnread, true);
+
+      // Enter select mode again, tap Select All from overflow, and batch hide with Undo.
+      await tester.longPress(rowA);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(MicaLocalizations.current.t('settings.more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(MicaLocalizations.current.t('settings.selectAll')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-selection-bar')),
+          matching: find.text('3'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip(MicaLocalizations.current.t('chat.hide')));
+      await tester.pumpAndSettle();
+      expect(app.chatPreferences.isHidden('a'), true);
+      expect(app.chatPreferences.isHidden('b'), true);
+      expect(app.chatPreferences.isHidden('c'), true);
+      expect(find.text('Hidden 3 chats'), findsOneWidget);
+
+      // Undo restores all three hidden chats.
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(app.chatPreferences.isHidden('a'), false);
+      expect(app.chatPreferences.isHidden('b'), false);
+      expect(app.chatPreferences.isHidden('c'), false);
+
+      // Deselecting the last selected item exits multi-select automatically.
+      await tester.longPress(rowA);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-selection-bar')), findsOneWidget);
+      await tester.tap(rowA);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-selection-bar')), findsNothing);
+
+      expect(tester.takeException(), isNull);
+      TopBanner.dismiss();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'dragging unread badge clears its row before a slow cache write',

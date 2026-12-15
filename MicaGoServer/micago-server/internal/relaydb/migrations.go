@@ -6,6 +6,14 @@ func (db *DB) Migrate() error {
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS device_credentials(device_id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);`,
 		`CREATE TABLE IF NOT EXISTS pairing_codes(code_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);`,
+		`CREATE TABLE IF NOT EXISTS web_auth_config (
+			id INTEGER PRIMARY KEY CHECK(id=1),
+			enabled INTEGER NOT NULL DEFAULT 0,
+			password_hash TEXT NOT NULL DEFAULT '',
+			password_salt TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0
+		);`,
+		`INSERT OR IGNORE INTO web_auth_config(id, enabled, password_hash, password_salt, updated_at) VALUES(1, 0, '', '', 0);`,
 		`CREATE TABLE IF NOT EXISTS lan_visibility (id INTEGER PRIMARY KEY CHECK(id=1), hidden_urls TEXT NOT NULL);`,
 		`CREATE TABLE IF NOT EXISTS read_positions (chat_guid TEXT PRIMARY KEY, read_through INTEGER NOT NULL);`,
 		`CREATE TABLE IF NOT EXISTS read_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);`,
@@ -103,6 +111,27 @@ func (db *DB) Migrate() error {
 			fingerprint TEXT NOT NULL,
 			updated_at INTEGER NOT NULL
 		);`,
+		// Mac one-way contact & thumbnail avatar cache for clients and notifications.
+		`CREATE TABLE IF NOT EXISTS mac_contacts_state (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			sync_enabled INTEGER NOT NULL DEFAULT 1,
+			revision INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL DEFAULT 0
+		);`,
+		`INSERT OR IGNORE INTO mac_contacts_state VALUES(1, 1, 0, 0);`,
+		`CREATE TABLE IF NOT EXISTS mac_contacts (
+			contact_id TEXT PRIMARY KEY,
+			display_name TEXT NOT NULL,
+			addresses_json TEXT NOT NULL,
+			avatar_hash TEXT,
+			updated_at INTEGER NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS mac_contact_avatars (
+			avatar_hash TEXT PRIMARY KEY,
+			mime_type TEXT NOT NULL,
+			data BLOB NOT NULL,
+			updated_at INTEGER NOT NULL
+		);`,
 	}
 
 	for _, statement := range statements {
@@ -115,6 +144,9 @@ func (db *DB) Migrate() error {
 		if err := db.ensureColumn("read_positions", column, "INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return err
 		}
+	}
+	if err := db.ensureColumn("lan_visibility", "vpn_overrides", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return err
 	}
 	if err := db.ensureColumn("pairing_codes", "used", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
@@ -174,6 +206,10 @@ func (db *DB) Migrate() error {
 	}
 	// C22: whether the client reports a background/push capability (FCM wake).
 	if err := db.ensureColumn("devices", "background", "INTEGER"); err != nil {
+		return err
+	}
+	// Sticky user-chosen device display name; preserved across client re-registrations.
+	if err := db.ensureColumn("devices", "custom_name", "TEXT"); err != nil {
 		return err
 	}
 

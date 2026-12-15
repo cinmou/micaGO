@@ -6,6 +6,7 @@ struct ConnectionCandidate {
     let kind: String
     let baseUrl: String
     let wsUrl: String
+    var vpn: Bool? = nil
 }
 
 /// Encodes the visible LAN routes and optional public route in a v4 invitation.
@@ -22,12 +23,14 @@ func unifiedConnectionPayload(
     var candidates: [[String: Any]] = []
     var priority = 1
     func add(_ c: ConnectionCandidate) {
-        candidates.append([
+        var row: [String: Any] = [
             "kind": c.kind,
             "baseUrl": c.baseUrl,
             "wsUrl": c.wsUrl,
             "priority": priority,
-        ])
+        ]
+        if let vpn = c.vpn { row["vpn"] = vpn }
+        candidates.append(row)
         priority += 1
     }
     // LAN first (every LAN endpoint), then Public as the optional fallback.

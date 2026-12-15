@@ -337,5 +337,17 @@ void main() {
       c.mergeServerPage([_server(guid: 'old', dateCreated: 100)]);
       expect(c.ordered.map((m) => m.guid).toList(), ['old', 'new']);
     });
+
+    test('replaceServerRows preserves concurrent WS messages since baseline', () {
+      final c = MessageCollection();
+      c.upsertServer(_server(guid: 'stale', dateCreated: 100));
+      final baseline = c.snapshot();
+      // A realtime message arrives while the gap-filling fetch is in flight.
+      c.upsertServer(_server(guid: 'live-ws', dateCreated: 500));
+      c.replaceServerRows([
+        _server(guid: 'fresh', dateCreated: 400),
+      ], baseline: baseline);
+      expect(c.ordered.map((m) => m.guid).toList(), ['fresh', 'live-ws']);
+    });
   });
 }

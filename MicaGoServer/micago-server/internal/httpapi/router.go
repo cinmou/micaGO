@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"micagoserver/internal/realtime"
+	"micagoserver/internal/webui"
 )
 
 func NewRouter(h *Handlers, hub *realtime.Hub, auth *DeviceAuth) http.Handler {
@@ -14,6 +15,16 @@ func NewRouter(h *Handlers, hub *realtime.Hub, auth *DeviceAuth) http.Handler {
 	mux.HandleFunc("POST /api/pairing/create", auth.CreateCode)
 	mux.HandleFunc("POST /api/pairing/status", auth.CodeStatus)
 	mux.HandleFunc("POST /api/pairing/redeem", auth.Redeem)
+	mux.HandleFunc("GET /api/web/session", auth.WebSession)
+	mux.HandleFunc("POST /api/web/login", auth.WebLogin)
+	mux.HandleFunc("POST /api/web/logout", auth.WebLogout)
+	mux.Handle("GET /api/web/contacts", auth.Wrap(http.HandlerFunc(h.GetWebContactNames)))
+	mux.HandleFunc("GET /api/server/web-ui", auth.GetWebUIConfig)
+	mux.HandleFunc("PUT /api/server/web-ui", auth.PutWebUIConfig)
+	mux.HandleFunc("POST /api/server/web-ui/revoke-all", auth.RevokeAllWebSessions)
+	mux.HandleFunc("GET /robots.txt", webui.RobotsHandler)
+	mux.HandleFunc("GET /{$}", webui.IndexHandler(auth.WebUIEnabled))
+	mux.Handle("GET /assets/", webui.AssetsHandler(auth.WebUIEnabled))
 	mux.Handle("PUT /api/server/lan-visibility", auth.Wrap(http.HandlerFunc(h.PutLANVisibility)))
 	mux.Handle("GET /api/read-state", auth.Wrap(http.HandlerFunc(h.GetReadState)))
 	mux.Handle("PATCH /api/read-state", auth.Wrap(http.HandlerFunc(h.PatchReadState)))
@@ -24,6 +35,7 @@ func NewRouter(h *Handlers, hub *realtime.Hub, auth *DeviceAuth) http.Handler {
 	mux.HandleFunc("GET /api/health", h.GetHealth)
 	mux.Handle("GET /api/server/info", auth.Wrap(http.HandlerFunc(h.GetServerInfo)))
 	mux.Handle("GET /api/server/status", auth.Wrap(http.HandlerFunc(h.GetServerStatus)))
+	mux.Handle("GET /api/server/stats", auth.Wrap(http.HandlerFunc(h.GetServerStats)))
 	mux.Handle("GET /api/server/connections", auth.Wrap(http.HandlerFunc(h.GetServerConnections)))
 	mux.Handle("GET /api/server/urls", auth.Wrap(http.HandlerFunc(h.GetServerURLs)))
 	mux.Handle("POST /api/server/public-url", auth.Wrap(http.HandlerFunc(h.SetPublicURL)))
@@ -31,7 +43,9 @@ func NewRouter(h *Handlers, hub *realtime.Hub, auth *DeviceAuth) http.Handler {
 	mux.Handle("POST /api/auth/check", auth.Wrap(http.HandlerFunc(h.CheckAuth)))
 	mux.Handle("GET /api/messages/recent", auth.Wrap(http.HandlerFunc(h.GetRecentMessages)))
 	mux.Handle("GET /api/messages/history", auth.Wrap(http.HandlerFunc(h.GetMergedMessageHistory)))
+	mux.Handle("GET /api/messages/search", auth.Wrap(http.HandlerFunc(h.SearchMessages)))
 	mux.Handle("GET /api/messages/delta", auth.Wrap(http.HandlerFunc(h.GetMessagesDelta)))
+	mux.Handle("GET /api/chats/media", auth.Wrap(http.HandlerFunc(h.GetChatMedia)))
 	mux.Handle("GET /api/messages/actions/capabilities", auth.Wrap(http.HandlerFunc(h.GetMessageActionCapabilities)))
 	mux.Handle("POST /api/messages/actions/refresh", auth.Wrap(http.HandlerFunc(h.RefreshMessageActionCapabilities)))
 	mux.Handle("GET /api/debug/recent-messages", auth.Wrap(http.HandlerFunc(h.GetDebugRecentMessages)))
@@ -62,7 +76,12 @@ func NewRouter(h *Handlers, hub *realtime.Hub, auth *DeviceAuth) http.Handler {
 	mux.Handle("GET /api/push/unifiedpush", auth.Wrap(http.HandlerFunc(h.GetUnifiedPushConfig)))
 	mux.Handle("POST /api/server/notifications/test", auth.Wrap(http.HandlerFunc(h.TestNotifications)))
 	mux.Handle("PATCH /api/server/notifications/preview", auth.Wrap(http.HandlerFunc(h.PatchNotificationsPreview)))
+	mux.Handle("GET /api/contacts", auth.Wrap(http.HandlerFunc(h.GetContacts)))
+	mux.Handle("GET /api/contacts/avatars/{hash}", auth.Wrap(http.HandlerFunc(h.GetContactAvatar)))
 	mux.Handle("PUT /api/server/contacts/cache", auth.Wrap(http.HandlerFunc(h.PutContactCache)))
+	mux.Handle("PUT /api/server/contacts/avatars", auth.Wrap(http.HandlerFunc(h.PutContactAvatars)))
+	mux.Handle("GET /api/server/contacts/settings", auth.Wrap(http.HandlerFunc(h.GetContactSettings)))
+	mux.Handle("PUT /api/server/contacts/settings", auth.Wrap(http.HandlerFunc(h.PutContactSettings)))
 	mux.Handle("GET /api/sync/rules", auth.Wrap(http.HandlerFunc(h.GetSyncRules)))
 	mux.Handle("PUT /api/sync/rules", auth.Wrap(http.HandlerFunc(h.PutSyncRule)))
 	mux.Handle("DELETE /api/sync/rules/{kind}/{value}", auth.Wrap(http.HandlerFunc(h.DeleteSyncRule)))

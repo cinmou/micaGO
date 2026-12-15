@@ -27,6 +27,14 @@ class LocalCacheStore {
   // v7: synchronized manual unread marks remain separate from read watermarks.
   static const int _schemaVersion = 7;
 
+  // Cache JSON is produced by jsonEncode(MessageModel.toJson()). Use the
+  // same predicate for the partial index and query, including on older Android
+  // SQLite builds without JSON1.
+  static const _detailCandidate = '''
+    instr(json, '"attachments":[{') > 0 OR instr(lower(json), 'http://') > 0
+    OR instr(lower(json), 'https://') > 0 OR instr(lower(json), 'www.') > 0
+  ''';
+
   Future<void> open() async {
     if (_db != null) return;
     if (!kIsWeb &&
@@ -60,6 +68,11 @@ class LocalCacheStore {
       },
       onDowngrade: (db, _, _) => _rebuildSchema(db),
       onOpen: (db) async {
+        await db.execute('''
+          CREATE INDEX IF NOT EXISTS idx_messages_details
+          ON messages(chat_guid, date_created)
+          WHERE $_detailCandidate
+        ''');
         await db.execute(
           'CREATE TABLE IF NOT EXISTS send_confirmations (chat_guid TEXT NOT NULL, temp_id TEXT NOT NULL, server_guid TEXT NOT NULL, PRIMARY KEY(chat_guid, temp_id), UNIQUE(chat_guid, server_guid))',
         );
@@ -409,8 +422,102 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
     return rows.map(_messageFromRow).toList(growable: false);
   }
 
-  /// Every locally persisted message for a chat, newest first. Details/media
-  /// aggregation uses this instead of the thread's bounded in-memory window.
+  /// Paginates older locally cached messages across [routes] when offline.
+  /// Uses `<=` plus [excludeGuids] so bursts sharing the exact boundary
+  /// `date_created` millisecond are never skipped.
+  Future<List<MessageModel>> listMessagesBefore(
+    Iterable<String> routes, {
+    required int beforeDateCreated,
+    Iterable<String> excludeGuids = const [],
+    int limit = 50,
+  }) async {
+    final routeList = routes.where((r) => r.isNotEmpty).toSet().toList();
+    if (!accessAllowed || routeList.isEmpty || limit <= 0) return [];
+    final excluded = excludeGuids.where((g) => g.isNotEmpty).toSet().toList();
+    final db = await _ready();
+    final routePlaceholders = List.filled(routeList.length, '?').join(',');
+    final whereParts = <String>[
+      'chat_guid IN ($routePlaceholders)',
+      excluded.isEmpty ? 'date_created < ?' : 'date_created <= ?',
+      '(guid IS NULL OR guid NOT IN (SELECT guid FROM hidden_messages) AND (chat_guid || char(31) || guid) NOT IN (SELECT guid FROM hidden_messages))',
+    ];
+    final args = <Object?>[...routeList, beforeDateCreated];
+    if (excluded.isNotEmpty) {
+      final exPlaceholders = List.filled(excluded.length, '?').join(',');
+      whereParts.add('(guid IS NULL OR guid NOT IN ($exPlaceholders))');
+      args.addAll(excluded);
+    }
+    final rows = await db.query(
+      'messages',
+      where: whereParts.join(' AND '),
+      whereArgs: args,
+      orderBy: 'date_created DESC, updated_at DESC, rowid DESC',
+      limit: limit,
+    );
+    if (!accessAllowed) return [];
+    return rows.map(_messageFromRow).toList(growable: false);
+  }
+
+  // Merge the already ordered cache pages with the live thread. A live edit
+  // or retraction supersedes the cached version even if it has no media left.
+  Stream<MessageModel> threadDetails(
+    List<String> routes,
+    List<MessageModel> live, {
+    bool includePlainText = false,
+    int pageSize = 64,
+  }) async* {
+    if (!accessAllowed || routes.isEmpty) return;
+    final db = await _ready();
+    final current = {for (final m in live) m.dedupeKey: m};
+    final sorted = current.values.toList()
+      ..sort((a, b) => (b.dateCreated ?? 0).compareTo(a.dateCreated ?? 0));
+    var next = 0;
+    final placeholders = List.filled(routes.length, '?').join(',');
+    var cursor = '';
+    List<Object> args = [];
+    while (accessAllowed) {
+      final rows = await db.query(
+        'messages',
+        columns: ['rowid', 'date_created', 'json', 'chat_guid', 'local_state'],
+        where:
+            '''
+          chat_guid IN ($placeholders)
+          AND (guid IS NULL OR guid NOT IN (SELECT guid FROM hidden_messages)
+            AND (chat_guid || char(31) || guid) NOT IN (SELECT guid FROM hidden_messages))
+          ${includePlainText ? '' : 'AND ($_detailCandidate)'}
+          $cursor
+        ''',
+        whereArgs: [...routes, ...args],
+        orderBy: 'date_created DESC, rowid DESC',
+        limit: pageSize,
+      );
+      if (!accessAllowed) return;
+      for (final row in rows) {
+        final message = _messageFromRow(row);
+        if (current.containsKey(message.dedupeKey)) continue;
+        while (next < sorted.length &&
+            (sorted[next].dateCreated ?? 0) >= (message.dateCreated ?? 0)) {
+          yield sorted[next++];
+        }
+        yield message;
+      }
+      if (rows.length < pageSize) break;
+      final date = rows.last['date_created'] as int?;
+      final rowId = rows.last['rowid'] as int;
+      if (date == null) {
+        cursor = 'AND date_created IS NULL AND rowid < ?';
+        args = [rowId];
+      } else {
+        cursor =
+            'AND (date_created < ? OR (date_created = ? AND rowid < ?) OR date_created IS NULL)';
+        args = [date, date, rowId];
+      }
+    }
+    while (accessAllowed && next < sorted.length) {
+      yield sorted[next++];
+    }
+  }
+
   Future<List<MessageModel>> listAllMessages(String chatGuid) =>
       listMessages(chatGuid, limit: null);
 

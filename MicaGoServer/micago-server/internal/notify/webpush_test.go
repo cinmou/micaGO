@@ -393,6 +393,22 @@ func TestWebPushAddressPolicy(t *testing.T) {
 			t.Errorf("administrator-approved private address %s rejected", raw)
 		}
 	}
+
+	// Trusted public push gateway (fcm.googleapis.com) allows TUN Fake-IPs
+	// (198.18.0.0/15, fd00::/8) while still blocking loopback and link-local.
+	if !isTrustedPublicPushGateway("fcm.googleapis.com") || isTrustedPublicPushGateway("evil.example") {
+		t.Fatal("unexpected trusted gateway classification")
+	}
+	for _, raw := range []string{"198.18.0.1", "198.0.1.110", "fd27:712::c600:16e", "142.250.190.10"} {
+		if !webPushGatewayIPAllowed(netip.MustParseAddr(raw)) {
+			t.Errorf("trusted gateway rejected TUN/public IP %s", raw)
+		}
+	}
+	for _, raw := range []string{"127.0.0.1", "::1", "169.254.169.254", "fe80::1", "0.0.0.0"} {
+		if webPushGatewayIPAllowed(netip.MustParseAddr(raw)) {
+			t.Errorf("trusted gateway accepted unsafe IP %s", raw)
+		}
+	}
 }
 
 func TestWebPushRejectsLocalEndpointBeforeDial(t *testing.T) {

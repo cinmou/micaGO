@@ -36,7 +36,8 @@ public static class EndpointConfiguration
     {
         var baseUrl = EndpointUrls.NormalizeBaseUrl(Text(row, "baseUrl")); if (baseUrl.Length == 0) return null;
         var ws = EndpointUrls.NormalizeWebSocketUrl(Text(row, "wsUrl"), baseUrl); if (ws.Length == 0) return null;
-        return new(kind, baseUrl, ws, kind == EndpointKind.Lan ? 1 : 2);
+        return new(kind, baseUrl, ws, kind == EndpointKind.Lan ? 1 : 2,
+            Vpn: row.TryGetProperty("vpn", out _) ? Flag(row, "vpn", false) : null);
     }
     private static string Text(JsonElement row, string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
     private static bool Flag(JsonElement row, string name, bool fallback) => row.TryGetProperty(name, out var value) ? value.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, JsonValueKind.Number => value.TryGetInt32(out var n) && n != 0, JsonValueKind.String => value.GetString() is "1" or "true", _ => fallback } : fallback;

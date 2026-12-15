@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_localizations.dart';
+import '../../core/ui/glass_theme_widgets.dart';
 import '../../core/ui/top_banner.dart';
 import '../contacts/contacts_service.dart';
 import '../../core/platform/linux_desktop.dart';
@@ -114,7 +115,7 @@ class _ContactsMatchingTileState extends State<ContactsMatchingTile> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SwitchListTile(
+        MicaGlassSwitchTile(
           secondary: requesting
               ? const SizedBox(
                   width: 24,
@@ -126,7 +127,7 @@ class _ContactsMatchingTileState extends State<ContactsMatchingTile> {
           subtitle: denied
               ? Text(contacts.error ?? strings.t('contacts.permissionDenied'))
               : null,
-          value: contacts.isReady,
+          value: contacts.isLocalReady,
           onChanged: requesting ? null : (value) => _toggle(contacts, value),
         ),
         if (denied)
@@ -152,6 +153,71 @@ class _ContactsMatchingTileState extends State<ContactsMatchingTile> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Toggle for one-way Mac server contacts & lazy avatar sync.
+/// Kept independent from local Android contacts / Linux vCard import.
+class ServerContactsSyncTile extends StatefulWidget {
+  const ServerContactsSyncTile({super.key});
+
+  @override
+  State<ServerContactsSyncTile> createState() => _ServerContactsSyncTileState();
+}
+
+class _ServerContactsSyncTileState extends State<ServerContactsSyncTile> {
+  bool _busy = false;
+
+  Future<void> _toggle(ContactsService contacts, bool enabled) async {
+    setState(() => _busy = true);
+    try {
+      await contacts.setServerSyncEnabled(enabled);
+    } catch (_) {
+      if (mounted) {
+        TopBanner.show(
+          context,
+          MicaLocalizations.of(context).t('contacts.readFailed'),
+          kind: TopBannerKind.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final contacts = context.watch<ContactsService>();
+    final strings = MicaLocalizations.of(context);
+    final String? subtitle;
+    if (!contacts.serverSyncEnabled) {
+      subtitle = null;
+    } else if (!contacts.serverFeatureEnabled) {
+      subtitle = strings.t('contacts.macSyncDisabledOnMac');
+    } else if (contacts.syncedContactCount > 0) {
+      subtitle = strings
+          .t('contacts.macSyncCount')
+          .replaceAll('{n}', '${contacts.syncedContactCount}');
+    } else {
+      subtitle = strings.t('contacts.macSyncEmpty');
+    }
+
+    return MicaGlassSwitchTile(
+      secondary: _busy
+          ? const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const SizedBox(
+              width: 40,
+              child: Icon(Icons.cloud_download_outlined),
+            ),
+      title: Text(strings.t('contacts.macSync')),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      value: contacts.serverSyncEnabled,
+      onChanged: _busy ? null : (v) => _toggle(contacts, v),
     );
   }
 }

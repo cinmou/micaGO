@@ -193,7 +193,90 @@ public static partial class MessageSemantics
         DateCreated = presented.DateCreated > 0 ? presented.DateCreated : server.DateCreated,
     };
 
+    /// <summary>
+    /// Detects a disjoint middle gap between previously displayed confirmed rows
+    /// and a freshly fetched latest/historical page, matching Flutter's
+    /// ThreadController._hasOfflineMiddleGap so stale slices are not stitched
+    /// directly onto a disjoint newer window with an invisible hole in between.
+    /// </summary>
+    public static bool HasOfflineMiddleGap(
+        IEnumerable<Message> existing,
+        IReadOnlyList<Message> latestPage)
+    {
+        if (latestPage.Count == 0) return false;
+        var latestKeys = new HashSet<string>(
+            latestPage.Where(row => !row.IsSeparator && !row.IsPending).Select(row => row.ServerKey),
+            StringComparer.OrdinalIgnoreCase);
+        if (latestKeys.Count == 0) return false;
+
+        long? newestExisting = null;
+        var hasExisting = false;
+        foreach (var row in existing)
+        {
+            if (row.IsSeparator || row.IsPending) continue;
+            hasExisting = true;
+            if (latestKeys.Contains(row.ServerKey)) return false;
+            if (row.DateCreated > 0 && (newestExisting is null || row.DateCreated > newestExisting.Value))
+                newestExisting = row.DateCreated;
+        }
+        if (!hasExisting || newestExisting is null) return false;
+
+        long? oldestLatest = null;
+        foreach (var row in latestPage)
+        {
+            if (row.IsSeparator || row.IsPending || row.DateCreated <= 0) continue;
+            if (oldestLatest is null || row.DateCreated < oldestLatest.Value)
+                oldestLatest = row.DateCreated;
+        }
+        return oldestLatest is not null && oldestLatest.Value > newestExisting.Value;
+    }
+
+    /// <summary>
+    /// Replaces confirmed server rows with <paramref name="page"/> while keeping
+    /// pending local sends and any server rows that arrived concurrently after
+    /// <paramref name="baseline"/> was captured before the network request.
+    /// </summary>
+    public static IReadOnlyList<Message> ReplaceServerRows(
+        IReadOnlyList<Message> presented,
+        IEnumerable<Message> page,
+        IReadOnlyDictionary<string, Message>? baseline = null,
+        IReadOnlySet<string>? allowedChatIds = null)
+    {
+        static bool IsAllowed(Message row, IReadOnlySet<string>? allowed) =>
+            allowed is null || allowed.Contains(row.ChatId);
+
+        var preserved = new List<Message>();
+        foreach (var row in presented)
+        {
+            if (row.IsSeparator || !IsAllowed(row, allowedChatIds)) continue;
+            if (row.IsPending)
+            {
+                preserved.Add(row);
+                continue;
+            }
+            if (baseline is not null && (!baseline.TryGetValue(row.ServerKey, out var prior) || !ReferenceEquals(prior, row)))
+            {
+                preserved.Add(row);
+            }
+        }
+        return MergeSnapshot(preserved, page, allowedChatIds);
+    }
+
+    /// <summary>Returns the first http/https URL in <paramref name="text"/>, or null.</summary>
+    public static string? ExtractFirstUrl(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var match = UrlPattern().Match(text);
+        if (!match.Success) return null;
+        var candidate = match.Value.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '"', '\'', '。', '，', '！', '？', '）', '】');
+        return Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri.AbsoluteUri
+            : null;
+    }
+
     private static string Stem(string value) => Path.GetFileNameWithoutExtension(value);
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
+    [GeneratedRegex(@"https?://[^\s<>""'（）【】]+", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlPattern();
 }

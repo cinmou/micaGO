@@ -11,12 +11,6 @@ public sealed partial class SettingsPage : Page
 {
     private bool _loading = true;
     private ShellNavigationContext? _context;
-    private static readonly HttpClient UpdateHttpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
-    private static readonly TimeSpan AutoUpdateCheckInterval = TimeSpan.FromHours(24);
-    private static UpdateCheckResult? _lastUpdateResult;
-    private static int _quietUpdateStarted;
-    private bool _checkingUpdate;
-    private string? _updateUrl;
     private ServerSyncSettings? _syncSettings;
     private int _aboutTapCount;
     private DateTimeOffset _lastAboutTap;
@@ -43,10 +37,26 @@ public sealed partial class SettingsPage : Page
         BubbleColorPicker.Color=services.Appearance.BubbleColor;
         CustomBubbleColorPanel.Visibility=services.Appearance.BubbleFollowsSystem?Visibility.Collapsed:Visibility.Visible;
         TwemojiFlagsToggle.IsOn=services.Appearance.TwemojiFlagsEnabled;
+        var display = services.Appearance.DisplayOptions;
+        HideUnsupportedToggle.IsOn = display.HideUnsupportedRows;
+        MergeSystemToggle.IsOn = display.MergeConsecutiveSystem;
+        MergeTapbacksToggle.IsOn = display.MergeTapbacks;
+        EffectHintsToggle.IsOn = display.ShowEffectHints;
         BackgroundStretchPicker.SelectedIndex = (int)services.Appearance.ChatBackgroundStretch;
         UpdateBackgroundStatus();
         DeveloperPanel.Visibility=(await services.Cache.GetSettingAsync("settings.developerMode"))=="true"?Visibility.Visible:Visibility.Collapsed;
+        if (_context?.Host is { } diagHost)
+        {
+            diagHost.DiagnosticsChanged -= Host_DiagnosticsChanged;
+            diagHost.DiagnosticsChanged += Host_DiagnosticsChanged;
+        }
+        RefreshRealtimeDiagnostics();
         AboutAutoUpdateToggle.IsOn=(await services.Cache.GetSettingAsync("settings.autoCheckUpdates"))!="false";
+        AppUpdateService.StateChanged-=AppUpdateService_StateChanged;
+        AppUpdateService.StateChanged+=AppUpdateService_StateChanged;
+        await AppUpdateService.EnsureLoadedAsync();
+        await services.ServerContacts.InitializeStatusAsync();
+        MacContactsSyncToggle.IsOn = await services.ServerContacts.IsEnabledAsync();
         ApplyText();
         await LoadSmsStateAsync();
         _loading=false;services.Notifications.Enabled=NotificationToggle.IsOn;services.Notifications.ShowMessageText=NotificationPreviewToggle.IsOn;ApplyText();ApplySection(_context?.Section??"general");
@@ -110,67 +120,6 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private async void ExportBackupButton_Click(object sender, RoutedEventArgs e)
-    {
-        var l = AppServices.Current.Localization;
-        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = $"micaGO-{DateTime.Now:yyyyMMdd}" };
-        picker.FileTypeChoices.Add("micaGO backup", [".micagobak"]);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
-        var file = await picker.PickSaveFileAsync();
-        if (file is null) return;
-        try
-        {
-            var version = typeof(SettingsPage).Assembly.GetName().Version?.ToString(3) ?? "?";
-            var summary = await AppServices.Current.Backup.ExportAsync(file.Path, version);
-            BackupStatus.Text = string.Format(l["backupSaved"], summary.SettingCount);
-        }
-        catch (Exception exception)
-        {
-            BackupStatus.Text = string.Format(l["backupFailed"], exception.Message);
-        }
-    }
-
-    private async void ImportBackupButton_Click(object sender, RoutedEventArgs e)
-    {
-        var l = AppServices.Current.Localization;
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        picker.FileTypeFilter.Add(".micagobak");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
-        try
-        {
-            var summary = await AppServices.Current.Backup.ImportAsync(file.Path);
-            await AppServices.Current.MessagePreferences.RegisterLocalRecordsAsync();
-            BackupStatus.Text = string.Format(l["backupRestored"], summary.SettingCount);
-            // Re-apply restored preferences immediately.
-            _loading = true;
-            await LoadStateAfterRestoreAsync();
-            _loading = false;
-            ApplySettings();
-            if (_context is not null) await _context.Host.RefreshAppearanceAsync();
-        }
-        catch (Exception exception)
-        {
-            BackupStatus.Text = string.Format(l["backupFailed"], exception.Message);
-        }
-    }
-
-    private async Task LoadStateAfterRestoreAsync()
-    {
-        var services = AppServices.Current;
-        NotificationToggle.IsOn = (await services.Cache.GetSettingAsync("settings.notifications")) != "false";
-        NotificationPreviewToggle.IsOn = (await services.Cache.GetSettingAsync("settings.notificationPreview")) != "false";
-        TrayToggle.IsOn = (await services.Cache.GetSettingAsync("settings.tray")) == "true";
-        await App.SetTrayEnabledAsync(TrayToggle.IsOn);
-        var theme = await services.Cache.GetSettingAsync("settings.theme") ?? "system";
-        ThemePicker.SelectedIndex = theme == "light" ? 1 : theme == "dark" ? 2 : 0;
-        var language = await services.Cache.GetSettingAsync("settings.language") ?? "system";
-        LanguagePicker.SelectedIndex = language == "en" ? 1 : language == "zh-Hans" ? 2 : language == "zh-Hant" ? 3 : 0;
-        services.Notifications.ShowMessageText=NotificationPreviewToggle.IsOn;
-        await LoadSmsStateAsync();
-    }
-
     private const string VcfSummaryKey = "contacts.vcfSummary";
 
     /// <summary>The last import result is persisted so the Contacts page still
@@ -194,10 +143,10 @@ public sealed partial class SettingsPage : Page
         var l=AppServices.Current.Localization;
         ConnectionStatusLabel.Text=l["showConnectionStatus"];ConnectionStatusDescription.Text=l["showConnectionStatusDescription"];
         ConnectionHeader.Text=l["connection"];ConnectionSubtitle.Text=l["route"];UnpairLabel.Text=l["unpair"];UnpairDescription.Text=l["unpairDescription"];DisconnectButton.Content=l["unpairConfirm"];BuildRouteRows();BehaviorHeader.Text=l["general"];TrayLabel.Text=l["tray"];TrayDescription.Text=l["trayDescription"];LanguageLabel.Text=l["language"];SmsLabel.Text=l["allowSms"];SmsDescription.Text=l["allowSmsDescription"];
-        AppearanceHeader.Text=l["appearance"];ThemeLabel.Text=l["theme"];LocalizePickers(l);EmojiHeader.Text=l["emoji"];TwemojiFlagsLabel.Text=l["twemojiFlags"];TwemojiFlagsDescription.Text=l["twemojiFlagsDescription"];ChatBackgroundLabel.Text=l["chatBackground"];ChooseBackgroundButton.Content=l["choose"];ClearBackgroundButton.Content=l["removeBackground"];BubbleColorLabel.Text=l["bubbleColor"];BubbleColorDescription.Text=l["bubbleColorDescription"];BubbleColorPickLabel.Text=l["presetColors"];BubbleColorButtonText.Text=l["moreColors"];BuildBubbleSwatches();
+        AppearanceHeader.Text=l["appearance"];ThemeLabel.Text=l["theme"];LocalizePickers(l);EmojiHeader.Text=l["emoji"];TwemojiFlagsLabel.Text=l["twemojiFlags"];TwemojiFlagsDescription.Text=l["twemojiFlagsDescription"];MessageDisplayHeader.Text=l["messageDisplay"];HideUnsupportedLabel.Text=l["hideUnsupported"];HideUnsupportedDescription.Text=l["hideUnsupportedBody"];MergeSystemLabel.Text=l["mergeSystem"];MergeTapbacksLabel.Text=l["mergeTapbacks"];MergeTapbacksDescription.Text=l["mergeTapbacksBody"];EffectHintsLabel.Text=l["effectHints"];EffectHintsDescription.Text=l["effectHintsBody"];ChatBackgroundLabel.Text=l["chatBackground"];ChooseBackgroundButton.Content=l["choose"];ClearBackgroundButton.Content=l["removeBackground"];BubbleColorLabel.Text=l["bubbleColor"];BubbleColorDescription.Text=l["bubbleColorDescription"];BubbleColorPickLabel.Text=l["presetColors"];BubbleColorButtonText.Text=l["moreColors"];BuildBubbleSwatches();
         NotificationsHeader.Text=l["notifications"];NotificationLabel.Text=l["notify"];NotificationDescription.Text=l["notificationDescription"];NotificationPreviewLabel.Text=l["notificationPreview"];NotificationPreviewDescription.Text=l["notificationPreviewDescription"];
-        ContactsHeader.Text=l["contacts"];ContactsHint.Text=l["contactsHint"];ImportVcfLabel.Text=l["importVcf"];ImportVcfButton.Content=l["chooseVcf"];ClearVcfButton.Content=l["clearContacts"];HiddenMessagesLabel.Text=l["hiddenMessages"];HiddenContactsLabel.Text=l["hiddenContacts"];StorageHeader.Text=l["cache"];CacheLabel.Text=l["cacheLabel"];ClearCacheHint.Text=l["clearCache"];ClearCacheButton.Content=l["clearCacheButton"];
-        TestingHeader.Text=l["developer"];TestContactLabel.Text=l["testContact"];TestContactHint.Text=l["testContactHint"];BackupHeader.Text=l["backupRestore"];BackupLabel.Text=l["backupLabel"];ExportBackupButton.Content=l["exportBackup"];ImportBackupButton.Content=l["importBackup"];
+        ContactsHeader.Text=l["contacts"];ContactsHint.Text=l["contactsHint"];MacContactsSyncLabel.Text=l["macContactsSync"];UpdateMacContactsSyncStatus();ImportVcfLabel.Text=l["importVcf"];ImportVcfButton.Content=l["chooseVcf"];ClearVcfButton.Content=l["clearContacts"];HiddenMessagesLabel.Text=l["hiddenMessages"];HiddenContactsLabel.Text=l["hiddenContacts"];StorageHeader.Text=l["cache"];CacheLabel.Text=l["cacheLabel"];ClearCacheHint.Text=l["clearCache"];ClearCacheButton.Content=l["clearCacheButton"];
+        TestingHeader.Text=l["developer"];TestContactLabel.Text=l["testContact"];TestContactHint.Text=l["testContactHint"];DiagnosticsHeader.Text=l["realtimeDiagnostics"];DebugSyncNowButton.Content=l["syncNow"];DebugReconnectButton.Content=l["reconnect"];DebugCopyLogButton.Content=l["copyLog"];DebugClearLogButton.Content=l["clearLog"];
         AboutHeader.Text=l["about"];AboutSubtitleText.Text=l["aboutSubtitle"];AboutVersionText.Text=string.Format(l["version"],typeof(SettingsPage).Assembly.GetName().Version?.ToString(3)??"?");AboutGitHubLabel.Text=l["viewOnGitHub"];AboutUpdateLabel.Text=l["checkUpdates"];AboutAutoUpdateLabel.Text=l["autoCheckUpdates"];AboutAutoUpdateDescription.Text=l["autoCheckUpdatesDescription"];ApplyCachedUpdateStatus(l);AboutOpenSourceLabel.Text=l["openSource"];
         UpdateBackgroundStatus();UpdateHiddenContactsStatus();UpdateHiddenMessagesStatus();
     }
@@ -277,6 +226,95 @@ public sealed partial class SettingsPage : Page
         BubbleColorPreview.Background=new Microsoft.UI.Xaml.Media.SolidColorBrush(current);
     }
     private async void TwemojiFlagsToggle_Toggled(object sender,RoutedEventArgs e){if(_loading)return;await AppServices.Current.Appearance.SetTwemojiFlagsEnabledAsync(TwemojiFlagsToggle.IsOn);if(_context is not null)await _context.Host.RefreshAppearanceAsync();}
+
+    private async void MessageDisplayToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var current = AppServices.Current.Appearance.DisplayOptions;
+        var next = current with
+        {
+            HideUnsupportedRows = HideUnsupportedToggle.IsOn,
+            MergeConsecutiveSystem = MergeSystemToggle.IsOn,
+            MergeTapbacks = MergeTapbacksToggle.IsOn,
+            ShowEffectHints = EffectHintsToggle.IsOn,
+        };
+        await AppServices.Current.Appearance.SetDisplayOptionsAsync(next);
+    }
+
+    private void Host_DiagnosticsChanged(object? sender, EventArgs e)
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(RefreshRealtimeDiagnostics);
+            return;
+        }
+        RefreshRealtimeDiagnostics();
+    }
+
+    private void RefreshRealtimeDiagnostics()
+    {
+        if (DiagnosticsSummaryText is null || DiagnosticsLogText is null) return;
+        var d = _context?.Host.GetRealtimeDiagnostics();
+        if (d is null)
+        {
+            DiagnosticsSummaryText.Text = "WebSocket: —";
+            DiagnosticsLogText.Text = string.Empty;
+            return;
+        }
+        static string FormatTs(DateTimeOffset? ts) => ts is null ? "—" : ts.Value.LocalDateTime.ToString("HH:mm:ss");
+        DiagnosticsSummaryText.Text =
+            $"Status: {d.Status}\n" +
+            $"Cursor: {d.LastCursor?.ToString() ?? "—"} (last catch-up={d.LastCatchUpCount})\n" +
+            $"Last event: {FormatTs(d.LastEventAt)} · Direct frames: {d.DirectEventsCount}\n" +
+            $"Last reconnect: {FormatTs(d.LastReconnectAt)} · Reconnects: {d.ReconnectCount}";
+        DiagnosticsLogText.Text = string.Join(
+            Environment.NewLine,
+            d.Log.Reverse().Select(entry => $"{entry.At.LocalDateTime:HH:mm:ss}  {entry.Text}"));
+    }
+
+    private async void DebugSyncNowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_context is null) return;
+        DebugSyncNowButton.IsEnabled = false;
+        try
+        {
+            await _context.Host.SyncNowAsync();
+            DebugStatusText.Text = AppServices.Current.Localization["syncDone"];
+            DebugStatusText.Visibility = Visibility.Visible;
+            RefreshRealtimeDiagnostics();
+        }
+        catch (Exception error)
+        {
+            DebugStatusText.Text = error.Message;
+            DebugStatusText.Visibility = Visibility.Visible;
+        }
+        finally { DebugSyncNowButton.IsEnabled = true; }
+    }
+
+    private void DebugReconnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_context is null) return;
+        _context.Host.ReconnectRealtime();
+        DebugStatusText.Text = AppServices.Current.Localization["reconnected"];
+        DebugStatusText.Visibility = Visibility.Visible;
+        RefreshRealtimeDiagnostics();
+    }
+
+    private void DebugCopyLogButton_Click(object sender, RoutedEventArgs e)
+    {
+        var text = DiagnosticsSummaryText.Text + Environment.NewLine + Environment.NewLine + DiagnosticsLogText.Text;
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+        DebugStatusText.Text = AppServices.Current.Localization["logCopied"];
+        DebugStatusText.Visibility = Visibility.Visible;
+    }
+
+    private void DebugClearLogButton_Click(object sender, RoutedEventArgs e)
+    {
+        _context?.Host.ClearRealtimeLog();
+        RefreshRealtimeDiagnostics();
+    }
     // ComboBox shows a snapshot of the selected item, so re-select after renaming.
     // _loading keeps the selection handlers from saving or re-applying settings.
     private async void BackgroundStretchPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -308,6 +346,33 @@ public sealed partial class SettingsPage : Page
         _loading=wasLoading;
     }
     private void UpdateBackgroundStatus(){if(ChatBackgroundStatus is null)return;var l=AppServices.Current.Localization;var custom=!string.IsNullOrWhiteSpace(AppServices.Current.Appearance.ChatBackgroundPath)&&File.Exists(AppServices.Current.Appearance.ChatBackgroundPath);ChatBackgroundStatus.Text=l[custom?"customBackground":"defaultMicaBackground"];ClearBackgroundButton.IsEnabled=custom;}
+    private void UpdateMacContactsSyncStatus()
+    {
+        if (MacContactsSyncStatus is null) return;
+        var l = AppServices.Current.Localization;
+        var sc = AppServices.Current.ServerContacts;
+        if (!MacContactsSyncToggle.IsOn) { MacContactsSyncStatus.Text = l["macContactsSyncOff"]; return; }
+        if (!sc.ServerFeatureEnabled) { MacContactsSyncStatus.Text = l["macContactsSyncDisabledOnMac"]; return; }
+        MacContactsSyncStatus.Text = sc.SyncedContactCount > 0
+            ? string.Format(l["macContactsSyncCount"], sc.SyncedContactCount)
+            : l["macContactsSyncEmpty"];
+    }
+    private async void MacContactsSyncToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        MacContactsSyncToggle.IsEnabled = false;
+        try
+        {
+            await AppServices.Current.ServerContacts.SetEnabledAsync(MacContactsSyncToggle.IsOn);
+            if (_context is not null) await _context.Host.RefreshContactsAsync();
+        }
+        catch { }
+        finally
+        {
+            UpdateMacContactsSyncStatus();
+            MacContactsSyncToggle.IsEnabled = true;
+        }
+    }
     private async void ImportVcfButton_Click(object sender,RoutedEventArgs e)
     {
         var picker=new Windows.Storage.Pickers.FileOpenPicker();picker.FileTypeFilter.Add(".vcf");
@@ -338,43 +403,45 @@ public sealed partial class SettingsPage : Page
         if(++_aboutTapCount<7)return;
         _aboutTapCount=0;DeveloperPanel.Visibility=Visibility.Visible;await AppServices.Current.Cache.SetSettingAsync("settings.developerMode","true");await LoadTestContactStateAsync();
     }
-    public static async Task CheckForUpdatesQuietlyAsync()
+    public static Task CheckForUpdatesQuietlyAsync() => AppUpdateService.CheckQuietlyAsync();
+
+    private void AppUpdateService_StateChanged(object? sender, EventArgs e)
     {
-        if (Interlocked.Exchange(ref _quietUpdateStarted, 1) != 0) return;
-        try
+        if (!DispatcherQueue.HasThreadAccess)
         {
-            var cache = AppServices.Current.Cache;
-            if (await cache.GetSettingAsync("settings.autoCheckUpdates") == "false") return;
-            var rawLast = await cache.GetSettingAsync("settings.lastUpdateCheckAt");
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (long.TryParse(rawLast, out var lastMs) && nowMs - lastMs < (long)AutoUpdateCheckInterval.TotalMilliseconds)
-                return;
-            var current = typeof(SettingsPage).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-            var result = await UpdateCheck.FetchAsync(UpdateHttpClient, current);
-            _lastUpdateResult = result;
-            if (result.Status != UpdateCheckStatus.Unknown)
-                await cache.SetSettingAsync("settings.lastUpdateCheckAt", nowMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            DispatcherQueue.TryEnqueue(() => ApplyCachedUpdateStatus(AppServices.Current.Localization));
+            return;
         }
-        catch { }
+        ApplyCachedUpdateStatus(AppServices.Current.Localization);
     }
 
     private void ApplyCachedUpdateStatus(LocalizationService l)
     {
-        if (_checkingUpdate) return;
-        if (_updateUrl is null && _lastUpdateResult is { Status: UpdateCheckStatus.UpdateAvailable } cached)
+        if (AppUpdateService.Checking)
         {
-            _updateUrl = cached.ReleaseUrl;
-            AboutUpdateStatus.Text = string.Format(l["updateAvailable"], cached.LatestVersion);
-            AboutUpdateButton.Content = l["updateOpen"];
+            AboutUpdateStatus.Text = l["updateChecking"];
+            AboutUpdateButton.Content = l["updateCheckButton"];
+            AboutUpdateButton.IsEnabled = false;
             return;
         }
-        if (_updateUrl is null)
+        AboutUpdateButton.IsEnabled = true;
+        var cached = AppUpdateService.LatestResult;
+        if (cached is { IsUpdateAvailable: true })
         {
-            AboutUpdateStatus.Text = _lastUpdateResult?.Status == UpdateCheckStatus.UpToDate
-                ? l["updateUpToDate"]
-                : l["updateCheckNow"];
-            AboutUpdateButton.Content = l["updateCheckButton"];
+            var latest = cached.LatestVersion ?? string.Empty;
+            AboutUpdateStatus.Text = string.Equals(AppUpdateService.SkippedVersion, latest, StringComparison.OrdinalIgnoreCase)
+                ? string.Format(l["updateSkippedHint"], latest)
+                : string.Format(l["updateAvailable"], latest);
+            AboutUpdateButton.Content = l["updateView"];
+            return;
         }
+        AboutUpdateStatus.Text = cached?.Status switch
+        {
+            UpdateCheckStatus.UpToDate => l["updateUpToDate"],
+            UpdateCheckStatus.Unknown => l["updateUnknown"],
+            _ => l["updateCheckNow"],
+        };
+        AboutUpdateButton.Content = l["updateCheckButton"];
     }
 
     private async void AboutAutoUpdateToggle_Toggled(object sender, RoutedEventArgs e)
@@ -384,47 +451,34 @@ public sealed partial class SettingsPage : Page
     }
 
     /// <summary>
-    /// C74: asks GitHub whether a newer release exists. When one does, the
-    /// button turns into "Open release" and links to it — nothing is downloaded
-    /// or installed automatically.
+    /// Checks GitHub for a newer release or opens the unified update dialog
+    /// when a newer release is already known.
     /// </summary>
     private async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
     {
         var l = AppServices.Current.Localization;
-        if (_updateUrl is { } url)
+        if (AppUpdateService.LatestResult is { IsUpdateAvailable: true } existing)
         {
-            try { await Windows.System.Launcher.LaunchUriAsync(new Uri(url)); } catch { }
+            if (XamlRoot is not null)
+                await AppUpdateService.ShowUpdateDialogAsync(XamlRoot, existing);
+            ApplyCachedUpdateStatus(l);
             return;
         }
-        if (_checkingUpdate) return;
-        _checkingUpdate = true;
+        if (AppUpdateService.Checking) return;
         AboutUpdateButton.IsEnabled = false;
         AboutUpdateStatus.Text = l["updateChecking"];
         try
         {
-            var current = typeof(SettingsPage).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-            var result = await UpdateCheck.FetchAsync(UpdateHttpClient, current);
-            _lastUpdateResult = result;
-            if (result.Status != UpdateCheckStatus.Unknown)
-                await AppServices.Current.Cache.SetSettingAsync("settings.lastUpdateCheckAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
-            switch (result.Status)
+            var result = await AppUpdateService.CheckManuallyAsync();
+            ApplyCachedUpdateStatus(l);
+            if (result.IsUpdateAvailable && XamlRoot is not null)
             {
-                case UpdateCheckStatus.UpdateAvailable:
-                    _updateUrl = result.ReleaseUrl;
-                    AboutUpdateStatus.Text = string.Format(l["updateAvailable"], result.LatestVersion);
-                    AboutUpdateButton.Content = l["updateOpen"];
-                    break;
-                case UpdateCheckStatus.UpToDate:
-                    AboutUpdateStatus.Text = l["updateUpToDate"];
-                    break;
-                default:
-                    AboutUpdateStatus.Text = l["updateUnknown"];
-                    break;
+                await AppUpdateService.ShowUpdateDialogAsync(XamlRoot, result);
+                ApplyCachedUpdateStatus(l);
             }
         }
         finally
         {
-            _checkingUpdate = false;
             AboutUpdateButton.IsEnabled = true;
         }
     }
@@ -442,7 +496,7 @@ public sealed partial class SettingsPage : Page
     // switches or disconnects.
     private bool _buildingRoutes;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _routeInfoTimer;
-    private void SettingsPage_Unloaded(object sender,RoutedEventArgs e){AppServices.Current.Connection.RoutesChanged-=Connection_RoutesChanged;_routeInfoTimer?.Stop();}
+    private void SettingsPage_Unloaded(object sender,RoutedEventArgs e){AppServices.Current.Connection.RoutesChanged-=Connection_RoutesChanged;AppUpdateService.StateChanged-=AppUpdateService_StateChanged;if(_context?.Host is{} diagHost)diagHost.DiagnosticsChanged-=Host_DiagnosticsChanged;_routeInfoTimer?.Stop();}
     private void Connection_RoutesChanged(object? sender,EventArgs e){if(!DispatcherQueue.HasThreadAccess){DispatcherQueue.TryEnqueue(BuildRouteRows);return;}BuildRouteRows();}
     private static async Task ProbeRoutesQuietlyAsync(){try{await AppServices.Current.Connection.ProbeRoutesAsync();}catch{}}
     private void BuildRouteRows()
@@ -472,7 +526,7 @@ public sealed partial class SettingsPage : Page
                 };
                 var isInUse=string.Equals(route.BaseUrl,inUse,StringComparison.OrdinalIgnoreCase);
                 var text=new StackPanel{Spacing=1};
-                text.Children.Add(new TextBlock{Text=route.BaseUrl,TextTrimming=TextTrimming.CharacterEllipsis});
+                text.Children.Add(new TextBlock{Text=EndpointUrls.RouteTitle(route),TextTrimming=TextTrimming.CharacterEllipsis});
                 var caption=new TextBlock{Text=l[key]+suffix,FontSize=12};
                 // Unaccented captions inherit the radio's foreground, so disabled rows grey out.
                 if(accent&&Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush",out var brush)&&brush is Microsoft.UI.Xaml.Media.Brush accentBrush)caption.Foreground=accentBrush;
