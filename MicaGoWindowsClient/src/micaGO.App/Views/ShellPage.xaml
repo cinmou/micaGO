@@ -164,7 +164,6 @@
                       ItemContainerStyle="{StaticResource MicaGoChatListStyle}">
                 <ListView.Resources>
                     <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-                    <x:Boolean x:Key="ListViewItemSelectionCheckMarkVisualEnabled">False</x:Boolean>
                     <CornerRadius x:Key="ListViewItemCornerRadius">8</CornerRadius>
                 </ListView.Resources>
                 <ListView.ItemTemplate>
@@ -315,37 +314,37 @@
                 </ListView.Resources>
                     <ListViewItem Tag="general">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Glyph="&#xE713;" />
+                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconGeneralBrush}" Glyph="&#xE713;" />
                             <TextBlock x:Name="GeneralSettingsLabel" VerticalAlignment="Center" Text="General" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="appearance">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Glyph="&#xE771;" />
+                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconAppearanceBrush}" Glyph="&#xE771;" />
                             <TextBlock x:Name="AppearanceSettingsLabel" VerticalAlignment="Center" Text="Appearance" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="notifications">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Glyph="&#xEA8F;" />
+                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconNotificationsBrush}" Glyph="&#xEA8F;" />
                             <TextBlock x:Name="ContactSettingsLabel" VerticalAlignment="Center" Text="Notifications" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="data">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Glyph="&#xEDA2;" />
+                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconDataBrush}" Glyph="&#xEDA2;" />
                             <TextBlock x:Name="StorageSettingsLabel" VerticalAlignment="Center" Text="Data" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem x:Name="DeveloperSettingsItem" Tag="developer" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Glyph="&#xEBE8;" />
+                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconDeveloperBrush}" Glyph="&#xEBE8;" />
                             <TextBlock x:Name="DeveloperSettingsLabel" VerticalAlignment="Center" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="about">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Glyph="&#xE946;" />
+                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconAboutBrush}" Glyph="&#xE946;" />
                             <TextBlock x:Name="AboutSettingsLabel" VerticalAlignment="Center" Text="About" />
                             <Ellipse x:Name="AboutUpdateDot"
                                      Width="7"

@@ -138,6 +138,7 @@ public sealed class ShellViewModel : IAsyncDisposable
         {
             var remote = await _api.GetChatsAsync(cancellationToken);
             await _services.Cache.UpsertChatsAsync(remote, cancellationToken);
+            await PruneRemovedTestChatsAsync(remote, cancellationToken);
             ApplyChatSnapshot(await ApplyContactNamesAsync(remote, cancellationToken));
         }
         catch when (cached.Count > 0) { SyncStatus = "Offline cache"; }
@@ -664,6 +665,7 @@ public sealed class ShellViewModel : IAsyncDisposable
         {
             var remote = await _api.GetChatsAsync(cancellationToken);
             await _services.Cache.UpsertChatsAsync(remote, cancellationToken);
+            await PruneRemovedTestChatsAsync(remote, cancellationToken);
             ApplyChatSnapshot(await ApplyContactNamesAsync(remote, cancellationToken));
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -845,6 +847,13 @@ public sealed class ShellViewModel : IAsyncDisposable
         {
             var updated=_allChats.FirstOrDefault(chat=>chat.ListKey==selected.ListKey||MatchesRoute(chat,selected.Id));
             if(updated is not null)SelectedChat=updated;
+            else if(IsTestContactChat(selected))
+            {
+                SelectedChat=null;
+                _selectedRouteIds.Clear();
+                _rawMessages=[];
+                SyncMessages([]);
+            }
         }
         ApplyVisibleChats(false);
     }
@@ -970,9 +979,22 @@ public sealed class ShellViewModel : IAsyncDisposable
         if(difference.TotalMinutes<60){var minutes=Math.Max(1,(int)difference.TotalMinutes);return language=="zh-Hant"?$"{minutes} 分鐘前":language=="zh-Hans"?$"{minutes} 分钟前":$"{minutes}m";}
         var days=(now.Date-value.Date).Days;if(days<=0)return value.ToString("t");if(days==1)return language.StartsWith("zh",StringComparison.Ordinal)?"昨天":"Yesterday";if(days<7)return value.ToString("dddd");return value.ToString("d");
     }
+    private static readonly string[] TestContactChatIds =
+    [
+        "iMessage;-;test@micago.cinmou",
+        "iMessage;-;micago-test-group@micago.cinmou",
+    ];
+
+    private async Task PruneRemovedTestChatsAsync(IReadOnlyList<ChatSummary> remote, CancellationToken cancellationToken)
+    {
+        var remoteIds = remote.Select(chat => chat.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var removed = TestContactChatIds.Where(id => !remoteIds.Contains(id)).ToArray();
+        if (removed.Length > 0)
+            await _services.Cache.RemoveChatsAsync(removed, cancellationToken);
+    }
+
     private static bool IsTestContactChat(ChatSummary chat) =>
-        string.Equals(chat.Id, "iMessage;-;test@micago.cinmou", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(chat.Id, "iMessage;-;micago-test-group@micago.cinmou", StringComparison.OrdinalIgnoreCase)
+        TestContactChatIds.Any(id => string.Equals(chat.Id, id, StringComparison.OrdinalIgnoreCase))
         || (chat.Participants is { Count: > 0 } && chat.Participants.Any(p => string.Equals(p, "test@micago.cinmou", StringComparison.OrdinalIgnoreCase)));
 
     private static string? ResolveTestContactAvatarPath()

@@ -228,13 +228,13 @@ static void MergesReactionAndSystemRows()
 
 static void SegmentsOnlyFlagEmoji()
 {
-    var segments = FlagEmojiSemantics.Split("A🇮🇪🏳️‍🌈🏳️‍⚧️🏴‍☠️🏁💀😀Z");
+    var segments = FlagEmojiSemantics.Split("A🇮🇪🏴󠁧󠁢󠁥󠁮󠁧󠁿🇦🇦🏳️‍🌈🏴‍☠️🏁💀😀Z");
     Equal("1f1ee-1f1ea", segments.Single(item => item.Text == "🇮🇪").AssetKey!);
-    Equal("1f3f3-fe0f-200d-1f308", segments.Single(item => item.Text == "🏳️‍🌈").AssetKey!);
-    Equal("1f3f3-fe0f-200d-26a7-fe0f", segments.Single(item => item.Text == "🏳️‍⚧️").AssetKey!);
-    Equal("1f3f4-200d-2620-fe0f", segments.Single(item => item.Text == "🏴‍☠️").AssetKey!);
-    Equal("1f3c1", segments.Single(item => item.Text == "🏁").AssetKey!);
-    True(segments.Single(item => item.Text.Contains("💀😀", StringComparison.Ordinal)).AssetKey is null);
+    Equal("1f3f4-e0067-e0062-e0065-e006e-e0067-e007f", segments.Single(item => item.Text == "🏴󠁧󠁢󠁥󠁮󠁧󠁿").AssetKey!);
+    var plain = segments.Single(item => item.Text.Contains("🏳️‍🌈", StringComparison.Ordinal));
+    True(plain.AssetKey is null);
+    True(plain.Text.Contains("🇦🇦", StringComparison.Ordinal));
+    True(plain.Text.Contains("🏴‍☠️🏁💀😀", StringComparison.Ordinal));
 }
 
 static void SegmentsEmoji17Fallback()

@@ -2,8 +2,9 @@
 
 ## Twemoji graphics
 
-The Windows client includes selected flag and Unicode Emoji 17 SVG graphics
-from the community-maintained Twemoji 17.0.3 project. Copyright Twitter, Inc.
+The Windows client includes flag emoji artwork adapted as the bundled
+`FluentFlags.ttf` color font and Unicode Emoji 17 SVG graphics from the
+community-maintained Twemoji 17.0.3 project. Copyright Twitter, Inc.
 and other contributors.
 
 The graphics are licensed under the Creative Commons Attribution 4.0

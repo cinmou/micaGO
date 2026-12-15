@@ -81,13 +81,13 @@ public sealed partial class HiddenContactsPage : Page
 
     private void EnterSelectMode()
     {
-        _selectMode=true;HiddenContactsList.SelectionMode=ListViewSelectionMode.Multiple;HiddenContactsList.IsItemClickEnabled=false;
+        _selectMode=true;HiddenContactsList.ItemContainerStyle=(Style)Application.Current.Resources["MicaGoSelectedChatListStyle"];HiddenContactsList.SelectionMode=ListViewSelectionMode.Multiple;HiddenContactsList.IsItemClickEnabled=false;
         SelectButton.Visibility=Visibility.Collapsed;SelectAllButton.Visibility=Visibility.Visible;CancelSelectionButton.Visibility=Visibility.Visible;RestoreSelectedButton.Visibility=Visibility.Visible;
         SetRestoreButtonsVisibility(Visibility.Collapsed);UpdateSelectionAction();
     }
     private void ExitSelectMode()
     {
-        _selectMode=false;HiddenContactsList.SelectedItems.Clear();HiddenContactsList.SelectionMode=ListViewSelectionMode.None;HiddenContactsList.IsItemClickEnabled=true;
+        _selectMode=false;HiddenContactsList.SelectedItems.Clear();HiddenContactsList.SelectionMode=ListViewSelectionMode.None;HiddenContactsList.ItemContainerStyle=(Style)Application.Current.Resources["MicaGoChatListStyle"];HiddenContactsList.IsItemClickEnabled=true;
         SelectButton.Visibility=HiddenContactsList.Items.Count>0?Visibility.Visible:Visibility.Collapsed;SelectAllButton.Visibility=Visibility.Collapsed;CancelSelectionButton.Visibility=Visibility.Collapsed;RestoreSelectedButton.Visibility=Visibility.Collapsed;
         SetRestoreButtonsVisibility(Visibility.Visible);
     }

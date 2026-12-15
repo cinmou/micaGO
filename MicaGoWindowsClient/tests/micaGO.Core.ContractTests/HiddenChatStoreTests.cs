@@ -21,6 +21,18 @@ internal static class HiddenChatStoreTests
             await cache.SetSettingAsync("settings.language","zh-Hans");await SeedLegacyAsync(path,["route-c"]);await cache.ClearContentCacheAsync();
             True(await cache.GetSettingAsync("settings.language")=="zh-Hans","content cache clear removed preferences");
             True((await cache.GetHiddenChatGuidsAsync()).Contains("route-c"),"content cache clear removed hidden state");
+            var testChat = new ChatSummary("iMessage;-;test@micago.cinmou", "MicaGo Test", "hi", "now", 0, "MT", UpdatedAt: 10);
+            var realChat = new ChatSummary("iMessage;-;+15550001111", "Real", "hello", "now", 0, "R", UpdatedAt: 20);
+            await cache.UpsertChatsAsync([testChat, realChat]);
+            await cache.UpsertMessagesAsync([
+                new Message("test-msg-1", testChat.Id, "hi", "now", false, MessageDeliveryState.Read, DateCreated: 10),
+                new Message("real-msg-1", realChat.Id, "hello", "now", false, MessageDeliveryState.Read, DateCreated: 20),
+            ]);
+            await cache.RemoveChatsAsync([testChat.Id]);
+            var remainingChats = await cache.GetChatsAsync();
+            True(remainingChats.Count == 1 && remainingChats[0].Id == realChat.Id, "RemoveChatsAsync did not remove the test chat");
+            True((await cache.GetMessagesAsync(testChat.Id)).Count == 0, "RemoveChatsAsync left test chat messages behind");
+            True((await cache.GetMessagesAsync(realChat.Id)).Count == 1, "RemoveChatsAsync removed unrelated chat messages");
         }
         finally
         {

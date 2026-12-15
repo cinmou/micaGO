@@ -116,6 +116,33 @@ public sealed class LocalCacheStore : IDisposable
         finally { _gate.Release(); }
     }
 
+    public async Task RemoveChatsAsync(IEnumerable<string> chatIds, CancellationToken cancellationToken = default)
+    {
+        var distinct = chatIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (distinct.Length == 0) return;
+        await EnsureInitializedAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = new SqliteConnection(_connectionString); await db.OpenAsync(cancellationToken);
+            await using var transaction = db.BeginTransaction();
+            foreach (var id in distinct)
+            {
+                await using var cmd = db.CreateCommand(); cmd.Transaction = transaction;
+                cmd.CommandText = """
+                    DELETE FROM chats WHERE guid=$id;
+                    DELETE FROM messages WHERE chat_guid=$id;
+                    DELETE FROM pending_sends WHERE chat_guid=$id;
+                    DELETE FROM send_confirmations WHERE chat_guid=$id;
+                    """;
+                cmd.Parameters.AddWithValue("$id", id);
+                await cmd.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
+
     public async Task UpsertMessagesAsync(IEnumerable<Message> messages, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);

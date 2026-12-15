@@ -454,6 +454,7 @@ public sealed partial class ShellPage : Page
         SidebarSelectionBar.Visibility = Visibility.Visible;
         ChatSelectionIndicator.Visibility = Visibility.Collapsed;
         ChatList.IsItemClickEnabled = false;
+        ChatList.ItemContainerStyle = (Style)Application.Current.Resources["MicaGoSelectedChatListStyle"];
         ChatList.SelectionMode = ListViewSelectionMode.Multiple;
         ChatList.SelectedItems.Clear();
         if (initial is not null) ChatList.SelectedItems.Add(initial);
@@ -466,6 +467,7 @@ public sealed partial class ShellPage : Page
         _chatSelectMode = false;
         ChatList.SelectedItems.Clear();
         ChatList.SelectionMode = ListViewSelectionMode.Single;
+        ChatList.ItemContainerStyle = (Style)Application.Current.Resources["MicaGoChatListStyle"];
         ChatList.IsItemClickEnabled = true;
         SidebarSelectionBar.Visibility = Visibility.Collapsed;
         SidebarSearchBar.Visibility = Visibility.Visible;
@@ -1270,7 +1272,20 @@ public sealed partial class ShellPage : Page
     /// <summary>Re-fetches the chat list (used after toggling the offline test contact).</summary>
     public async Task RefreshChatListAsync()
     {
-        if (_viewModel is not null) await _viewModel.ReloadChatsAsync();
+        if (_viewModel is null) return;
+        var selectedBefore = _viewModel.SelectedChat;
+        await _viewModel.ReloadChatsAsync();
+        if (selectedBefore is not null && _viewModel.SelectedChat is null)
+        {
+            ChatList.SelectedItem = null;
+            var l = AppServices.Current.Localization;
+            ThreadTitle.Text = l["selectConversation"];
+            ThreadSubtitle.Text = string.Empty;
+            ThreadAvatar.DisplayName = string.Empty;
+            ThreadAvatar.ProfilePicture = null;
+            EmptyState.Visibility = Visibility.Visible;
+            UpdateComposerActions();
+        }
     }
 
     public IReadOnlyList<ChatSummary> GetContactRoutes(ChatSummary chat)=>_viewModel?.GetContactRoutes(chat)??[];

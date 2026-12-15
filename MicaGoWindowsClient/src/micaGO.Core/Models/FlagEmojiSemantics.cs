@@ -82,25 +82,62 @@ public static class FlagEmojiSemantics
         return count == 1;
     }
 
+    // The 259 regional-indicator flag pairs supported by the bundled FluentFlags.ttf
+    // color font (Unicode Emoji 18.0). Unassigned RI pairs stay on the platform font
+    // so they never collapse to the zero-width GSUB base glyphs in FluentFlags.ttf.
+    private static readonly HashSet<string> SupportedRegionCodes = new(StringComparer.Ordinal)
+    {
+        "AC","AD","AE","AF","AG","AI","AL","AM","AO","AQ","AR","AS","AT","AU","AW","AX","AZ",
+        "BA","BB","BD","BE","BF","BG","BH","BI","BJ","BL","BM","BN","BO","BQ","BR","BS","BT","BV","BW","BY","BZ",
+        "CA","CC","CD","CF","CG","CH","CI","CK","CL","CM","CN","CO","CP","CQ","CR","CU","CV","CW","CX","CY","CZ",
+        "DE","DG","DJ","DK","DM","DO","DZ",
+        "EA","EC","EE","EG","EH","ER","ES","ET","EU",
+        "FI","FJ","FK","FM","FO","FR",
+        "GA","GB","GD","GE","GF","GG","GH","GI","GL","GM","GN","GP","GQ","GR","GS","GT","GU","GW","GY",
+        "HK","HM","HN","HR","HT","HU",
+        "IC","ID","IE","IL","IM","IN","IO","IQ","IR","IS","IT",
+        "JE","JM","JO","JP",
+        "KE","KG","KH","KI","KM","KN","KP","KR","KW","KY","KZ",
+        "LA","LB","LC","LI","LK","LR","LS","LT","LU","LV","LY",
+        "MA","MC","MD","ME","MF","MG","MH","MK","ML","MM","MN","MO","MP","MQ","MR","MS","MT","MU","MV","MW","MX","MY","MZ",
+        "NA","NC","NE","NF","NG","NI","NL","NO","NP","NR","NU","NZ",
+        "OM",
+        "PA","PE","PF","PG","PH","PK","PL","PM","PN","PR","PS","PT","PW","PY",
+        "QA",
+        "RE","RO","RS","RU","RW",
+        "SA","SB","SC","SD","SE","SG","SH","SI","SJ","SK","SL","SM","SN","SO","SR","SS","ST","SV","SX","SY","SZ",
+        "TA","TC","TD","TF","TG","TH","TJ","TK","TL","TM","TN","TO","TR","TT","TV","TW","TZ",
+        "UA","UG","UM","UN","US","UY","UZ",
+        "VA","VC","VE","VG","VI","VN","VU",
+        "WF","WS",
+        "XK",
+        "YE","YT",
+        "ZA","ZM","ZW",
+    };
+
     public static string? AssetKey(string element)
     {
         var runes = element.EnumerateRunes().Select(rune => rune.Value).ToArray();
         if (runes.Length == 2 && runes.All(value => value is >= 0x1F1E6 and <= 0x1F1FF))
-            return Key(runes);
+        {
+            var code = string.Create(2, runes, static (span, r) =>
+            {
+                span[0] = (char)('A' + (r[0] - 0x1F1E6));
+                span[1] = (char)('A' + (r[1] - 0x1F1E6));
+            });
+            return SupportedRegionCodes.Contains(code) ? Key(runes) : null;
+        }
 
+        // Subdivision tag sequences supported by FluentFlags.ttf (England, Scotland, Wales).
+        // Non-country flags (🏳️‍🌈, 🏳️‍⚧️, 🏴‍☠️, 🏁, 🚩, 🎌, 🏳️, 🏴) already render natively in
+        // Windows Segoe UI Emoji and must stay on the platform font.
         var withoutVariation = runes.Where(value => value != 0xFE0F).ToArray();
         var normalized = Key(withoutVariation);
         return normalized switch
         {
-            "1f38c" => "1f38c", // crossed flags
-            "1f3c1" => "1f3c1", // chequered flag
-            "1f3f3" => "1f3f3", // white flag
-            "1f3f4" => "1f3f4", // black flag
-            "1f6a9" => "1f6a9", // triangular flag
-            "1f3f3-200d-1f308" => "1f3f3-fe0f-200d-1f308", // rainbow
-            "1f3f3-200d-26a7" => "1f3f3-fe0f-200d-26a7-fe0f", // transgender
-            "1f3f4-200d-2620" => "1f3f4-200d-2620-fe0f", // pirate / skull flag
-            _ when IsSubdivisionFlag(withoutVariation) => Key(withoutVariation),
+            "1f3f4-e0067-e0062-e0065-e006e-e0067-e007f" => normalized, // England
+            "1f3f4-e0067-e0062-e0073-e0063-e0074-e007f" => normalized, // Scotland
+            "1f3f4-e0067-e0062-e0077-e006c-e0073-e007f" => normalized, // Wales
             _ => null,
         };
     }
@@ -115,10 +152,6 @@ public static class FlagEmojiSemantics
         var isNewBunnyPair = runes.Contains(0x1F430) && runes.Count(value => value is >= 0x1F3FB and <= 0x1F3FF) >= 2;
         return containsNewCharacter || isExpandedPair || isNewBunnyPair ? Key(runes) : null;
     }
-
-    private static bool IsSubdivisionFlag(int[] runes) =>
-        runes.Length >= 4 && runes[0] == 0x1F3F4 && runes[^1] == 0xE007F &&
-        runes[1..^1].All(value => value is >= 0xE0020 and <= 0xE007E);
 
     private static string Key(IEnumerable<int> runes) =>
         string.Join('-', runes.Select(value => value.ToString("x", CultureInfo.InvariantCulture)));

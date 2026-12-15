@@ -72,8 +72,8 @@ if (-not (Test-Path -LiteralPath $notificationRuntime)) {
     throw "Windows app-notification runtime resource is missing from the release stage."
 }
 
-$flagCount = (Get-ChildItem (Join-Path $stage "Assets\TwemojiFlags") -Filter "*.svg" -File).Count
-if ($flagCount -ne 266) { throw "Expected 266 Twemoji flag SVG assets, found $flagCount." }
+$flagFont = Join-Path $stage "Assets\Fonts\FluentFlags.ttf"
+if (-not (Test-Path -LiteralPath $flagFont)) { throw "FluentFlags.ttf font asset is missing from the release stage." }
 $emoji17Count = (Get-ChildItem (Join-Path $stage "Assets\TwemojiEmoji17") -Filter "*.svg" -File).Count
 if ($emoji17Count -ne 163) { throw "Expected 163 Twemoji Emoji 17 SVG assets, found $emoji17Count." }
 

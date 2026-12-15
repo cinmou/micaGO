@@ -33,6 +33,13 @@
             <SolidColorBrush x:Key="MicaGoChatCardBrush" Color="#B3FFFFFF" />
             <!-- Flutter _ChatBackground: white 30% over the picked image. -->
             <SolidColorBrush x:Key="MicaGoChatBackgroundScrimBrush" Color="#4DFFFFFF" />
+            <!-- Windows 11 Settings Fluent 2 category icon colors (Light). -->
+            <SolidColorBrush x:Key="MicaGoNavIconGeneralBrush" Color="#0067C0" />
+            <SolidColorBrush x:Key="MicaGoNavIconAppearanceBrush" Color="#744DA9" />
+            <SolidColorBrush x:Key="MicaGoNavIconNotificationsBrush" Color="#CA5010" />
+            <SolidColorBrush x:Key="MicaGoNavIconDataBrush" Color="#008272" />
+            <SolidColorBrush x:Key="MicaGoNavIconDeveloperBrush" Color="#B4009E" />
+            <SolidColorBrush x:Key="MicaGoNavIconAboutBrush" Color="#107C10" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
             <SolidColorBrush x:Key="MicaGoMessageSelectedBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.18" />
@@ -58,6 +65,13 @@
             <SolidColorBrush x:Key="MicaGoChatCardBrush" Color="#0DFFFFFF" />
             <!-- Flutter _ChatBackground: black 38% over the picked image. -->
             <SolidColorBrush x:Key="MicaGoChatBackgroundScrimBrush" Color="#61000000" />
+            <!-- Windows 11 Settings Fluent 2 category icon colors (Dark). -->
+            <SolidColorBrush x:Key="MicaGoNavIconGeneralBrush" Color="#60CDFF" />
+            <SolidColorBrush x:Key="MicaGoNavIconAppearanceBrush" Color="#C299FF" />
+            <SolidColorBrush x:Key="MicaGoNavIconNotificationsBrush" Color="#FFB900" />
+            <SolidColorBrush x:Key="MicaGoNavIconDataBrush" Color="#4CC2B0" />
+            <SolidColorBrush x:Key="MicaGoNavIconDeveloperBrush" Color="#F08AE8" />
+            <SolidColorBrush x:Key="MicaGoNavIconAboutBrush" Color="#6CCB5F" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="MicaGoMessageSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -79,6 +93,12 @@
             <SolidColorBrush x:Key="MicaGoChatChipBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="MicaGoChatCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="MicaGoChatBackgroundScrimBrush" Color="#00000000" />
+            <SolidColorBrush x:Key="MicaGoNavIconGeneralBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="MicaGoNavIconAppearanceBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="MicaGoNavIconNotificationsBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="MicaGoNavIconDataBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="MicaGoNavIconDeveloperBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="MicaGoNavIconAboutBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
@@ -153,12 +173,28 @@
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource MicaGoCardCornerRadius}" />
-        <Setter Property="Padding" Value="16,12" />
-        <Setter Property="MinHeight" Value="64" />
+        <Setter Property="Padding" Value="16,14" />
+        <Setter Property="MinHeight" Value="68" />
+    </Style>
+
+    <Style x:Key="MicaGoSettingsActionCardStyle" TargetType="Button">
+        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource MicaGoCardCornerRadius}" />
+        <Setter Property="Padding" Value="16,14" />
+        <Setter Property="MinHeight" Value="68" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="MicaGoSettingsPageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
+        <Setter Property="Margin" Value="1,4,0,16" />
     </Style>
 
     <Style x:Key="MicaGoSettingsHeaderStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
-        <Setter Property="Margin" Value="1,16,0,4" />
+        <Setter Property="Margin" Value="1,28,0,6" />
     </Style>
 
     <!-- Circular subtle icon button inside the composer pill (Flutter parity). -->
@@ -192,6 +228,12 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
+    </Style>
+    <!-- Reserve leading padding for the native inline multi-select checkbox
+         so it does not overlap the contact avatar. -->
+    <Style x:Key="MicaGoSelectedChatListStyle" TargetType="ListViewItem"
+           BasedOn="{StaticResource MicaGoChatListStyle}">
+        <Setter Property="Padding" Value="16,0,0,0" />
     </Style>
 
     <Style x:Key="MicaGoMessageListStyle" TargetType="ListViewItem">

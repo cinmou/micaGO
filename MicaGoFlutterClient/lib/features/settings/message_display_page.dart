@@ -43,6 +43,7 @@ class MessageDisplayPage extends StatelessWidget {
               const Divider(height: 1),
               MicaGlassSwitchTile(
                 title: Text(strings.t('display.mergeSystem')),
+                subtitle: Text(strings.t('display.mergeSystemBody')),
                 value: p.mergeConsecutiveSystem,
                 onChanged: (v) => set(p.copyWith(mergeConsecutiveSystem: v)),
               ),

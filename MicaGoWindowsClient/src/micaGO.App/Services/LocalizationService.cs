@@ -61,8 +61,8 @@ public sealed class LocalizationService
         values["connTimeout"] = traditional ? "檢查已儲存的連線逾時，請貼上配對 JSON 繼續。" : chinese ? "检查已保存的连接超时，请粘贴配对 JSON 继续。" : "Checking the saved connection took too long. Paste a pairing JSON to continue.";
         values["connTesting"] = traditional ? "正在測試線路…" : chinese ? "正在测试线路…" : "Testing routes…";
         values["connRestoreFailed"] = traditional ? "無法還原已儲存的連線：{0}" : chinese ? "无法恢复已保存的连接：{0}" : "The saved connection could not be restored: {0}";
-        values["twemojiFlags"] = traditional ? "使用 Twemoji 顯示旗幟" : chinese ? "使用 Twemoji 显示旗帜" : "Use Twemoji for flags";
-        values["twemojiFlagsDescription"] = traditional ? "用 Twemoji 圖片顯示旗幟。Windows 缺少 Emoji 17 字形，這部分一律使用內建圖片。" : chinese ? "用 Twemoji 图片显示旗帜。Windows 缺少 Emoji 17 字形，这部分始终使用内置图片。" : "Shows flags as Twemoji images. Emoji 17 always uses built-in images because Windows lacks them.";
+        values["twemojiFlags"] = traditional ? "使用內建旗幟字體" : chinese ? "使用内置旗帜字体" : "Use bundled flag font";
+        values["twemojiFlagsDescription"] = traditional ? "圖形來自 Twemoji 17.0.3（Twitter, Inc. 及貢獻者，CC-BY 4.0）" : chinese ? "图形来自 Twemoji 17.0.3（Twitter, Inc. 及贡献者，CC-BY 4.0）" : "Graphics by Twemoji 17.0.3 (Twitter, Inc. and contributors, CC-BY 4.0)";
         values["thirdPartyNotices"] = traditional ? "第三方聲明" : chinese ? "第三方声明" : "Third-party notices";
         values["licenseReadFailed"] = traditional ? "無法讀取隨附的許可文件。請重新安裝 micaGO。" : chinese ? "无法读取随附的许可文件，请重新安装 micaGO。" : "The bundled license document could not be read. Please reinstall micaGO.";
         values["select"] = traditional ? "選取" : chinese ? "选择" : "Select";
@@ -262,7 +262,8 @@ public sealed class LocalizationService
         values["messageDisplay"] = traditional ? "訊息顯示" : chinese ? "消息显示" : "Message display";
         values["hideUnsupported"] = traditional ? "隱藏不支援的空白項目" : chinese ? "隐藏不支持的空白项目" : "Hide unsupported empty items";
         values["hideUnsupportedBody"] = traditional ? "隱藏沒有文字或附件的空系統記錄。" : chinese ? "隐藏没有正文或附件的空系统记录。" : "Hide blank system rows that have no text or attachments.";
-        values["mergeSystem"] = traditional ? "合併連續系統提示" : chinese ? "合并连续系统提示" : "Merge consecutive system notices";
+        values["mergeSystem"] = traditional ? "合併連續系統通知" : chinese ? "合并连续系统通知" : "Merge consecutive system notices";
+        values["mergeSystemBody"] = traditional ? "將群組成員進出、更改群組名稱等連續出現的系統通知合併顯示，避免洗版。" : chinese ? "将群成员进出、改群名等连续出现的系统通知合并显示，避免刷屏。" : "Combine back-to-back system notices (such as people joining, leaving, or renaming a group) to reduce clutter.";
         values["mergeTapbacks"] = traditional ? "將回應合併到原訊息氣泡" : chinese ? "将回应合并到原消息气泡" : "Attach tapbacks to messages";
         values["mergeTapbacksBody"] = traditional ? "關閉後，愛心與按讚回應會獨立顯示。" : chinese ? "关闭后，爱心和点赞回应会单独显示。" : "When off, reactions are shown as separate rows.";
         values["effectHints"] = traditional ? "顯示訊息特效提示" : chinese ? "显示消息特效提示" : "Show message effect hints";
@@ -277,6 +278,9 @@ public sealed class LocalizationService
         values["logCopied"] = traditional ? "已複製診斷日誌" : chinese ? "已复制诊断日志" : "Diagnostics log copied";
         values["syncDone"] = traditional ? "已完成增量同步" : chinese ? "已完成增量同步" : "Delta sync finished";
         values["reconnected"] = traditional ? "已觸發重新連線" : chinese ? "已触发重新连接" : "Reconnect triggered";
+        values["appBehavior"] = traditional ? "應用程式行為" : chinese ? "应用行为" : "App behavior";
+        values["toggleOn"] = traditional ? "開啟" : chinese ? "开" : "On";
+        values["toggleOff"] = traditional ? "關閉" : chinese ? "关" : "Off";
         return values;
     }
 
