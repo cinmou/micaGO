@@ -87,6 +87,7 @@ public sealed class LocalizationService
         values["emoji"] = traditional ? "表情符號" : chinese ? "表情符号" : "Emoji";
         values["jumpToBottom"] = traditional ? "跳到最新訊息" : chinese ? "跳到最新消息" : "Jump to latest";
         values["testing"] = traditional ? "測試" : chinese ? "测试" : "Testing";
+        values["developerMode"] = traditional ? "開發者模式" : chinese ? "开发者模式" : "Developer mode";
         values["testContact"] = traditional ? "離線測試聯絡人" : chinese ? "离线测试联系人" : "Offline test contact";
         values["testContactHint"] = traditional ? "在伺服器上新增一個測試聊天，傳到這裡的訊息不會離開 Mac。" : chinese ? "在服务器上添加一个测试聊天，发到这里的消息不会离开 Mac。" : "Adds a test chat on the server. Messages sent there never leave the Mac.";
         values["backupRestore"] = traditional ? "備份與還原" : chinese ? "备份与恢复" : "Backup & restore";
@@ -167,6 +168,9 @@ public sealed class LocalizationService
         values["forwardIncomplete"] = traditional ? "已停止轉寄。請在目標聊天查看傳送狀態；傳送失敗的訊息可手動重試。" : chinese ? "已停止转发。请在目标聊天查看发送状态；发送失败的消息可手动重试。" : "Forwarding stopped. Check the destination chat; failed messages can be retried manually.";
         values["close"] = traditional ? "關閉" : chinese ? "关闭" : "Close";
         values["saveAs"] = traditional ? "另存新檔" : chinese ? "另存为" : "Save as";
+        values["viewerMore"] = traditional ? "更多選項" : chinese ? "更多选项" : "More options";
+        values["viewerZoom"] = traditional ? "縮放" : chinese ? "缩放" : "Zoom";
+        values["viewerFit"] = traditional ? "符合視窗大小" : chinese ? "适应窗口" : "Fit to window";
         values["openWith"] = traditional ? "開啟方式" : chinese ? "打开方式" : "Open with";
         values["themeSystem"] = traditional ? "跟隨系統" : chinese ? "跟随系统" : "System";
         values["themeLight"] = traditional ? "淺色" : chinese ? "浅色" : "Light";

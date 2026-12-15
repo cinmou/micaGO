@@ -237,7 +237,7 @@ public sealed partial class ShellPage : Page
         }
         EmptyStateText.Text=l["chooseConversation"];
         SettingsSidebarTitle.Text=l["settings"]; GeneralSettingsLabel.Text=l["general"]; AppearanceSettingsLabel.Text=l["appearance"];
-        ContactSettingsLabel.Text=l["notifications"]; StorageSettingsLabel.Text=l["data"]; AboutSettingsLabel.Text=l["about"];
+        ContactSettingsLabel.Text=l["notifications"]; StorageSettingsLabel.Text=l["data"]; AboutSettingsLabel.Text=l["about"]; DeveloperSettingsLabel.Text=l["developer"];
         ToolTipService.SetToolTip(AttachButton,l["attach"]); ToolTipService.SetToolTip(SendButton,l["send"]);
         ToolTipService.SetToolTip(EmojiButton,l["emoji"]);
         ToolTipService.SetToolTip(SidebarSettingsButton,l["settings"]);
@@ -869,6 +869,13 @@ public sealed partial class ShellPage : Page
     }
 
     private void SettingsBackButton_Click(object sender, RoutedEventArgs e) => ExitDetailMode();
+
+    internal void SetDeveloperModeVisible(bool enabled)
+    {
+        if (!enabled && SettingsNavigationList.SelectedItem == DeveloperSettingsItem)
+            SettingsNavigationList.SelectedIndex = 0;
+        DeveloperSettingsItem.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void SettingsNavigationList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

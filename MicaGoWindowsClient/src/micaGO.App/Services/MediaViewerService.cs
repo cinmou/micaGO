@@ -1,7 +1,9 @@
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MicaGo.Core.Models;
 using Windows.ApplicationModel.DataTransfer;
@@ -59,67 +61,100 @@ public static class MediaViewerService
 
         var index = Math.Max(0, media.FindIndex(item => string.Equals(item.Id, selected.Id, StringComparison.OrdinalIgnoreCase)));
         var l = AppServices.Current.Localization;
-        var rootWidth = Math.Clamp(root.Size.Width * 0.78, 560, 1080);
-        var rootHeight = Math.Clamp(root.Size.Height * 0.72, 420, 740);
-
-        var viewerSurface = new Grid
-        {
-            Width = rootWidth,
-            Height = rootHeight - 52,
-        };
-
-        var statusBadge = new TextBlock
-        {
-            VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 12,
-            Opacity = 0.85,
-            Visibility = Visibility.Collapsed,
-        };
-        var copyButton = new Button
-        {
-            Content = l["copyImage"],
-            Visibility = Visibility.Collapsed,
-        };
-        var saveButton = new Button
-        {
-            Content = l["saveAs"],
-        };
-        var openWithButton = new Button
-        {
-            Content = l["openWith"],
-        };
-
-        var toolbar = new Grid
-        {
-            Margin = new Thickness(0, 0, 0, 8),
-            ColumnSpacing = 8,
-        };
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.Children.Add(statusBadge);
-        var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        actionsPanel.Children.Add(copyButton);
-        actionsPanel.Children.Add(saveButton);
-        actionsPanel.Children.Add(openWithButton);
-        Grid.SetColumn(actionsPanel, 1);
-        toolbar.Children.Add(actionsPanel);
-
         var outer = new Grid();
+        if (root.Content is FrameworkElement ownerContent)
+            outer.RequestedTheme = ownerContent.ActualTheme;
+        l.ApplyTypography(outer);
+        outer.RowDefinitions.Add(new RowDefinition());
         outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        outer.Children.Add(toolbar);
-        Grid.SetRow(viewerSurface, 1);
-        outer.Children.Add(viewerSurface);
+        var canvas = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        var viewerSurface = new Grid();
+        canvas.Children.Add(viewerSurface);
+        outer.Children.Add(canvas);
 
-        var dialog = new ContentDialog
+        Button IconButton(Symbol symbol, string label)
         {
-            XamlRoot = root,
-            Title = selected.FileName,
-            Content = outer,
-            CloseButtonText = l["close"],
+            var button = new Button
+            {
+                Content = new SymbolIcon(symbol),
+                Width = 40, Height = 40, Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(20),
+            };
+            ToolTipService.SetToolTip(button, label);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+            return button;
+        }
+
+        var copyButton = new MenuFlyoutItem { Text = l["copyImage"], Icon = new SymbolIcon(Symbol.Copy) };
+        var saveButton = new MenuFlyoutItem { Text = l["saveAs"], Icon = new SymbolIcon(Symbol.Save) };
+        var openWithButton = new MenuFlyoutItem { Text = l["openWith"], Icon = new SymbolIcon(Symbol.OpenFile) };
+        var menu = new MenuFlyout();
+        menu.Items.Add(copyButton);
+        menu.Items.Add(saveButton);
+        menu.Items.Add(openWithButton);
+        var more = IconButton(Symbol.More, l["viewerMore"]);
+        more.Flyout = menu;
+        more.HorizontalAlignment = HorizontalAlignment.Right;
+        more.VerticalAlignment = VerticalAlignment.Top;
+        more.Margin = new Thickness(12);
+        canvas.Children.Add(more);
+
+        var footer = new Grid { Padding = new Thickness(16, 4, 12, 4), ColumnSpacing = 12 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition());
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var position = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        var statusBadge = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(statusBadge, 1);
+        footer.Children.Add(position);
+        footer.Children.Add(statusBadge);
+        Grid.SetRow(footer, 1);
+        outer.Children.Add(footer);
+
+        var zoomTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var zoom = new Slider { Minimum = 1, Maximum = 6, StepFrequency = 0.1, Width = 152, VerticalAlignment = VerticalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(zoom, l["viewerZoom"]);
+        var fit = IconButton(Symbol.FullScreen, l["viewerFit"]);
+        zoomTools.Children.Add(zoom);
+        zoomTools.Children.Add(fit);
+        Grid.SetColumn(zoomTools, 2);
+        footer.Children.Add(zoomTools);
+        footer.SizeChanged += (_, args) => zoom.Width = Math.Clamp(args.NewSize.Width - 184, 48, 152);
+
+        var image = new Image { Stretch = Stretch.Uniform };
+        var scroll = new ScrollView
+        {
+            Content = image, MinZoomFactor = 1, MaxZoomFactor = 6,
+            ZoomMode = ScrollingZoomMode.Enabled,
+            ContentOrientation = ScrollingContentOrientation.Both,
         };
-        dialog.Resources["ContentDialogMaxWidth"] = 1200.0;
-        dialog.Resources["ContentDialogMaxHeight"] = 900.0;
+        scroll.SizeChanged += (_, args) =>
+        {
+            image.Width = args.NewSize.Width;
+            image.Height = args.NewSize.Height;
+        };
+        var instant = new ScrollingZoomOptions(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore);
+        bool syncingZoom = false;
+        scroll.ViewChanged += (_, _) =>
+        {
+            syncingZoom = true;
+            zoom.Value = scroll.ZoomFactor;
+            syncingZoom = false;
+        };
+        zoom.ValueChanged += (_, args) =>
+        {
+            if (!syncingZoom) scroll.ZoomTo((float)args.NewValue, null, instant);
+        };
+        fit.Click += (_, _) => scroll.ZoomTo(1, null, instant);
+
+        var window = new Window
+        {
+            Content = outer,
+            SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base },
+        };
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "micaGO.ico");
+        if (File.Exists(iconPath)) window.AppWindow.SetIcon(iconPath);
+        var closedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         MediaPlayer? activePlayer = null;
         var closed = false;
@@ -127,9 +162,7 @@ public static class MediaViewerService
 
         void Reject(object? sender, EventArgs args) => viewerSurface.DispatcherQueue.TryEnqueue(() =>
         {
-            closed = true; renderEpoch++;
-            activePlayer?.Dispose(); activePlayer = null;
-            viewerSurface.Children.Clear(); dialog.Hide();
+            if (!closed) window.Close();
         });
         AppServices.Current.Connection.CredentialRejected += Reject;
 
@@ -158,7 +191,7 @@ public static class MediaViewerService
         copyButton.Click += async (_, _) => await CopyCurrentImageAsync();
         saveButton.Click += async (_, _) =>
         {
-            try { await SaveAsAsync(media[index]); }
+            try { await SaveAsAsync(window, media[index]); }
             catch { }
         };
         openWithButton.Click += async (_, _) =>
@@ -171,7 +204,7 @@ public static class MediaViewerService
                     AppServices.Current.Connection.Api!, current.Id, current.FileName);
                 var file = await StorageFile.GetFileFromPathAsync(path);
                 EnsureAccess();
-                await Launcher.LaunchFileAsync(file);
+                await Launcher.LaunchFileAsync(file, new LauncherOptions { DisplayApplicationPicker = true });
             }
             catch { }
         };
@@ -182,12 +215,13 @@ public static class MediaViewerService
             var epoch = ++renderEpoch;
             activePlayer?.Dispose(); activePlayer = null;
             viewerSurface.Children.Clear();
+            image.Source = null;
+            zoomTools.Visibility = Visibility.Collapsed;
             statusBadge.Visibility = Visibility.Collapsed;
             var current = media[index];
             copyButton.Visibility = current.IsImage ? Visibility.Visible : Visibility.Collapsed;
-            dialog.Title = media.Count > 1
-                ? $"{current.FileName} · {index + 1} / {media.Count}"
-                : current.FileName;
+            window.Title = current.FileName;
+            position.Text = media.Count > 1 ? $"{index + 1} / {media.Count}" : string.Empty;
             var api = AppServices.Current.Connection.Api!;
             var path = AppServices.Current.Media.TryGetPath(current.Id)
                 ?? await AppServices.Current.Media.GetAsync(api, current.Id);
@@ -199,19 +233,10 @@ public static class MediaViewerService
                 using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read);
                 var bitmap = new BitmapImage(); await bitmap.SetSourceAsync(stream);
                 EnsureAccess(); if (closed || epoch != renderEpoch) return;
-                viewerSurface.Children.Add(new ScrollViewer
-                {
-                    MinZoomFactor = 1,
-                    MaxZoomFactor = 6,
-                    ZoomMode = ZoomMode.Enabled,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    Content = new Image
-                    {
-                        Source = bitmap,
-                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
-                    },
-                });
+                image.Source = bitmap;
+                viewerSurface.Children.Add(scroll);
+                zoomTools.Visibility = Visibility.Visible;
+                scroll.ZoomTo(1, null, instant);
             }
             else
             {
@@ -236,31 +261,6 @@ public static class MediaViewerService
                     catch { }
                 };
             }
-            if (media.Count > 1)
-            {
-                var previous = new Button
-                {
-                    Content = "‹",
-                    FontSize = 28,
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(8, 0, 0, 0),
-                };
-                ToolTipService.SetToolTip(previous, l["previous"]);
-                var next = new Button
-                {
-                    Content = "›",
-                    FontSize = 28,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 8, 0),
-                };
-                ToolTipService.SetToolTip(next, l["next"]);
-                previous.Click += async (_, _) => await MoveAsync(-1);
-                next.Click += async (_, _) => await MoveAsync(1);
-                viewerSurface.Children.Add(previous);
-                viewerSurface.Children.Add(next);
-            }
         }
 
         async Task MoveAsync(int offset)
@@ -274,9 +274,33 @@ public static class MediaViewerService
             catch { }
         }
 
-        dialog.PreviewKeyDown += async (_, args) =>
+        if (media.Count > 1)
         {
-            if (args.Key == VirtualKey.Left && media.Count > 1)
+            var previous = IconButton(Symbol.Back, l["previous"]);
+            var next = IconButton(Symbol.Forward, l["next"]);
+            previous.HorizontalAlignment = HorizontalAlignment.Left;
+            next.HorizontalAlignment = HorizontalAlignment.Right;
+            foreach (var button in new[] { previous, next })
+            {
+                button.VerticalAlignment = VerticalAlignment.Center;
+                button.Margin = new Thickness(12);
+                button.Visibility = Visibility.Collapsed;
+                canvas.Children.Add(button);
+            }
+            canvas.PointerEntered += (_, _) => previous.Visibility = next.Visibility = Visibility.Visible;
+            canvas.PointerExited += (_, _) => previous.Visibility = next.Visibility = Visibility.Collapsed;
+            previous.Click += async (_, _) => await MoveAsync(-1);
+            next.Click += async (_, _) => await MoveAsync(1);
+        }
+        outer.PreviewKeyDown += async (_, args) =>
+        {
+            if (args.Key == VirtualKey.Escape)
+            {
+                args.Handled = true;
+                window.Close();
+            }
+            else if (zoom.FocusState != FocusState.Unfocused && args.Key is VirtualKey.Left or VirtualKey.Right) return;
+            else if (args.Key == VirtualKey.Left && media.Count > 1)
             {
                 args.Handled = true;
                 await MoveAsync(-1);
@@ -295,25 +319,36 @@ public static class MediaViewerService
             }
         };
 
+        window.Closed += (_, _) =>
+        {
+            closed = true;
+            renderEpoch++;
+            AppServices.Current.Connection.CredentialRejected -= Reject;
+            activePlayer?.Dispose();
+            viewerSurface.Children.Clear();
+            closedSignal.TrySetResult();
+        };
         try
         {
-            await RenderAsync(); EnsureAccess(); if (closed) return;
-            await dialog.ShowAsync();
+            var render = RenderAsync();
+            window.Activate();
+            await render;
+            await closedSignal.Task;
         }
-        finally
+        catch
         {
-            closed = true; renderEpoch++;
-            AppServices.Current.Connection.CredentialRejected -= Reject;
-            activePlayer?.Dispose(); viewerSurface.Children.Clear();
+            if (closed) return;
+            window.Close();
+            throw;
         }
     }
 
-    private static async Task SaveAsAsync(Attachment attachment)
+    private static async Task SaveAsAsync(Window window, Attachment attachment)
     {
         EnsureAccess();
         var picker = new FileSavePicker { SuggestedFileName = attachment.FileName };
         picker.FileTypeChoices.Add("File", [string.IsNullOrWhiteSpace(Path.GetExtension(attachment.FileName)) ? ".bin" : Path.GetExtension(attachment.FileName)]);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
         var destination = await picker.PickSaveFileAsync(); if (destination is null) return;
         EnsureAccess();
         var path = AppServices.Current.Media.TryGetPath(attachment.Id) ?? await AppServices.Current.Media.GetAsync(AppServices.Current.Connection.Api!, attachment.Id);

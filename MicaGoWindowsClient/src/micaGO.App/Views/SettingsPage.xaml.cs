@@ -12,8 +12,6 @@ public sealed partial class SettingsPage : Page
     private bool _loading = true;
     private ShellNavigationContext? _context;
     private ServerSyncSettings? _syncSettings;
-    private int _aboutTapCount;
-    private DateTimeOffset _lastAboutTap;
     public SettingsPage() { InitializeComponent(); Loaded += SettingsPage_Loaded; Unloaded += SettingsPage_Unloaded; }
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -44,7 +42,8 @@ public sealed partial class SettingsPage : Page
         EffectHintsToggle.IsOn = display.ShowEffectHints;
         BackgroundStretchPicker.SelectedIndex = (int)services.Appearance.ChatBackgroundStretch;
         UpdateBackgroundStatus();
-        DeveloperPanel.Visibility=(await services.Cache.GetSettingAsync("settings.developerMode"))=="true"?Visibility.Visible:Visibility.Collapsed;
+        DeveloperModeToggle.IsOn = await services.Cache.GetSettingAsync("settings.developerMode") == "true";
+        _context?.Host.SetDeveloperModeVisible(DeveloperModeToggle.IsOn);
         if (_context?.Host is { } diagHost)
         {
             diagHost.DiagnosticsChanged -= Host_DiagnosticsChanged;
@@ -65,22 +64,26 @@ public sealed partial class SettingsPage : Page
         await LoadTestContactStateAsync();
     }
 
-    /// <summary>Old servers without the test-contact endpoints just hide the card.</summary>
     private async Task LoadTestContactStateAsync()
     {
+        TestContactToggle.IsEnabled = false;
         var api = AppServices.Current.Connection.Api;
-        if (api is null) { TestingHeader.Visibility = Visibility.Collapsed; TestContactCard.Visibility = Visibility.Collapsed; return; }
+        if (api is null) return;
+
+        _loadingTestContact = true;
         try
         {
-            var enabled = await api.GetTestContactEnabledAsync();
-            _loadingTestContact = true;
-            TestContactToggle.IsOn = enabled;
-            _loadingTestContact = false;
+            TestContactToggle.IsOn = await api.GetTestContactEnabledAsync();
+            TestContactHint.Text = AppServices.Current.Localization["testContactHint"];
+            TestContactToggle.IsEnabled = true;
         }
-        catch
+        catch (Exception exception)
         {
-            TestingHeader.Visibility = Visibility.Collapsed;
-            TestContactCard.Visibility = Visibility.Collapsed;
+            TestContactHint.Text = exception.Message;
+        }
+        finally
+        {
+            _loadingTestContact = false;
         }
     }
 
@@ -109,14 +112,30 @@ public sealed partial class SettingsPage : Page
         if (_loading || _loadingTestContact) return;
         var api = AppServices.Current.Connection.Api;
         if (api is null) return;
+        var enabled = TestContactToggle.IsOn;
+        TestContactToggle.IsEnabled = false;
         try
         {
-            await api.SetTestContactEnabledAsync(TestContactToggle.IsOn);
-            if (_context is not null) await _context.Host.RefreshChatListAsync();
+            await api.SetTestContactEnabledAsync(enabled);
         }
         catch (Exception exception)
         {
+            _loadingTestContact = true;
+            TestContactToggle.IsOn = !enabled;
+            _loadingTestContact = false;
             TestContactHint.Text = exception.Message;
+            return;
+        }
+        finally
+        {
+            TestContactToggle.IsEnabled = true;
+        }
+
+        TestContactHint.Text = AppServices.Current.Localization["testContactHint"];
+        if (_context is not null)
+        {
+            try { await _context.Host.RefreshChatListAsync(); }
+            catch (Exception exception) { TestContactHint.Text = exception.Message; }
         }
     }
 
@@ -146,7 +165,7 @@ public sealed partial class SettingsPage : Page
         AppearanceHeader.Text=l["appearance"];ThemeLabel.Text=l["theme"];LocalizePickers(l);EmojiHeader.Text=l["emoji"];TwemojiFlagsLabel.Text=l["twemojiFlags"];TwemojiFlagsDescription.Text=l["twemojiFlagsDescription"];MessageDisplayHeader.Text=l["messageDisplay"];HideUnsupportedLabel.Text=l["hideUnsupported"];HideUnsupportedDescription.Text=l["hideUnsupportedBody"];MergeSystemLabel.Text=l["mergeSystem"];MergeTapbacksLabel.Text=l["mergeTapbacks"];MergeTapbacksDescription.Text=l["mergeTapbacksBody"];EffectHintsLabel.Text=l["effectHints"];EffectHintsDescription.Text=l["effectHintsBody"];ChatBackgroundLabel.Text=l["chatBackground"];ChooseBackgroundButton.Content=l["choose"];ClearBackgroundButton.Content=l["removeBackground"];BubbleColorLabel.Text=l["bubbleColor"];BubbleColorDescription.Text=l["bubbleColorDescription"];BubbleColorPickLabel.Text=l["presetColors"];BubbleColorButtonText.Text=l["moreColors"];BuildBubbleSwatches();
         NotificationsHeader.Text=l["notifications"];NotificationLabel.Text=l["notify"];NotificationDescription.Text=l["notificationDescription"];NotificationPreviewLabel.Text=l["notificationPreview"];NotificationPreviewDescription.Text=l["notificationPreviewDescription"];
         ContactsHeader.Text=l["contacts"];ContactsHint.Text=l["contactsHint"];MacContactsSyncLabel.Text=l["macContactsSync"];UpdateMacContactsSyncStatus();ImportVcfLabel.Text=l["importVcf"];ImportVcfButton.Content=l["chooseVcf"];ClearVcfButton.Content=l["clearContacts"];HiddenMessagesLabel.Text=l["hiddenMessages"];HiddenContactsLabel.Text=l["hiddenContacts"];StorageHeader.Text=l["cache"];CacheLabel.Text=l["cacheLabel"];ClearCacheHint.Text=l["clearCache"];ClearCacheButton.Content=l["clearCacheButton"];
-        TestingHeader.Text=l["developer"];TestContactLabel.Text=l["testContact"];TestContactHint.Text=l["testContactHint"];DiagnosticsHeader.Text=l["realtimeDiagnostics"];DebugSyncNowButton.Content=l["syncNow"];DebugReconnectButton.Content=l["reconnect"];DebugCopyLogButton.Content=l["copyLog"];DebugClearLogButton.Content=l["clearLog"];
+        DeveloperModeLabel.Text=l["developerMode"];TestingHeader.Text=l["developer"];TestContactLabel.Text=l["testContact"];TestContactHint.Text=l["testContactHint"];DiagnosticsHeader.Text=l["realtimeDiagnostics"];DebugSyncNowButton.Content=l["syncNow"];DebugReconnectButton.Content=l["reconnect"];DebugCopyLogButton.Content=l["copyLog"];DebugClearLogButton.Content=l["clearLog"];
         AboutHeader.Text=l["about"];AboutSubtitleText.Text=l["aboutSubtitle"];AboutVersionText.Text=string.Format(l["version"],typeof(SettingsPage).Assembly.GetName().Version?.ToString(3)??"?");AboutGitHubLabel.Text=l["viewOnGitHub"];AboutUpdateLabel.Text=l["checkUpdates"];AboutAutoUpdateLabel.Text=l["autoCheckUpdates"];AboutAutoUpdateDescription.Text=l["autoCheckUpdatesDescription"];ApplyCachedUpdateStatus(l);AboutOpenSourceLabel.Text=l["openSource"];
         UpdateBackgroundStatus();UpdateHiddenContactsStatus();UpdateHiddenMessagesStatus();
     }
@@ -397,11 +416,12 @@ public sealed partial class SettingsPage : Page
     private void HiddenMessagesButton_Click(object sender,RoutedEventArgs e)=>_context?.Host.OpenHiddenMessages();
     private async void ClearCacheButton_Click(object sender,RoutedEventArgs e){var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,Title=l["clearCacheTitle"],Content=l["clearCacheConfirm"],PrimaryButtonText=l["clearCacheButton"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;await AppServices.Current.Cache.ClearContentCacheAsync();await AppServices.Current.Media.ClearAsync();ClearCacheHint.Text=l["cacheCleared"];}
 
-    private async void AboutIdentity_Tapped(object sender,Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    private async void DeveloperModeToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        var now=DateTimeOffset.UtcNow;if(now-_lastAboutTap>TimeSpan.FromSeconds(4))_aboutTapCount=0;_lastAboutTap=now;
-        if(++_aboutTapCount<7)return;
-        _aboutTapCount=0;DeveloperPanel.Visibility=Visibility.Visible;await AppServices.Current.Cache.SetSettingAsync("settings.developerMode","true");await LoadTestContactStateAsync();
+        if (_loading) return;
+        var enabled = DeveloperModeToggle.IsOn;
+        _context?.Host.SetDeveloperModeVisible(enabled);
+        await AppServices.Current.Cache.SetSettingAsync("settings.developerMode", enabled ? "true" : "false");
     }
     public static Task CheckForUpdatesQuietlyAsync() => AppUpdateService.CheckQuietlyAsync();
 
@@ -490,7 +510,7 @@ public sealed partial class SettingsPage : Page
         ApplySection(section);
     }
 
-    private void ApplySection(string section){GeneralSection.Visibility=section=="general"?Visibility.Visible:Visibility.Collapsed;AppearanceSection.Visibility=section=="appearance"?Visibility.Visible:Visibility.Collapsed;NotificationSection.Visibility=section=="notifications"?Visibility.Visible:Visibility.Collapsed;DataSection.Visibility=section=="data"?Visibility.Visible:Visibility.Collapsed;AboutSection.Visibility=section=="about"?Visibility.Visible:Visibility.Collapsed;}
+    private void ApplySection(string section){GeneralSection.Visibility=section=="general"?Visibility.Visible:Visibility.Collapsed;AppearanceSection.Visibility=section=="appearance"?Visibility.Visible:Visibility.Collapsed;NotificationSection.Visibility=section=="notifications"?Visibility.Visible:Visibility.Collapsed;DataSection.Visibility=section=="data"?Visibility.Visible:Visibility.Collapsed;AboutSection.Visibility=section=="about"?Visibility.Visible:Visibility.Collapsed;DeveloperSection.Visibility=section=="developer"&&DeveloperModeToggle.IsOn?Visibility.Visible:Visibility.Collapsed;}
     // W-UI9: Flutter's route card. The radio marks the route in use; only available
     // routes can be picked. Checking a route only greys its row — it never
     // switches or disconnects.

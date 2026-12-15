@@ -337,6 +337,12 @@
                             <TextBlock x:Name="StorageSettingsLabel" VerticalAlignment="Center" Text="Data" />
                         </StackPanel>
                     </ListViewItem>
+                    <ListViewItem x:Name="DeveloperSettingsItem" Tag="developer" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <FontIcon FontSize="16" Glyph="&#xEBE8;" />
+                            <TextBlock x:Name="DeveloperSettingsLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ListViewItem>
                     <ListViewItem Tag="about">
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <FontIcon FontSize="16" Glyph="&#xE946;" />
