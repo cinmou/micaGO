@@ -33,6 +33,7 @@ var tests = new (string Name, Action Run)[]
     ("custom emoji reactions and sender-scoped removal", CustomReactionTests.Run),
     ("Twemoji flag-only segmentation", SegmentsOnlyFlagEmoji),
     ("Twemoji Emoji 17 fallback segmentation", SegmentsEmoji17Fallback),
+    ("compound and flag big-emoji counting", CountsCompoundBigEmojis),
     ("native Windows device registration", BuildsWindowsDeviceRegistration),
     ("late snapshot keeps live rows", MergeSnapshotKeepsLiveRows),
     ("snapshot rejects rows from another chat", MergeSnapshotRejectsOtherChats),
@@ -244,6 +245,28 @@ static void SegmentsEmoji17Fallback()
     Equal("1faea", segments.Single(item => item.Text == "🫪").AssetKey!);
     Equal("1f9d1-200d-1fa70", segments.Single(item => item.Text == "🧑‍🩰").AssetKey!);
     True(segments.Single(item => item.Text.Contains("😀", StringComparison.Ordinal)).AssetKey is null);
+}
+
+static void CountsCompoundBigEmojis()
+{
+    Equal(1, FlagEmojiSemantics.CountBigEmojis("🇨🇳"));
+    Equal(3, FlagEmojiSemantics.CountBigEmojis("🇨🇳🇺🇸🇯🇵"));
+    Equal(0, FlagEmojiSemantics.CountBigEmojis("🇨🇳🇺🇸🇯🇵🇬🇧"));
+    Equal(3, FlagEmojiSemantics.CountBigEmojis("🏴󠁧󠁢󠁥󠁮󠁧󠁿🏴󠁧󠁢󠁳󠁣󠁴󠁿🏴󠁧󠁢󠁷󠁬󠁳󠁿"));
+    Equal(1, FlagEmojiSemantics.CountBigEmojis("🐦‍🔥"));
+    Equal(1, FlagEmojiSemantics.CountBigEmojis("❤️‍🔥"));
+    Equal(1, FlagEmojiSemantics.CountBigEmojis("🧑‍🩰"));
+    Equal(1, FlagEmojiSemantics.CountBigEmojis("👨🏻‍🐰‍👨🏼"));
+    Equal(1, FlagEmojiSemantics.CountBigEmojis("👨‍👩‍👧‍👦"));
+    Equal(3, FlagEmojiSemantics.CountBigEmojis("🐦‍🔥 ❤️‍🔥 🇨🇳"));
+    Equal(3, FlagEmojiSemantics.CountBigEmojis("1️⃣2️⃣3️⃣"));
+    Equal(0, FlagEmojiSemantics.CountBigEmojis("hi 😀"));
+    Equal(0, FlagEmojiSemantics.CountBigEmojis("a\u200D😀"));
+    Equal(0, FlagEmojiSemantics.CountBigEmojis("🇨"));
+    Equal("cn", FlagEmojiSemantics.FlagPngStem("1f1e8-1f1f3")!);
+    Equal("gb-eng", FlagEmojiSemantics.FlagPngStem("1f3f4-e0067-e0062-e0065-e006e-e0067-e007f")!);
+    Equal("gb-sct", FlagEmojiSemantics.FlagPngStem("1f3f4-e0067-e0062-e0073-e0063-e0074-e007f")!);
+    Equal("gb-wls", FlagEmojiSemantics.FlagPngStem("1f3f4-e0067-e0062-e0077-e006c-e0073-e007f")!);
 }
 
 static void BuildsWindowsDeviceRegistration()

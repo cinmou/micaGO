@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="bellClapper" x1="12" y1="17" x2="12" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D96B00" />
+      <stop offset="100%" stop-color="#9A3F00" />
+    </linearGradient>
+    <linearGradient id="bellDome" x1="6" y1="3" x2="19" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE680" />
+      <stop offset="45%" stop-color="#FFB900" />
+      <stop offset="100%" stop-color="#E57200" />
+    </linearGradient>
+    <linearGradient id="bellRim" x1="4" y1="17" x2="20" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD04D" />
+      <stop offset="100%" stop-color="#D46200" />
+    </linearGradient>
+    <linearGradient id="bellSheen" x1="7" y1="5" x2="13" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.52" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <circle cx="12" cy="19.3" r="2.7" fill="url(#bellClapper)" />
+  <path fill="url(#bellDome)" d="M12 2.25a6.75 6.75 0 0 1 6.75 6.75v3.55c0 1.25.43 2.46 1.22 3.43l.32.39A1.25 1.25 0 0 1 19.32 18.5H4.68a1.25 1.25 0 0 1-.97-2.04l.32-.39c.79-.97 1.22-2.18 1.22-3.43V9A6.75 6.75 0 0 1 12 2.25Z" />
+  <path fill="url(#bellSheen)" d="M11.6 3.7c-2.85.15-4.95 2.4-4.95 5.3v3.55c0 .85-.16 1.65-.45 2.4h3.2c-.35-1.1-.5-2.3-.5-3.6V9c0-2.15 1.05-4.1 2.7-5.3Z" />
+  <rect x="3.5" y="16.8" width="17" height="2" rx="1" fill="url(#bellRim)" />
+</svg>

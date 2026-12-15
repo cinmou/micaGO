@@ -165,6 +165,6 @@ public static class ThreadPresentation
             return Localize(language, label.En, label.ZhHans, label.ZhHant);
         return Localize(language, "Sent with an effect", "以特效发送", "以特效傳送");
     }
-    private static bool IsBigEmoji(string text){if(string.IsNullOrWhiteSpace(text))return false;var elements=StringInfo.GetTextElementEnumerator(text);var count=0;while(elements.MoveNext()){var element=elements.GetTextElement();if(string.IsNullOrWhiteSpace(element))continue;count++;if(count>3||!element.EnumerateRunes().Any(r=>r.Value is >=0x1F000 and <=0x1FAFF or >=0x2600 and <=0x27BF or >=0x1F1E6 and <=0x1F1FF or 0xE50A))return false;}return count is>=1 and<=3;}
+    private static bool IsBigEmoji(string text) => FlagEmojiSemantics.IsBigEmoji(text);
     private static string Timestamp(DateTime value,string language){var culture=language switch{"zh-Hans"=>CultureInfo.GetCultureInfo("zh-CN"),"zh-Hant"=>CultureInfo.GetCultureInfo("zh-TW"),_=>CultureInfo.CurrentCulture};var time=value.ToString("t",culture);var days=(DateTime.Today-value.Date).Days;if(days<=0)return time;if(days==1)return (language.StartsWith("zh",StringComparison.Ordinal)?"昨天 ":"Yesterday ")+time;if(days<7)return value.ToString("dddd",culture)+" "+time;return value.ToString("d",culture)+" "+time;}
 }

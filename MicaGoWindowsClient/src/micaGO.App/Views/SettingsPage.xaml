@@ -3,23 +3,24 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid Background="Transparent">
-        <ScrollViewer HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+        <ScrollViewer x:Name="SettingsScrollViewer" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
             <Grid MaxWidth="1000" Margin="36,16,36,40" HorizontalAlignment="Stretch">
                 <StackPanel x:Name="GeneralSection" Spacing="4">
                     <TextBlock x:Name="GeneralPageTitle" Style="{StaticResource MicaGoSettingsPageTitleStyle}" Text="General" />
                     <TextBlock x:Name="ConnectionHeader" Style="{StaticResource MicaGoSettingsHeaderStyle}" Margin="1,4,0,6" Text="Connection" />
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
-                        <StackPanel Spacing="8">
+                        <StackPanel Spacing="12">
                             <Grid ColumnSpacing="16" VerticalAlignment="Center">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE968;"/>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock x:Name="ConnectionTitle" Text="micaGO server"/>
+                                    <TextBlock x:Name="ConnectionTitle" Text="micaGO server" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ConnectionSubtitle" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Grid>
+                            <Border x:Name="RouteDivider" Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Visibility="Collapsed"/>
                             <!-- W-UI9 (Flutter C85): radio = route in use; only available routes can be picked. -->
-                            <StackPanel x:Name="RouteList" Margin="36,0,0,0" Spacing="2"/>
+                            <StackPanel x:Name="RouteList" Margin="36,0,0,0" Spacing="4"/>
                             <InfoBar x:Name="RouteInfoBar" IsOpen="False" IsClosable="True"/>
                         </StackPanel>
                     </Border>
@@ -28,7 +29,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Glyph="&#xE74D;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="UnpairLabel"/>
+                                <TextBlock x:Name="UnpairLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="UnpairDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <Button x:Name="DisconnectButton" Grid.Column="2" VerticalAlignment="Center" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Click="DisconnectButton_Click"/>
@@ -40,33 +41,31 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE7F4;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="TrayLabel"/>
+                                <TextBlock x:Name="TrayLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="TrayDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="TrayToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="TrayToggle_Toggled"/>
+                            <ToggleSwitch x:Name="TrayToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="TrayToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=TrayLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18"
-                                      FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE968;"
-                                      IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                            <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE9D9;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="ConnectionStatusLabel"/>
+                                <TextBlock x:Name="ConnectionStatusLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="ConnectionStatusDescription" Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="ConnectionStatusToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center"
-                                          Toggled="ConnectionStatusToggle_Toggled"/>
+                            <ToggleSwitch x:Name="ConnectionStatusToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}"
+                                          Toggled="ConnectionStatusToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=ConnectionStatusLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xF2B7;"/>
-                            <TextBlock x:Name="LanguageLabel" Grid.Column="1" VerticalAlignment="Center"/>
-                            <ComboBox x:Name="LanguagePicker" Grid.Column="2" MinWidth="180" VerticalAlignment="Center" SelectionChanged="LanguagePicker_SelectionChanged">
+                            <TextBlock x:Name="LanguageLabel" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <ComboBox x:Name="LanguagePicker" Grid.Column="2" MinWidth="180" VerticalAlignment="Center" SelectionChanged="LanguagePicker_SelectionChanged" AutomationProperties.LabeledBy="{Binding ElementName=LanguageLabel}">
                                 <ComboBoxItem Content="System"/><ComboBoxItem Content="English"/><ComboBoxItem Content="简体中文"/><ComboBoxItem Content="繁體中文"/>
                             </ComboBox>
                         </Grid>
@@ -75,11 +74,8 @@
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE8BD;"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="SmsLabel"/>
-                                <TextBlock x:Name="SmsDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-                            </StackPanel>
-                            <ToggleSwitch x:Name="SmsToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="SmsToggle_Toggled"/>
+                            <TextBlock x:Name="SmsLabel" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <ToggleSwitch x:Name="SmsToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="SmsToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=SmsLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -87,7 +83,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xEBE8;"/>
                             <TextBlock x:Name="DeveloperModeLabel" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                            <ToggleSwitch x:Name="DeveloperModeToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="DeveloperModeToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=DeveloperModeLabel}"/>
+                            <ToggleSwitch x:Name="DeveloperModeToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="DeveloperModeToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=DeveloperModeLabel}"/>
                         </Grid>
                     </Border>
                 </StackPanel>
@@ -98,8 +94,8 @@
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE790;"/>
-                            <TextBlock x:Name="ThemeLabel" Grid.Column="1" VerticalAlignment="Center"/>
-                            <ComboBox x:Name="ThemePicker" Grid.Column="2" MinWidth="180" VerticalAlignment="Center" SelectionChanged="ThemePicker_SelectionChanged">
+                            <TextBlock x:Name="ThemeLabel" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <ComboBox x:Name="ThemePicker" Grid.Column="2" MinWidth="180" VerticalAlignment="Center" SelectionChanged="ThemePicker_SelectionChanged" AutomationProperties.LabeledBy="{Binding ElementName=ThemeLabel}">
                                 <ComboBoxItem Content="System"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Dark"/>
                             </ComboBox>
                         </Grid>
@@ -109,8 +105,8 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xEB9F;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="ChatBackgroundLabel"/>
-                                <TextBlock x:Name="ChatBackgroundStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="ChatBackgroundLabel" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="ChatBackgroundStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
                                 <Button x:Name="ChooseBackgroundButton" Click="ChooseBackgroundButton_Click"/>
@@ -122,7 +118,7 @@
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE740;"/>
-                            <TextBlock x:Name="BackgroundStretchLabel" Grid.Column="1" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="BackgroundStretchLabel" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"/>
                             <ComboBox x:Name="BackgroundStretchPicker" Grid.Column="2" MinWidth="180"
                                       VerticalAlignment="Center" SelectionChanged="BackgroundStretchPicker_SelectionChanged">
                                 <ComboBoxItem/><ComboBoxItem/><ComboBoxItem/><ComboBoxItem/>
@@ -145,20 +141,23 @@
                                     <ComboBoxItem Content="Follow system accent"/><ComboBoxItem Content="Custom"/>
                                 </ComboBox>
                             </Grid>
-                            <StackPanel x:Name="CustomBubbleColorPanel" Margin="36,0,0,0" Spacing="8" Visibility="Collapsed">
-                                <TextBlock x:Name="BubbleColorPickLabel" Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                <VariableSizedWrapGrid x:Name="BubbleColorSwatches" Orientation="Horizontal" ItemWidth="40" ItemHeight="40"/>
-                                <Button x:Name="BubbleColorButton" HorizontalAlignment="Left" Margin="0,4,0,0">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Border x:Name="BubbleColorPreview" Width="16" Height="16" VerticalAlignment="Center"
-                                                CornerRadius="3" BorderBrush="{ThemeResource MicaGoSubtleStrokeBrush}" BorderThickness="1"/>
-                                        <TextBlock x:Name="BubbleColorButtonText"/>
-                                    </StackPanel>
-                                    <Button.Flyout><Flyout Closed="BubbleColorFlyout_Closed">
-                                        <ColorPicker x:Name="BubbleColorPicker" IsAlphaEnabled="False" ColorSpectrumShape="Box" ColorChanged="BubbleColorPicker_ColorChanged"/>
-                                    </Flyout></Button.Flyout>
-                                </Button>
+                            <StackPanel x:Name="CustomBubbleColorPanel" Spacing="10" Visibility="Collapsed">
+                                <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                                <StackPanel Margin="36,0,0,0" Spacing="8">
+                                    <TextBlock x:Name="BubbleColorPickLabel" Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <VariableSizedWrapGrid x:Name="BubbleColorSwatches" Orientation="Horizontal" ItemWidth="40" ItemHeight="40"/>
+                                    <Button x:Name="BubbleColorButton" HorizontalAlignment="Left" Margin="0,4,0,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Border x:Name="BubbleColorPreview" Width="16" Height="16" VerticalAlignment="Center"
+                                                    CornerRadius="3" BorderBrush="{ThemeResource MicaGoSubtleStrokeBrush}" BorderThickness="1"/>
+                                            <TextBlock x:Name="BubbleColorButtonText"/>
+                                        </StackPanel>
+                                        <Button.Flyout><Flyout Closed="BubbleColorFlyout_Closed">
+                                            <ColorPicker x:Name="BubbleColorPicker" IsAlphaEnabled="False" ColorSpectrumShape="Box" ColorChanged="BubbleColorPicker_ColorChanged"/>
+                                        </Flyout></Button.Flyout>
+                                    </Button>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -168,10 +167,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE7C1;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="TwemojiFlagsLabel"/>
+                                <TextBlock x:Name="TwemojiFlagsLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="TwemojiFlagsDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="TwemojiFlagsToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="TwemojiFlagsToggle_Toggled"/>
+                            <ToggleSwitch x:Name="TwemojiFlagsToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="TwemojiFlagsToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=TwemojiFlagsLabel}"/>
                         </Grid>
                     </Border>
                     <TextBlock x:Name="MessageDisplayHeader" Style="{StaticResource MicaGoSettingsHeaderStyle}"/>
@@ -180,10 +179,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xED1A;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="HideUnsupportedLabel"/>
+                                <TextBlock x:Name="HideUnsupportedLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="HideUnsupportedDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="HideUnsupportedToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="MessageDisplayToggle_Toggled"/>
+                            <ToggleSwitch x:Name="HideUnsupportedToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="MessageDisplayToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=HideUnsupportedLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -191,10 +190,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE8FD;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="MergeSystemLabel"/>
+                                <TextBlock x:Name="MergeSystemLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="MergeSystemDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="MergeSystemToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="MessageDisplayToggle_Toggled"/>
+                            <ToggleSwitch x:Name="MergeSystemToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="MessageDisplayToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=MergeSystemLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -202,10 +201,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE8E1;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="MergeTapbacksLabel"/>
+                                <TextBlock x:Name="MergeTapbacksLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="MergeTapbacksDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="MergeTapbacksToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="MessageDisplayToggle_Toggled"/>
+                            <ToggleSwitch x:Name="MergeTapbacksToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="MessageDisplayToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=MergeTapbacksLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -213,10 +212,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE734;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="EffectHintsLabel"/>
+                                <TextBlock x:Name="EffectHintsLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="EffectHintsDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="EffectHintsToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="MessageDisplayToggle_Toggled"/>
+                            <ToggleSwitch x:Name="EffectHintsToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="MessageDisplayToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=EffectHintsLabel}"/>
                         </Grid>
                     </Border>
                 </StackPanel>
@@ -228,10 +227,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xEA8F;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="NotificationLabel"/>
+                                <TextBlock x:Name="NotificationLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="NotificationDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="NotificationToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="NotificationToggle_Toggled"/>
+                            <ToggleSwitch x:Name="NotificationToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="NotificationToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=NotificationLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -239,10 +238,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE8C3;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="NotificationPreviewLabel"/>
+                                <TextBlock x:Name="NotificationPreviewLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="NotificationPreviewDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="NotificationPreviewToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="NotificationPreviewToggle_Toggled"/>
+                            <ToggleSwitch x:Name="NotificationPreviewToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="NotificationPreviewToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=NotificationPreviewLabel}"/>
                         </Grid>
                     </Border>
                 </StackPanel>
@@ -256,10 +255,10 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE896;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="MacContactsSyncLabel"/>
+                                <TextBlock x:Name="MacContactsSyncLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="MacContactsSyncStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="MacContactsSyncToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="MacContactsSyncToggle_Toggled"/>
+                            <ToggleSwitch x:Name="MacContactsSyncToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="MacContactsSyncToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=MacContactsSyncLabel}"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -267,7 +266,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xEDE1;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="ImportVcfLabel"/>
+                                <TextBlock x:Name="ImportVcfLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="VcfImportStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
@@ -281,8 +280,8 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE8F2;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="HiddenMessagesLabel"/>
-                                <TextBlock x:Name="HiddenMessagesStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="HiddenMessagesLabel" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="HiddenMessagesStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <FontIcon Grid.Column="2" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE76C;"/>
                         </Grid>
@@ -292,8 +291,8 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE77B;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="HiddenContactsLabel"/>
-                                <TextBlock x:Name="HiddenContactsStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="HiddenContactsLabel" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="HiddenContactsStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <FontIcon Grid.Column="2" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE76C;"/>
                         </Grid>
@@ -304,7 +303,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xEDA2;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="CacheLabel"/>
+                                <TextBlock x:Name="CacheLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="ClearCacheHint" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <Button x:Name="ClearCacheButton" Grid.Column="2" VerticalAlignment="Center" Click="ClearCacheButton_Click"/>
@@ -319,9 +318,8 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Image Width="56" Height="56" Source="ms-appx:///Assets/micaGO.Windows.png"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock FontSize="18" FontWeight="SemiBold" Text="micaGO"/>
-                                <TextBlock x:Name="AboutSubtitleText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="AboutVersionText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="micaGO"/>
+                                <TextBlock x:Name="AboutVersionText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -329,8 +327,8 @@
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE774;"/>
-                            <TextBlock x:Name="AboutGitHubLabel" Grid.Column="1" VerticalAlignment="Center"/>
-                            <HyperlinkButton x:Name="AboutGitHubLink" Grid.Column="2" VerticalAlignment="Center" Content="github.com/cinmou/MicaGo" NavigateUri="https://github.com/cinmou/MicaGo"/>
+                            <TextBlock x:Name="AboutGitHubLabel" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <HyperlinkButton x:Name="AboutGitHubLink" Grid.Column="2" VerticalAlignment="Center" Padding="8,5" Content="github.com/cinmou/MicaGo" NavigateUri="https://github.com/cinmou/MicaGo"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -338,8 +336,8 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE895;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="AboutUpdateLabel"/>
-                                <TextBlock x:Name="AboutUpdateStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="AboutUpdateLabel" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="AboutUpdateStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <Button x:Name="AboutUpdateButton" Grid.Column="2" VerticalAlignment="Center" Click="CheckForUpdates_Click"/>
                         </Grid>
@@ -349,17 +347,17 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE72C;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="AboutAutoUpdateLabel"/>
+                                <TextBlock x:Name="AboutAutoUpdateLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="AboutAutoUpdateDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="AboutAutoUpdateToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" Toggled="AboutAutoUpdateToggle_Toggled"/>
+                            <ToggleSwitch x:Name="AboutAutoUpdateToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" Toggled="AboutAutoUpdateToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=AboutAutoUpdateLabel}"/>
                         </Grid>
                     </Border>
-                    <HyperlinkButton x:Name="AboutOpenSourceLink" Margin="16,12,0,0" Padding="0,4" MinHeight="28"
+                    <HyperlinkButton x:Name="AboutOpenSourceLink" Margin="1,10,0,0" Padding="4,4" MinHeight="28"
                                      HorizontalAlignment="Left" Click="AboutOpenSourceLink_Click">
                         <TextBlock x:Name="AboutOpenSourceLabel" Style="{StaticResource CaptionTextBlockStyle}"/>
                     </HyperlinkButton>
-                    <TextBlock Text="made with ♥️ for everyone" HorizontalAlignment="Center" Margin="0,20,0,12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="made with ♥️ for everyone" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" Margin="0,20,0,12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
 
                 <StackPanel x:Name="DeveloperSection" Spacing="4" Visibility="Collapsed">
@@ -369,26 +367,35 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xEBE8;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock x:Name="TestContactLabel"/>
+                                <TextBlock x:Name="TestContactLabel" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="TestContactHint" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="TestContactToggle" Grid.Column="2" MinWidth="80" VerticalAlignment="Center" IsEnabled="False" Toggled="TestContactToggle_Toggled"/>
+                            <ToggleSwitch x:Name="TestContactToggle" Grid.Column="2" Style="{StaticResource MicaGoSettingsToggleSwitchStyle}" IsEnabled="False" Toggled="TestContactToggle_Toggled" AutomationProperties.LabeledBy="{Binding ElementName=TestContactLabel}"/>
                         </Grid>
                     </Border>
                     <Border x:Name="DiagnosticsCard" Style="{StaticResource MicaGoSettingsCardStyle}">
-                        <StackPanel Spacing="10">
-                            <TextBlock x:Name="DiagnosticsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Realtime diagnostics"/>
-                            <TextBlock x:Name="DiagnosticsSummaryText" FontFamily="Consolas" FontSize="12" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button x:Name="DebugSyncNowButton" Click="DebugSyncNowButton_Click"/>
-                                <Button x:Name="DebugReconnectButton" Click="DebugReconnectButton_Click"/>
-                                <Button x:Name="DebugCopyLogButton" Click="DebugCopyLogButton_Click"/>
-                                <Button x:Name="DebugClearLogButton" Click="DebugClearLogButton_Click"/>
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="16" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE9D9;"/>
+                                <TextBlock x:Name="DiagnosticsHeader" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Realtime diagnostics" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                            <StackPanel Margin="36,0,0,0" Spacing="10">
+                                <TextBlock x:Name="DiagnosticsSummaryText" FontFamily="Consolas" FontSize="12" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="DebugSyncNowButton" Click="DebugSyncNowButton_Click"/>
+                                    <Button x:Name="DebugReconnectButton" Click="DebugReconnectButton_Click"/>
+                                    <Button x:Name="DebugCopyLogButton" Click="DebugCopyLogButton_Click"/>
+                                    <Button x:Name="DebugClearLogButton" Click="DebugClearLogButton_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="DebugStatusText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
+                                <Border Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="12,8">
+                                    <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto">
+                                        <TextBlock x:Name="DiagnosticsLogText" FontFamily="Consolas" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
+                                    </ScrollViewer>
+                                </Border>
                             </StackPanel>
-                            <TextBlock x:Name="DebugStatusText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
-                            <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto">
-                                <TextBlock x:Name="DiagnosticsLogText" FontFamily="Consolas" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
-                            </ScrollViewer>
                         </StackPanel>
                     </Border>
                 </StackPanel>

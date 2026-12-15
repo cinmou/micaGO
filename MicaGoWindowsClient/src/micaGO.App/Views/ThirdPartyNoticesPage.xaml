@@ -9,7 +9,7 @@
         <Grid ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <Button x:Name="BackButton" Style="{StaticResource MicaGoIconButtonStyle}" Click="BackButton_Click">
-                <FontIcon Glyph="&#xE72B;" FontSize="16"/>
+                <FontIcon Glyph="&#xE76B;" FontSize="14"/>
             </Button>
             <TextBlock x:Name="TitleText" Grid.Column="1" Style="{StaticResource SubtitleTextBlockStyle}"
                        VerticalAlignment="Center" TextWrapping="Wrap"/>

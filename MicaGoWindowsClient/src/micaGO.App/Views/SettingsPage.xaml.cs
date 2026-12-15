@@ -1,9 +1,12 @@
+using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Navigation;
 using MicaGo.App.Services;
 using MicaGo.Core.Connection;
 using MicaGo.Core.Models;
+using Windows.UI.ViewManagement;
 
 namespace MicaGo.App.Views;
 
@@ -12,7 +15,19 @@ public sealed partial class SettingsPage : Page
     private bool _loading = true;
     private ShellNavigationContext? _context;
     private ServerSyncSettings? _syncSettings;
-    public SettingsPage() { InitializeComponent(); Loaded += SettingsPage_Loaded; Unloaded += SettingsPage_Unloaded; }
+    public SettingsPage()
+    {
+        InitializeComponent();
+        foreach (var toggle in AllSettingsToggles())
+            toggle.Loaded += SettingsToggle_Loaded;
+        Loaded += SettingsPage_Loaded;
+        Unloaded += SettingsPage_Unloaded;
+    }
+
+    private static void SettingsToggle_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleSwitch toggle) ApplySettingsToggleLayout(toggle);
+    }
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
@@ -103,7 +118,7 @@ public sealed partial class SettingsPage : Page
         var api=AppServices.Current.Connection.Api;if(api is null)return;
         SmsToggle.IsEnabled=false;
         try{_syncSettings=await api.SetSyncSettingsAsync(_syncSettings with{AllowSmsSend=SmsToggle.IsOn});if(_context is not null)await _context.Host.RefreshChatListAsync();}
-        catch(Exception exception){_loading=true;SmsToggle.IsOn=_syncSettings.AllowSmsSend;_loading=false;SmsDescription.Text=exception.Message;}
+        catch{_loading=true;SmsToggle.IsOn=_syncSettings.AllowSmsSend;_loading=false;}
         finally{SmsToggle.IsEnabled=true;}
     }
 
@@ -162,31 +177,79 @@ public sealed partial class SettingsPage : Page
         var l=AppServices.Current.Localization;
         GeneralPageTitle.Text=l["general"];
         ConnectionStatusLabel.Text=l["showConnectionStatus"];ConnectionStatusDescription.Text=l["showConnectionStatusDescription"];
-        ConnectionHeader.Text=l["connection"];ConnectionSubtitle.Text=l["route"];UnpairLabel.Text=l["unpair"];UnpairDescription.Text=l["unpairDescription"];DisconnectButton.Content=l["unpairConfirm"];BuildRouteRows();BehaviorHeader.Text=l["appBehavior"];TrayLabel.Text=l["tray"];TrayDescription.Text=l["trayDescription"];LanguageLabel.Text=l["language"];SmsLabel.Text=l["allowSms"];SmsDescription.Text=l["allowSmsDescription"];
+        ConnectionHeader.Text=l["connection"];ConnectionSubtitle.Text=l["route"];UnpairLabel.Text=l["unpair"];UnpairDescription.Text=l["unpairDescription"];DisconnectButton.Content=l["unpairConfirm"];BuildRouteRows();BehaviorHeader.Text=l["appBehavior"];TrayLabel.Text=l["tray"];TrayDescription.Text=l["trayDescription"];LanguageLabel.Text=l["language"];SmsLabel.Text=l["allowSms"];
         AppearanceHeader.Text=l["appearance"];ThemeLabel.Text=l["theme"];LocalizePickers(l);EmojiHeader.Text=l["emoji"];TwemojiFlagsLabel.Text=l["twemojiFlags"];TwemojiFlagsDescription.Text=l["twemojiFlagsDescription"];MessageDisplayHeader.Text=l["messageDisplay"];HideUnsupportedLabel.Text=l["hideUnsupported"];HideUnsupportedDescription.Text=l["hideUnsupportedBody"];MergeSystemLabel.Text=l["mergeSystem"];MergeSystemDescription.Text=l["mergeSystemBody"];MergeTapbacksLabel.Text=l["mergeTapbacks"];MergeTapbacksDescription.Text=l["mergeTapbacksBody"];EffectHintsLabel.Text=l["effectHints"];EffectHintsDescription.Text=l["effectHintsBody"];ChatBackgroundLabel.Text=l["chatBackground"];ChooseBackgroundButton.Content=l["choose"];ClearBackgroundButton.Content=l["removeBackground"];BubbleColorLabel.Text=l["bubbleColor"];BubbleColorDescription.Text=l["bubbleColorDescription"];BubbleColorPickLabel.Text=l["presetColors"];BubbleColorButtonText.Text=l["moreColors"];BuildBubbleSwatches();
         NotificationsHeader.Text=l["notifications"];NotificationLabel.Text=l["notify"];NotificationDescription.Text=l["notificationDescription"];NotificationPreviewLabel.Text=l["notificationPreview"];NotificationPreviewDescription.Text=l["notificationPreviewDescription"];
         DataPageTitle.Text=l["data"];ContactsHeader.Text=l["contacts"];ContactsHint.Text=l["contactsHint"];MacContactsSyncLabel.Text=l["macContactsSync"];UpdateMacContactsSyncStatus();ImportVcfLabel.Text=l["importVcf"];ImportVcfButton.Content=l["chooseVcf"];ClearVcfButton.Content=l["clearContacts"];HiddenMessagesLabel.Text=l["hiddenMessages"];HiddenContactsLabel.Text=l["hiddenContacts"];StorageHeader.Text=l["cache"];CacheLabel.Text=l["cacheLabel"];ClearCacheHint.Text=l["clearCache"];ClearCacheButton.Content=l["clearCacheButton"];
         DeveloperModeLabel.Text=l["developerMode"];TestingHeader.Text=l["developer"];TestContactLabel.Text=l["testContact"];TestContactHint.Text=l["testContactHint"];DiagnosticsHeader.Text=l["realtimeDiagnostics"];DebugSyncNowButton.Content=l["syncNow"];DebugReconnectButton.Content=l["reconnect"];DebugCopyLogButton.Content=l["copyLog"];DebugClearLogButton.Content=l["clearLog"];
-        AboutHeader.Text=l["about"];AboutSubtitleText.Text=l["aboutSubtitle"];AboutVersionText.Text=string.Format(l["version"],typeof(SettingsPage).Assembly.GetName().Version?.ToString(3)??"?");AboutGitHubLabel.Text=l["viewOnGitHub"];AboutUpdateLabel.Text=l["checkUpdates"];AboutAutoUpdateLabel.Text=l["autoCheckUpdates"];AboutAutoUpdateDescription.Text=l["autoCheckUpdatesDescription"];ApplyCachedUpdateStatus(l);AboutOpenSourceLabel.Text=l["openSource"];
+        AboutHeader.Text=l["about"];var asmVersion=typeof(SettingsPage).Assembly.GetName().Version;AboutVersionText.Text=asmVersion is null?"?":asmVersion.Revision>0?$"{asmVersion.ToString(3)} ({asmVersion.Revision})":asmVersion.ToString(3);AboutGitHubLabel.Text=l["viewOnGitHub"];AboutUpdateLabel.Text=l["checkUpdates"];AboutAutoUpdateLabel.Text=l["autoCheckUpdates"];AboutAutoUpdateDescription.Text=l["autoCheckUpdatesDescription"];ApplyCachedUpdateStatus(l);AboutOpenSourceLabel.Text=l["openSource"];
         ApplyToggleLabels(l);
         UpdateBackgroundStatus();UpdateHiddenContactsStatus();UpdateHiddenMessagesStatus();
     }
+
+    private ToggleSwitch[] AllSettingsToggles() =>
+    [
+        TrayToggle, ConnectionStatusToggle, SmsToggle, DeveloperModeToggle,
+        TwemojiFlagsToggle, HideUnsupportedToggle, MergeSystemToggle, MergeTapbacksToggle, EffectHintsToggle,
+        NotificationToggle, NotificationPreviewToggle,
+        MacContactsSyncToggle, AboutAutoUpdateToggle, TestContactToggle,
+    ];
 
     private void ApplyToggleLabels(LocalizationService l)
     {
         var on = l["toggleOn"];
         var off = l["toggleOff"];
-        foreach (var toggle in new[]
-        {
-            TrayToggle, ConnectionStatusToggle, SmsToggle, DeveloperModeToggle,
-            TwemojiFlagsToggle, HideUnsupportedToggle, MergeSystemToggle, MergeTapbacksToggle, EffectHintsToggle,
-            NotificationToggle, NotificationPreviewToggle,
-            MacContactsSyncToggle, AboutAutoUpdateToggle, TestContactToggle,
-        })
+        foreach (var toggle in AllSettingsToggles())
         {
             toggle.OnContent = on;
             toggle.OffContent = off;
         }
+    }
+
+    private void ApplyAllSettingsToggleLayouts()
+    {
+        foreach (var toggle in AllSettingsToggles())
+            ApplySettingsToggleLayout(toggle);
+    }
+
+    // Place ToggleSwitch On/Off labels to the left of the switch knob so every
+    // knob aligns flush-right with ComboBox and Button controls (Windows 11 Settings style).
+    private static void ApplySettingsToggleLayout(ToggleSwitch toggle)
+    {
+        toggle.ApplyTemplate();
+        if (FindVisualDescendant<Grid>(toggle, "SwitchAreaGrid")?.Parent is not Grid switchGrid) return;
+        FrameworkElement? offContent = null, onContent = null, outerBorder = null, knobBounds = null, knob = null;
+        foreach (var child in switchGrid.Children)
+        {
+            if (child is not FrameworkElement element) continue;
+            switch (element.Name)
+            {
+                case "OffContentPresenter": offContent = element; break;
+                case "OnContentPresenter": onContent = element; break;
+                case "OuterBorder": outerBorder = element; break;
+                case "SwitchKnobBounds": knobBounds = element; break;
+                case "SwitchKnob": knob = element; break;
+            }
+        }
+        if (offContent is null || onContent is null || outerBorder is null || knobBounds is null || knob is null) return;
+        switchGrid.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(offContent, 0);
+        Grid.SetColumn(onContent, 0);
+        Grid.SetColumn(outerBorder, 2);
+        Grid.SetColumn(knobBounds, 2);
+        Grid.SetColumn(knob, 2);
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T match && match.Name == name) return match;
+            if (FindVisualDescendant<T>(child, name) is { } found) return found;
+        }
+        return null;
     }
     private async void NotificationToggle_Toggled(object sender,RoutedEventArgs e){if(_loading)return;await AppServices.Current.Cache.SetSettingAsync("settings.notifications",NotificationToggle.IsOn?"true":"false");ApplySettings();}
     private async void NotificationPreviewToggle_Toggled(object sender,RoutedEventArgs e){if(_loading)return;await AppServices.Current.Cache.SetSettingAsync("settings.notificationPreview",NotificationPreviewToggle.IsOn?"true":"false");ApplySettings();}
@@ -383,7 +446,7 @@ public sealed partial class SettingsPage : Page
         ThemePicker.SelectedIndex=-1;ThemePicker.SelectedIndex=theme;LanguagePicker.SelectedIndex=-1;LanguagePicker.SelectedIndex=language;
         _loading=wasLoading;
     }
-    private void UpdateBackgroundStatus(){if(ChatBackgroundStatus is null)return;var l=AppServices.Current.Localization;var custom=!string.IsNullOrWhiteSpace(AppServices.Current.Appearance.ChatBackgroundPath)&&File.Exists(AppServices.Current.Appearance.ChatBackgroundPath);ChatBackgroundStatus.Text=l[custom?"customBackground":"defaultMicaBackground"];ClearBackgroundButton.IsEnabled=custom;}
+    private void UpdateBackgroundStatus(){if(ChatBackgroundStatus is null)return;var l=AppServices.Current.Localization;var custom=!string.IsNullOrWhiteSpace(AppServices.Current.Appearance.ChatBackgroundPath)&&File.Exists(AppServices.Current.Appearance.ChatBackgroundPath);ChatBackgroundStatus.Text=l[custom?"customBackground":"defaultMicaBackground"];ClearBackgroundButton.IsEnabled=custom;BackgroundStretchPicker.IsEnabled=custom;}
     private void UpdateMacContactsSyncStatus()
     {
         if (MacContactsSyncStatus is null) return;
@@ -423,7 +486,7 @@ public sealed partial class SettingsPage : Page
     }
     private async void ClearVcfButton_Click(object sender,RoutedEventArgs e)
     {
-        var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,Title=l["clearContactsTitle"],Content=l["clearContactsConfirm"],PrimaryButtonText=l["clearContacts"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};
+        var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["clearContactsTitle"],Content=l["clearContactsConfirm"],PrimaryButtonText=l["clearContacts"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};
         if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
         ImportVcfButton.IsEnabled=false;ClearVcfButton.IsEnabled=false;
         try{await AppServices.Current.VcfContacts.ClearAllAsync();await AppServices.Current.Cache.SetSettingAsync(VcfSummaryKey,string.Empty);if(_context is not null)await _context.Host.RefreshContactsAsync();VcfImportStatus.Text=l["contactsCleared"];}
@@ -433,7 +496,7 @@ public sealed partial class SettingsPage : Page
     private void HiddenContactsButton_Click(object sender,RoutedEventArgs e)=>_context?.Host.OpenHiddenContacts();
     private void UpdateHiddenMessagesStatus(){if(HiddenMessagesStatus is not null)HiddenMessagesStatus.Text=string.Format(AppServices.Current.Localization["hiddenMessagesCount"],_context?.Host.HiddenMessageCount??0);}
     private void HiddenMessagesButton_Click(object sender,RoutedEventArgs e)=>_context?.Host.OpenHiddenMessages();
-    private async void ClearCacheButton_Click(object sender,RoutedEventArgs e){var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,Title=l["clearCacheTitle"],Content=l["clearCacheConfirm"],PrimaryButtonText=l["clearCacheButton"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;await AppServices.Current.Cache.ClearContentCacheAsync();await AppServices.Current.Media.ClearAsync();ClearCacheHint.Text=l["cacheCleared"];}
+    private async void ClearCacheButton_Click(object sender,RoutedEventArgs e){var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["clearCacheTitle"],Content=l["clearCacheConfirm"],PrimaryButtonText=l["clearCacheButton"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;await AppServices.Current.Cache.ClearContentCacheAsync();await AppServices.Current.Media.ClearAsync();ClearCacheHint.Text=l["cacheCleared"];}
 
     private async void DeveloperModeToggle_Toggled(object sender, RoutedEventArgs e)
     {
@@ -522,15 +585,69 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    public void ShowSection(string section)
+    public void ShowSection(string section, bool animate = true)
     {
         if (_context?.Section == section) return;
         if (_context is not null) _context = _context with { Section = section };
-        ApplySection(section);
+        ApplySection(section, animate);
         if (section == "developer") _ = LoadTestContactStateAsync();
     }
 
-    private void ApplySection(string section){GeneralSection.Visibility=section=="general"?Visibility.Visible:Visibility.Collapsed;AppearanceSection.Visibility=section=="appearance"?Visibility.Visible:Visibility.Collapsed;NotificationSection.Visibility=section=="notifications"?Visibility.Visible:Visibility.Collapsed;DataSection.Visibility=section=="data"?Visibility.Visible:Visibility.Collapsed;AboutSection.Visibility=section=="about"?Visibility.Visible:Visibility.Collapsed;DeveloperSection.Visibility=section=="developer"&&DeveloperModeToggle.IsOn?Visibility.Visible:Visibility.Collapsed;}
+    private void ApplySection(string section, bool animate = false)
+    {
+        GeneralSection.Visibility=section=="general"?Visibility.Visible:Visibility.Collapsed;
+        AppearanceSection.Visibility=section=="appearance"?Visibility.Visible:Visibility.Collapsed;
+        NotificationSection.Visibility=section=="notifications"?Visibility.Visible:Visibility.Collapsed;
+        DataSection.Visibility=section=="data"?Visibility.Visible:Visibility.Collapsed;
+        AboutSection.Visibility=section=="about"?Visibility.Visible:Visibility.Collapsed;
+        DeveloperSection.Visibility=section=="developer"&&DeveloperModeToggle.IsOn?Visibility.Visible:Visibility.Collapsed;
+        SettingsScrollViewer?.ChangeView(null,0,null,true);
+        ApplyAllSettingsToggleLayouts();
+        if (animate)
+        {
+            UIElement active = section switch
+            {
+                "appearance" => AppearanceSection,
+                "notifications" => NotificationSection,
+                "data" => DataSection,
+                "about" => AboutSection,
+                "developer" when DeveloperModeToggle.IsOn => DeveloperSection,
+                _ => GeneralSection,
+            };
+            PlaySectionEntrance(active);
+        }
+    }
+
+    private static void PlaySectionEntrance(UIElement section)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(section, true);
+        var visual = ElementCompositionPreview.GetElementVisual(section);
+        visual.StopAnimation("Translation");
+        visual.StopAnimation("Opacity");
+        bool animationsEnabled;
+        try { animationsEnabled = new UISettings().AnimationsEnabled; }
+        catch { animationsEnabled = false; }
+        if (!animationsEnabled)
+        {
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Opacity = 1f;
+            return;
+        }
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
+        var translation = compositor.CreateVector3KeyFrameAnimation();
+        translation.InsertKeyFrame(0f, new Vector3(0f, 18f, 0f));
+        translation.InsertKeyFrame(1f, Vector3.Zero, easing);
+        translation.Duration = TimeSpan.FromMilliseconds(200);
+        var opacity = compositor.CreateScalarKeyFrameAnimation();
+        opacity.InsertKeyFrame(0f, 0f);
+        opacity.InsertKeyFrame(1f, 1f, easing);
+        opacity.Duration = TimeSpan.FromMilliseconds(150);
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        visual.Opacity = 1f;
+        visual.StartAnimation("Translation", translation);
+        visual.StartAnimation("Opacity", opacity);
+    }
     // W-UI9: Flutter's route card. The radio marks the route in use; only available
     // routes can be picked. Checking a route only greys its row — it never
     // switches or disconnects.
@@ -551,6 +668,7 @@ public sealed partial class SettingsPage : Page
         try
         {
             RouteList.Children.Clear();
+            RouteDivider.Visibility=routes.Count>0?Visibility.Visible:Visibility.Collapsed;
             foreach(var route in routes)
             {
                 var status=statuses[route.BaseUrl];
@@ -596,7 +714,7 @@ public sealed partial class SettingsPage : Page
     private async void DisconnectButton_Click(object sender,RoutedEventArgs e)
     {
         var services=AppServices.Current;var l=services.Localization;
-        var dialog=new ContentDialog{XamlRoot=XamlRoot,Title=l["unpairTitle"],Content=new TextBlock{Text=l["unpairBody"],TextWrapping=TextWrapping.Wrap},PrimaryButtonText=l["unpairConfirm"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};
+        var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["unpairTitle"],Content=new TextBlock{Text=l["unpairBody"],TextWrapping=TextWrapping.Wrap},PrimaryButtonText=l["unpairConfirm"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};
         if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
         await services.Connection.DisconnectAsync();
         App.UpdateTrayContacts([]);

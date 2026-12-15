@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="gearBody" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5CE5FF" />
+      <stop offset="48%" stop-color="#1490F0" />
+      <stop offset="100%" stop-color="#004E9A" />
+    </linearGradient>
+    <linearGradient id="gearHighlight" x1="4" y1="3" x2="16" y2="15" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="gearCenter" x1="8" y1="8" x2="16" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6F7FF" />
+      <stop offset="100%" stop-color="#9BD6FF" />
+    </linearGradient>
+    <linearGradient id="gearHole" x1="9.5" y1="9.5" x2="14.5" y2="14.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0052A3" />
+      <stop offset="100%" stop-color="#00356B" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#gearBody)" d="M10.1 2.25a1.5 1.5 0 0 1 1.48-1.25h.84a1.5 1.5 0 0 1 1.48 1.25l.28 1.68c.58.18 1.13.41 1.65.7l1.39-.99a1.5 1.5 0 0 1 1.92.15l.6.6a1.5 1.5 0 0 1 .15 1.92l-.99 1.39c.29.52.52 1.07.7 1.65l1.68.28a1.5 1.5 0 0 1 1.25 1.48v.84a1.5 1.5 0 0 1-1.25 1.48l-1.68.28c-.18.58-.41 1.13-.7 1.65l.99 1.39a1.5 1.5 0 0 1-.15 1.92l-.6.6a1.5 1.5 0 0 1-1.92.15l-1.39-.99c-.52.29-1.07.52-1.65.7l-.28 1.68a1.5 1.5 0 0 1-1.48 1.25h-.84a1.5 1.5 0 0 1-1.48-1.25l-.28-1.68a7.4 7.4 0 0 1-1.65-.7l-1.39.99a1.5 1.5 0 0 1-1.92-.15l-.6-.6a1.5 1.5 0 0 1-.15-1.92l.99-1.39a7.4 7.4 0 0 1-.7-1.65l-1.68-.28A1.5 1.5 0 0 1 1.47 12.42v-.84a1.5 1.5 0 0 1 1.25-1.48l1.68-.28c.18-.58.41-1.13.7-1.65l-.99-1.39a1.5 1.5 0 0 1 .15-1.92l.6-.6a1.5 1.5 0 0 1 1.92-.15l1.39.99c.52-.29 1.07-.52 1.65-.7l.28-1.68Z" />
+  <circle cx="12" cy="12" r="6.8" fill="url(#gearHighlight)" />
+  <circle cx="12" cy="12" r="4.6" fill="url(#gearCenter)" />
+  <circle cx="12" cy="12" r="2.4" fill="url(#gearHole)" />
+</svg>

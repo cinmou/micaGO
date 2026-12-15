@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="devTile" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC" />
+      <stop offset="50%" stop-color="#7C42E8" />
+      <stop offset="100%" stop-color="#481D99" />
+    </linearGradient>
+    <linearGradient id="devBar" x1="3" y1="3" x2="21" y2="8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E4C4FF" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#A86BF5" stop-opacity="0.2" />
+    </linearGradient>
+  </defs>
+  <rect x="2.2" y="3.2" width="19.6" height="17.6" rx="3.8" fill="url(#devTile)" />
+  <path fill="url(#devBar)" d="M6 3.2h12A3.8 3.8 0 0 1 21.8 7v1.1H2.2V7A3.8 3.8 0 0 1 6 3.2Z" />
+  <path fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6.8 11.4l3.1 2.6-3.1 2.6" />
+  <rect x="11.8" y="15.6" width="5.4" height="1.9" rx="0.95" fill="#EDE4FF" />
+</svg>

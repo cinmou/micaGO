@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="brushHandle" x1="19" y1="3" x2="10" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2E9F0" />
+      <stop offset="55%" stop-color="#9BA8B7" />
+      <stop offset="100%" stop-color="#5B6775" />
+    </linearGradient>
+    <linearGradient id="brushFerrule" x1="9" y1="11" x2="13" y2="15" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B8C4D0" />
+      <stop offset="100%" stop-color="#4B5563" />
+    </linearGradient>
+    <linearGradient id="brushTip" x1="10" y1="13" x2="3" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFCA28" />
+      <stop offset="45%" stop-color="#FF7A00" />
+      <stop offset="100%" stop-color="#D83B01" />
+    </linearGradient>
+    <linearGradient id="brushTipGloss" x1="6" y1="14" x2="9" y2="18" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2B2" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#FF7A00" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#brushHandle)" d="M20.65 3.35a1.88 1.88 0 0 1 0 2.66l-7.9 8.75a1.6 1.6 0 0 1-2.3.05l-1.26-1.26a1.6 1.6 0 0 1 .05-2.3l8.75-7.9a1.88 1.88 0 0 1 2.66 0Z" />
+  <path fill="url(#brushFerrule)" d="M10.15 11.45l2.4 2.4-1.35 1.35a1.2 1.2 0 0 1-1.7 0l-.7-.7a1.2 1.2 0 0 1 0-1.7l1.35-1.35Z" />
+  <path fill="url(#brushTip)" d="M9.6 13.75c1.5 1.15 1.75 3.35.48 4.85-1.18 1.4-3.18 1.95-5.78 1.85-.46-.02-.68-.58-.34-.9.98-.92 1.38-1.65 1.56-2.55.34-1.7 1.32-3.1 2.75-3.45.47-.11.95-.08 1.33.2Z" />
+  <path fill="url(#brushTipGloss)" d="M8.6 14.55c-.9.22-1.55 1.05-1.85 2.25-.08.35-.25.7-.5 1.05 1.2-.05 2.25-.45 2.88-1.2.6-.72.52-1.68-.53-2.1Z" />
+</svg>

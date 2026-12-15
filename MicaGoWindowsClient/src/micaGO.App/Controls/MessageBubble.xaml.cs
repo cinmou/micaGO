@@ -245,7 +245,7 @@ public sealed partial class MessageBubble : UserControl
     {
         var hasReply = !string.IsNullOrWhiteSpace(message.ReplyPreview);
         ReplyPanel.Visibility = hasReply ? Visibility.Visible : Visibility.Collapsed;
-        FlagEmojiTextRenderer.SetText(ReplyText, message.ReplyPreview ?? string.Empty, 14,
+        FlagEmojiTextRenderer.SetText(ReplyText, message.ReplyPreview ?? string.Empty, ReplyText.FontSize,
             AppServices.Current.Appearance.TwemojiFlagsEnabled);
     }
 
@@ -267,7 +267,7 @@ public sealed partial class MessageBubble : UserControl
         {
             Bubble.Padding = new Thickness(2, 6, 2, 6);
             Bubble.CornerRadius = new CornerRadius(0);
-            var count = TextElementCount(body);
+            var count = FlagEmojiSemantics.CountBigEmojis(body);
             BodyText.FontSize = count <= 1 ? 84 : count == 2 ? 64 : 52;
             BodyText.LineHeight = BodyText.FontSize * 1.1;
             FlagEmojiTextRenderer.SetText(BodyText, body, BodyText.FontSize,
@@ -299,7 +299,7 @@ public sealed partial class MessageBubble : UserControl
         {
             Bubble.CornerRadius = tail ? new CornerRadius(16, 16, 16, 4) : new CornerRadius(16);
         }
-        FlagEmojiTextRenderer.SetText(BodyText, body, 17,
+        FlagEmojiTextRenderer.SetText(BodyText, body, BodyText.FontSize,
             AppServices.Current.Appearance.TwemojiFlagsEnabled);
     }
 
@@ -890,20 +890,6 @@ public sealed partial class MessageBubble : UserControl
             }
         }
         catch { }
-    }
-
-    private static int TextElementCount(string text)
-    {
-        var enumerator = StringInfo.GetTextElementEnumerator(text);
-        var count = 0;
-        while (enumerator.MoveNext())
-        {
-            if (!string.IsNullOrWhiteSpace(enumerator.GetTextElement()))
-            {
-                count++;
-            }
-        }
-        return count;
     }
 
     private static string SizeLabel(long bytes) => bytes switch

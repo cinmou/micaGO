@@ -82,6 +82,7 @@ public sealed partial class ShellPage : Page
     private readonly List<(MessageRow Row,MessageEntranceKind Kind)> _pendingMessageEntrances=[];
     private bool _messageEntranceDrainScheduled;
     private int _chatSelectionGeneration;
+    private string _currentSettingsSection = "general";
 
     public ShellPage()
     {
@@ -862,11 +863,14 @@ public sealed partial class ShellPage : Page
     {
         ++_chatSelectionGeneration;
         _keepingMessageBottom = false;
+        var enteringFromChat = SettingsSidebar.Visibility != Visibility.Visible;
         ChatSidebar.Visibility = Visibility.Collapsed;
         SettingsSidebar.Visibility = Visibility.Visible;
         ConversationPane.Visibility = Visibility.Collapsed;
         DetailFrame.Visibility = Visibility.Visible;
+        _currentSettingsSection = "general";
         SettingsNavigationList.SelectedIndex = 0;
+        if (enteringFromChat) PlayFluentEntrance(SettingsSidebar, fromX: 20f, fromY: 0f);
         UpdateConversationViewed();
     }
 
@@ -874,7 +878,7 @@ public sealed partial class ShellPage : Page
 
     internal void SetDeveloperModeVisible(bool enabled)
     {
-        if (!enabled && SettingsNavigationList.SelectedItem == DeveloperSettingsItem)
+        if (!enabled && ReferenceEquals(SettingsNavigationList.SelectedItem, DeveloperSettingsItem))
             SettingsNavigationList.SelectedIndex = 0;
         DeveloperSettingsItem.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -1064,13 +1068,14 @@ public sealed partial class ShellPage : Page
 
     private void ShowSettingsSection(string section)
     {
+        _currentSettingsSection = section;
         if (DetailFrame.Content is SettingsPage settings)
         {
             settings.ShowSection(section);
             return;
         }
         var context = new ShellNavigationContext(this, null, section);
-        DetailFrame.Navigate(typeof(SettingsPage), context, new EntranceNavigationTransitionInfo());
+        DetailFrame.Navigate(typeof(SettingsPage), context, new DrillInNavigationTransitionInfo());
     }
 
     public void OpenHiddenContacts()
@@ -1084,8 +1089,13 @@ public sealed partial class ShellPage : Page
 
     public void GoBackInDetail()
     {
-        if(DetailFrame.CanGoBack)DetailFrame.GoBack(new SlideNavigationTransitionInfo{Effect=SlideNavigationTransitionEffect.FromLeft});
-        else ShowSettingsSection("data");
+        if(DetailFrame.CanGoBack)
+        {
+            DetailFrame.GoBack(new SlideNavigationTransitionInfo{Effect=SlideNavigationTransitionEffect.FromLeft});
+            if(DetailFrame.Content is SettingsPage settings)
+                settings.ShowSection(_currentSettingsSection, animate: false);
+        }
+        else ShowSettingsSection(_currentSettingsSection);
     }
 
     private void SidebarSettingsButton_Click(object sender, RoutedEventArgs e) => OpenSettings();
@@ -1111,6 +1121,8 @@ public sealed partial class ShellPage : Page
 
     public void ExitDetailMode()
     {
+        var wasInSettings = SettingsSidebar.Visibility == Visibility.Visible;
+        var wasInDetail = DetailFrame.Visibility == Visibility.Visible;
         ConversationPane.Visibility = Visibility.Visible;
         DetailFrame.BackStack.Clear();
         DetailFrame.Content = null;
@@ -1118,7 +1130,51 @@ public sealed partial class ShellPage : Page
         SettingsSidebar.Visibility = Visibility.Collapsed;
         ChatSidebar.Visibility = Visibility.Visible;
         SettingsNavigationList.SelectedItem = null;
+        if (wasInSettings)
+        {
+            PlayFluentEntrance(ChatSidebar, fromX: -20f, fromY: 0f);
+            PlayFluentEntrance(ConversationPane, fromX: -16f, fromY: 0f);
+        }
+        else if (wasInDetail)
+        {
+            PlayFluentEntrance(ConversationPane, fromX: -12f, fromY: 0f);
+        }
         UpdateConversationViewed();
+    }
+
+    private static void PlayFluentEntrance(UIElement element, float fromX, float fromY)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.StopAnimation("Translation");
+        visual.StopAnimation("Opacity");
+        bool animationsEnabled;
+        try { animationsEnabled = new UISettings().AnimationsEnabled; }
+        catch { animationsEnabled = false; }
+        if (!animationsEnabled)
+        {
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Opacity = 1f;
+            return;
+        }
+
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
+
+        var translation = compositor.CreateVector3KeyFrameAnimation();
+        translation.InsertKeyFrame(0f, new Vector3(fromX, fromY, 0f));
+        translation.InsertKeyFrame(1f, Vector3.Zero, easing);
+        translation.Duration = TimeSpan.FromMilliseconds(220);
+
+        var opacity = compositor.CreateScalarKeyFrameAnimation();
+        opacity.InsertKeyFrame(0f, 0f);
+        opacity.InsertKeyFrame(1f, 1f, easing);
+        opacity.Duration = TimeSpan.FromMilliseconds(160);
+
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        visual.Opacity = 1f;
+        visual.StartAnimation("Translation", translation);
+        visual.StartAnimation("Opacity", opacity);
     }
 
     public void NavigateToConnection()
@@ -1323,6 +1379,7 @@ public sealed partial class ShellPage : Page
         await AppServices.Current.Appearance.InitializeAsync(forceReload: true);
         ApplyChatAppearance();
         Controls.MessageBubble.RefreshAppearance();
+        Controls.FlagEmojiTextRenderer.RefreshAttachedTargets();
         await RefreshContactsAsync();
     }
 
@@ -1359,6 +1416,7 @@ public sealed partial class ShellPage : Page
         ChatBackgroundScrim.Visibility = visibility;
         MicaGo.App.Services.ChatSurfaceBrushes.Apply(solid: hasBackground);
         Controls.MessageBubble.RefreshAppearance();
+        Controls.FlagEmojiTextRenderer.RefreshAttachedTargets();
     }
 
     private static SlideNavigationTransitionInfo ForwardTransition() => new() { Effect = SlideNavigationTransitionEffect.FromRight };

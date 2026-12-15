@@ -27,7 +27,7 @@
                             Style="{StaticResource MicaGoIconButtonStyle}"
                             x:Name="DetailsBackButton" ToolTipService.ToolTip="Back"
                             Click="BackButton_Click">
-                        <FontIcon FontSize="16" Glyph="&#xE72B;" />
+                        <FontIcon FontSize="14" Glyph="&#xE76B;" />
                     </Button>
                     <PersonPicture x:Name="HeroAvatar"
                                    Grid.Column="1"

@@ -22,7 +22,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button Style="{StaticResource MicaGoIconButtonStyle}" Click="BackButton_Click">
-                    <FontIcon FontSize="16" Glyph="&#xE72B;" />
+                    <FontIcon FontSize="14" Glyph="&#xE76B;" />
                 </Button>
                 <TextBlock x:Name="TitleText"
                            Grid.Column="1"

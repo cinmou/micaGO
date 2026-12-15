@@ -32,7 +32,8 @@
     <Content Include="Assets\micaGO.Windows.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\micaGO.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\test_contact_avatar.png" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\Fonts\FluentFlags.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\FluentFlags\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\SettingsIcons\*.svg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\TwemojiEmoji17\*.svg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\ZXING-LICENSE.txt" Link="ZXING-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />

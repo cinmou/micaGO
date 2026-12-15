@@ -26,8 +26,8 @@ public sealed partial class SettingsPage
     {
         Loaded-=SettingsPage_Loaded;NavigationCacheMode=NavigationCacheMode.Required;
         ApplySection("about");var l=AppServices.Current.Localization;
-        AboutHeader.Text=l["about"];AboutSubtitleText.Text=l["aboutSubtitle"];
-        AboutVersionText.Text=string.Format(l["version"],"0.91.0");AboutGitHubLabel.Text=l["viewOnGitHub"];
+        AboutHeader.Text=l["about"];
+        AboutVersionText.Text="0.99.9 (113)";AboutGitHubLabel.Text=l["viewOnGitHub"];
         AboutUpdateLabel.Text=l["checkUpdates"];AboutUpdateStatus.Text=l["updateCheckNow"];
         AboutUpdateButton.Content=l["updateCheckButton"];AboutOpenSourceLabel.Text=l["openSource"];
     }

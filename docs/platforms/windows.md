@@ -50,7 +50,7 @@ ConnectionWindow、MainWindow 和连接页使用代码构建的原生 WinUI 宿�
 
 Composition 回收要重置 opacity、scale、translation。停止 Translation 动画前先启用 translation，否则切换长会话可能抛出 `E_INVALIDARG`。列表滚动由原生布局与锚点控制，不叠加每条发送的手动滚动动画。
 
-中文文本通过统一 Language 和字体回退处理，图标和 emoji 字体分开。系统字体覆盖不足的 emoji 使用现有 SVG；Twemoji 国旗开关默认关闭，保留[第三方声明](../../MicaGoWindowsClient/THIRD-PARTY-NOTICES.md)。
+中文文本通过统一 Language 和字体回退处理，图标和 emoji 字体分开。系统字体覆盖不足的 Emoji 17 序列使用现有 SVG，国家与地区旗帜使用随附 FluentFlags 3D PNG（可在外观设置开关，默认开启），并保留[第三方声明](../../MicaGoWindowsClient/THIRD-PARTY-NOTICES.md)。
 
 Ctrl+F 搜索，F6 / Shift+F6 切区域，Shift+F10 / 菜单键打开消息菜单。侧栏宽度可拖动并保存，详情区保留最小宽度；不要让自适应布局覆盖用户拖动结果。
 

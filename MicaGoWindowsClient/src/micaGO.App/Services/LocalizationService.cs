@@ -61,8 +61,8 @@ public sealed class LocalizationService
         values["connTimeout"] = traditional ? "檢查已儲存的連線逾時，請貼上配對 JSON 繼續。" : chinese ? "检查已保存的连接超时，请粘贴配对 JSON 继续。" : "Checking the saved connection took too long. Paste a pairing JSON to continue.";
         values["connTesting"] = traditional ? "正在測試線路…" : chinese ? "正在测试线路…" : "Testing routes…";
         values["connRestoreFailed"] = traditional ? "無法還原已儲存的連線：{0}" : chinese ? "无法恢复已保存的连接：{0}" : "The saved connection could not be restored: {0}";
-        values["twemojiFlags"] = traditional ? "使用內建旗幟字體" : chinese ? "使用内置旗帜字体" : "Use bundled flag font";
-        values["twemojiFlagsDescription"] = traditional ? "圖形來自 Twemoji 17.0.3（Twitter, Inc. 及貢獻者，CC-BY 4.0）" : chinese ? "图形来自 Twemoji 17.0.3（Twitter, Inc. 及贡献者，CC-BY 4.0）" : "Graphics by Twemoji 17.0.3 (Twitter, Inc. and contributors, CC-BY 4.0)";
+        values["twemojiFlags"] = traditional ? "使用內建旗幟圖示" : chinese ? "使用内置旗帜图标" : "Use bundled flag icons";
+        values["twemojiFlagsDescription"] = traditional ? "FluentFlags 3D 旗幟，圖形改編自 Twemoji 17.0.3（Twitter, Inc. 及貢獻者，CC-BY 4.0）" : chinese ? "FluentFlags 3D 旗帜，图形改编自 Twemoji 17.0.3（Twitter, Inc. 及贡献者，CC-BY 4.0）" : "FluentFlags 3D flags adapted from Twemoji 17.0.3 (Twitter, Inc. and contributors, CC-BY 4.0)";
         values["thirdPartyNotices"] = traditional ? "第三方聲明" : chinese ? "第三方声明" : "Third-party notices";
         values["licenseReadFailed"] = traditional ? "無法讀取隨附的許可文件。請重新安裝 micaGO。" : chinese ? "无法读取随附的许可文件，请重新安装 micaGO。" : "The bundled license document could not be read. Please reinstall micaGO.";
         values["select"] = traditional ? "選取" : chinese ? "选择" : "Select";

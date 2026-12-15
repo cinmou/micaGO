@@ -19,11 +19,14 @@ internal sealed class SidebarSelectionAnimation : IDisposable
     private readonly Visual _visual;
     private readonly UISettings _settings = new();
     private ScrollViewer? _scroller;
+    private CompositionPropertySet? _scrollProps;
     private object? _item;
     private Vector2? _position;
     private int _generation;
     private bool _queued;
     private bool _animateQueued;
+    private bool _animating;
+    private bool _scrollTracked;
     private bool _disposed;
     private Size _clipSize;
 
@@ -43,9 +46,17 @@ internal sealed class SidebarSelectionAnimation : IDisposable
     private void Loaded(object sender, RoutedEventArgs args)
     {
         DetachScroller();
-        _scroller = FindScroller(_list);
-        if (_scroller is not null) _scroller.ViewChanged += ViewChanged;
+        EnsureScroller();
         if (!_queued) Refresh(false);
+    }
+
+    private void EnsureScroller()
+    {
+        if (_scroller is not null) return;
+        _scroller = FindScroller(_list);
+        if (_scroller is null) return;
+        _scroller.ViewChanged += ViewChanged;
+        _scrollProps = ElementCompositionPreview.GetScrollViewerManipulationPropertySet(_scroller);
     }
 
     private void Unloaded(object sender, RoutedEventArgs args)
@@ -98,7 +109,9 @@ internal sealed class SidebarSelectionAnimation : IDisposable
     }
     private void ViewChanged(object? sender, ScrollViewerViewChangedEventArgs args)
     {
-        if (!_queued) Refresh(false, onlyIfMoved: true);
+        if (_queued) return;
+        if (!args.IsIntermediate || !_scrollTracked || _indicator.Visibility != Visibility.Visible)
+            Refresh(false, onlyIfMoved: false);
     }
     private void LayoutUpdated(object? sender, object args)
     {
@@ -109,6 +122,7 @@ internal sealed class SidebarSelectionAnimation : IDisposable
     private void Refresh(bool animate, bool onlyIfMoved = false)
     {
         if (_disposed) return;
+        EnsureScroller();
         var size = new Size(_viewport.ActualWidth, _viewport.ActualHeight);
         if (size != _clipSize) {
             _clipSize = size;
@@ -122,7 +136,7 @@ internal sealed class SidebarSelectionAnimation : IDisposable
         var origin = row.TransformToVisual(_viewport).TransformPoint(new Point());
         var target = new Vector2((float)origin.X + 4, (float)(origin.Y + (row.ActualHeight - _indicator.Height) / 2));
         if (target.Y + _indicator.Height <= 0 || target.Y >= _viewport.ActualHeight) { Hide(); return; }
-        if (onlyIfMoved && ReferenceEquals(selected, _item) && _position is { } same
+        if (onlyIfMoved && (_animating || _scrollTracked || _scroller is null) && ReferenceEquals(selected, _item) && _position is { } same
             && Vector2.DistanceSquared(same, target) < 0.0625f) return;
 
         var previous = _position;
@@ -137,6 +151,7 @@ internal sealed class SidebarSelectionAnimation : IDisposable
         _position = target;
         _indicator.Visibility = Visibility.Visible;
         var generation = ++_generation;
+        _animating = false;
         _visual.StopAnimation("Translation.Y");
         _visual.StopAnimation("Scale.Y");
         _visual.StopAnimation("CenterPoint.Y");
@@ -146,9 +161,12 @@ internal sealed class SidebarSelectionAnimation : IDisposable
         if (!animate || !changed || previous is not { } from || !AnimationsEnabled()
             || Math.Abs(from.X - target.X) > 0.5 || Math.Abs(from.Y - target.Y) < 0.5)
         {
-            _visual.Properties.InsertVector3("Translation", new Vector3(0, target.Y, 0));
+            AnchorIndicator(target.Y);
             return;
         }
+
+        _animating = true;
+        _scrollTracked = false;
 
         // NavigationView's indicator motion coordinates position, length and
         // pivot: grow toward the destination, switch pivot, then contract.
@@ -178,12 +196,12 @@ internal sealed class SidebarSelectionAnimation : IDisposable
         batch.Completed += (_, _) => {
             try {
                 if (_disposed || generation != _generation) return;
-                _visual.StopAnimation("Translation.Y");
+                _animating = false;
                 _visual.StopAnimation("Scale.Y");
                 _visual.StopAnimation("CenterPoint.Y");
-                _visual.Properties.InsertVector3("Translation", new Vector3(0, target.Y, 0));
                 _visual.Scale = Vector3.One;
                 _visual.CenterPoint = Vector3.Zero;
+                AnchorIndicator(target.Y);
             }
             finally { batch.Dispose(); }
         };
@@ -207,9 +225,30 @@ internal sealed class SidebarSelectionAnimation : IDisposable
         return true;
     }
 
+    private void AnchorIndicator(float targetY)
+    {
+        _visual.StopAnimation("Translation.Y");
+        _visual.Properties.InsertVector3("Translation", new Vector3(0, targetY, 0));
+        if (_scroller is null || _scrollProps is null)
+        {
+            _scrollTracked = false;
+            return;
+        }
+        // Bind to ScrollViewer's composition translation so the indicator moves in
+        // lockstep with DirectManipulation scrolling at full compositor frame rate.
+        var contentY = targetY + (float)_scroller.VerticalOffset;
+        var expression = _visual.Compositor.CreateExpressionAnimation("contentY + scroll.Translation.Y");
+        expression.SetScalarParameter("contentY", contentY);
+        expression.SetReferenceParameter("scroll", _scrollProps);
+        _visual.StartAnimation("Translation.Y", expression);
+        _scrollTracked = true;
+    }
+
     private void Hide()
     {
         ++_generation;
+        _animating = false;
+        _scrollTracked = false;
         _visual.StopAnimation("Translation.Y");
         _visual.StopAnimation("Scale.Y");
         _visual.StopAnimation("CenterPoint.Y");
@@ -232,6 +271,8 @@ internal sealed class SidebarSelectionAnimation : IDisposable
     {
         if (_scroller is not null) _scroller.ViewChanged -= ViewChanged;
         _scroller = null;
+        _scrollProps = null;
+        _scrollTracked = false;
     }
 
     public void Dispose()

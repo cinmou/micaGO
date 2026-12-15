@@ -24,11 +24,6 @@
 
         <!-- The transparent sidebar exposes the window Mica; content uses semantic layers. -->
         <Grid x:Name="ChatSidebar" Grid.Column="0" Background="Transparent">
-            <Grid.Transitions>
-                <TransitionCollection>
-                    <EntranceThemeTransition FromHorizontalOffset="-24" IsStaggeringEnabled="False" />
-                </TransitionCollection>
-            </Grid.Transitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="56" />
                 <RowDefinition Height="Auto" />
@@ -199,12 +194,14 @@
                                               Glyph="&#xE74F;"
                                               Visibility="{x:Bind app:Ui.BoolVisibility(IsMuted), Mode=OneWay}" />
                                 </Grid>
-                                <TextBlock FontSize="12"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           MaxLines="1"
-                                           Text="{x:Bind Preview, Mode=OneWay}"
-                                           TextTrimming="CharacterEllipsis"
-                                           TextWrapping="NoWrap" />
+                                <RichTextBlock FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               IsHitTestVisible="False"
+                                               IsTextSelectionEnabled="False"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextWrapping="NoWrap"
+                                               controls:FlagEmojiTextRenderer.EmojiText="{x:Bind Preview, Mode=OneWay}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2"
                                         MinWidth="34"
@@ -272,11 +269,6 @@
               Grid.Column="0"
               Background="Transparent"
               Visibility="Collapsed">
-            <Grid.Transitions>
-                <TransitionCollection>
-                    <EntranceThemeTransition FromHorizontalOffset="24" IsStaggeringEnabled="False" />
-                </TransitionCollection>
-            </Grid.Transitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="56" />
                 <RowDefinition Height="*" />
@@ -291,14 +283,13 @@
                         x:Name="SettingsBackButton"
                         ToolTipService.ToolTip="Back"
                         Click="SettingsBackButton_Click">
-                    <FontIcon FontSize="16" Glyph="&#xE72B;" />
+                    <FontIcon FontSize="14" Glyph="&#xE76B;" />
                 </Button>
                 <TextBlock x:Name="SettingsSidebarTitle"
                            Grid.Column="1"
                            Margin="8,0,0,0"
                            VerticalAlignment="Center"
-                           FontSize="20"
-                           FontWeight="SemiBold"
+                           Style="{StaticResource SubtitleTextBlockStyle}"
                            Text="Settings" />
             </Grid>
             <Grid x:Name="SettingsSelectionRegion" Grid.Row="1">
@@ -313,38 +304,50 @@
                     <CornerRadius x:Key="ListViewItemCornerRadius">4</CornerRadius>
                 </ListView.Resources>
                     <ListViewItem Tag="general">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconGeneralBrush}" Glyph="&#xE713;" />
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <Image Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/SettingsIcons/general.svg" /></Image.Source>
+                            </Image>
                             <TextBlock x:Name="GeneralSettingsLabel" VerticalAlignment="Center" Text="General" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="appearance">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconAppearanceBrush}" Glyph="&#xE771;" />
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <Image Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/SettingsIcons/appearance.svg" /></Image.Source>
+                            </Image>
                             <TextBlock x:Name="AppearanceSettingsLabel" VerticalAlignment="Center" Text="Appearance" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="notifications">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconNotificationsBrush}" Glyph="&#xEA8F;" />
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <Image Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/SettingsIcons/notifications.svg" /></Image.Source>
+                            </Image>
                             <TextBlock x:Name="ContactSettingsLabel" VerticalAlignment="Center" Text="Notifications" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="data">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconDataBrush}" Glyph="&#xEDA2;" />
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <Image Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/SettingsIcons/data.svg" /></Image.Source>
+                            </Image>
                             <TextBlock x:Name="StorageSettingsLabel" VerticalAlignment="Center" Text="Data" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem x:Name="DeveloperSettingsItem" Tag="developer" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconDeveloperBrush}" Glyph="&#xEBE8;" />
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <Image Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/SettingsIcons/developer.svg" /></Image.Source>
+                            </Image>
                             <TextBlock x:Name="DeveloperSettingsLabel" VerticalAlignment="Center" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem Tag="about">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon FontSize="16" Foreground="{ThemeResource MicaGoNavIconAboutBrush}" Glyph="&#xE946;" />
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <Image Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/SettingsIcons/about.svg" /></Image.Source>
+                            </Image>
                             <TextBlock x:Name="AboutSettingsLabel" VerticalAlignment="Center" Text="About" />
                             <Ellipse x:Name="AboutUpdateDot"
                                      Width="7"
@@ -356,7 +359,7 @@
                     </ListViewItem>
             </ListView>
                 <Canvas IsHitTestVisible="False">
-                    <Border x:Name="SettingsSelectionIndicator" Width="3" Height="20"
+                    <Border x:Name="SettingsSelectionIndicator" Width="3" Height="16"
                             CornerRadius="1.5" Visibility="Collapsed"
                             Background="{ThemeResource ListViewItemSelectionIndicatorBrush}" />
                 </Canvas>
@@ -378,11 +381,6 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid.Transitions>
-                        <TransitionCollection>
-                            <EntranceThemeTransition FromHorizontalOffset="-32" IsStaggeringEnabled="False" />
-                        </TransitionCollection>
-                    </Grid.Transitions>
                     <!-- The header is separate; the floating editor overlays the canvas. -->
                     <Border Grid.Row="0" MinHeight="64"
                             Background="{ThemeResource MicaGoContactBarBrush}"
