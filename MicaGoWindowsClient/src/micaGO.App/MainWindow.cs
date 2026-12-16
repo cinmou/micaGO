@@ -20,6 +20,7 @@ public sealed class MainWindow : Window
     private readonly Grid _windowRoot = new() { Background = null };
     private readonly RowDefinition _titleBarRow = new() { Height = new GridLength(32) };
     private readonly Grid _appTitleBar = new() { Background = null };
+    private readonly FrameworkElement _titleBarBrand = TitleBarBrand.Create();
     private readonly ShellPage _shellPage;
     private bool _hiddenToTray;
     private bool _isActive = true;
@@ -64,7 +65,7 @@ public sealed class MainWindow : Window
     {
         _windowRoot.RowDefinitions.Add(_titleBarRow);
         _windowRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _appTitleBar.Children.Add(TitleBarBrand.Create());
+        _appTitleBar.Children.Add(_titleBarBrand);
         _windowRoot.Children.Add(_appTitleBar);
         Grid.SetRow(_shellPage, 1);
         _windowRoot.Children.Add(_shellPage);
@@ -96,6 +97,7 @@ public sealed class MainWindow : Window
     {
         _isActive = args.WindowActivationState != Microsoft.UI.Xaml.WindowActivationState.Deactivated;
         if (_isActive) _hiddenToTray = false;
+        TitleBarBrand.SetWindowActive(_titleBarBrand, _isActive);
         UpdateWindowViewedState();
     }
 

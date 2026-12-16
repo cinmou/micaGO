@@ -16,8 +16,9 @@ public sealed class ConnectionWindow : Window
     private const double WindowWidth = 640;
     private const double WindowHeight = 560;
     private readonly Grid _windowRoot = new() { Background = null };
-    private readonly RowDefinition _titleBarRow = new() { Height = new GridLength(40) };
+    private readonly RowDefinition _titleBarRow = new() { Height = new GridLength(32) };
     private readonly Grid _appTitleBar = new() { Background = null };
+    private readonly FrameworkElement _titleBarBrand = TitleBarBrand.Create();
     private readonly ConnectionPage _connectionPage;
 
     public ConnectionWindow()
@@ -30,7 +31,12 @@ public sealed class ConnectionWindow : Window
         AppServices.Current.Localization.ApplyTypography(_connectionPage);
         Content = BuildContent();
         AppServices.Current.Localization.LanguageChanged += Localization_LanguageChanged;
-        Closed += (_, _) => AppServices.Current.Localization.LanguageChanged -= Localization_LanguageChanged;
+        Closed += (_, _) =>
+        {
+            AppServices.Current.Localization.LanguageChanged -= Localization_LanguageChanged;
+            Activated -= ConnectionWindow_Activated;
+        };
+        Activated += ConnectionWindow_Activated;
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
             ExtendsContentIntoTitleBar = true;
@@ -53,12 +59,15 @@ public sealed class ConnectionWindow : Window
     {
         _windowRoot.RowDefinitions.Add(_titleBarRow);
         _windowRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _appTitleBar.Children.Add(TitleBarBrand.Create());
+        _appTitleBar.Children.Add(_titleBarBrand);
         _windowRoot.Children.Add(_appTitleBar);
         Grid.SetRow(_connectionPage, 1);
         _windowRoot.Children.Add(_connectionPage);
         return _windowRoot;
     }
+
+    private void ConnectionWindow_Activated(object sender, WindowActivatedEventArgs args) =>
+        TitleBarBrand.SetWindowActive(_titleBarBrand, args.WindowActivationState != Microsoft.UI.Xaml.WindowActivationState.Deactivated);
 
     private void Localization_LanguageChanged(object? sender, EventArgs e)
     {
