@@ -62,6 +62,38 @@ class _SlowSecurePlatform extends TestFlutterSecureStoragePlatform {
   }
 }
 
+class _HardwareStore extends HardwareCredentialStorage {
+  String? value;
+  bool fail = false;
+  int probes = 0;
+  int writes = 0;
+  int reads = 0;
+  @override
+  Future<void> probe() async {
+    probes++;
+    if (fail) throw StateError('hardware unavailable');
+  }
+
+  @override
+  Future<String?> read() async {
+    reads++;
+    if (fail) throw StateError('hardware unavailable');
+    return value;
+  }
+
+  @override
+  Future<void> write(String raw) async {
+    writes++;
+    if (fail) throw StateError('hardware unavailable');
+    value = raw;
+  }
+
+  @override
+  Future<void> delete() async {
+    value = null;
+  }
+}
+
 class _SoftwareStore extends SoftwareCredentialStorage {
   String? value;
   bool fail = false;
@@ -378,6 +410,106 @@ void main() {
         '{"endpoint":"https://fcm.googleapis.com/wp/abc"}',
       );
       expect((await backgroundStore.loadProfile())?.deviceId, profile.deviceId);
+      expect(secure.reads, 0);
+      expect(secure.writes, 0);
+    },
+  );
+
+  test(
+    'Android prefers dedicated hardware KeyStore backend across restarts without touching flutter_secure_storage',
+    () async {
+      final hardware = _HardwareStore();
+      final hwStore = SecureStore(
+        fallback: prefs,
+        hardware: hardware,
+        software: software,
+      );
+      await hwStore.prepareCredentialStorage();
+      await hwStore.saveProfile(profile);
+
+      expect(hardware.probes, 1);
+      expect(hardware.writes, 1);
+      expect(secure.writes, 0);
+      expect(await hwStore.compatibilityStorageEnabled(), isFalse);
+
+      // Simulate 2nd and 3rd cold launches.
+      for (var launch = 2; launch <= 3; launch++) {
+        final restarted = SecureStore(
+          fallback: prefs,
+          hardware: hardware,
+          software: software,
+        );
+        final restored = await restarted.loadProfile();
+        expect(restored?.deviceId, profile.deviceId);
+        expect(restored?.token, profile.token);
+      }
+      expect(secure.reads, 0);
+      expect(secure.writes, 0);
+    },
+  );
+
+  test(
+    'legacy flutter_secure_storage profile migrates transparently to hardware backend on load',
+    () async {
+      final hardware = _HardwareStore();
+      secure.data['micago.connection_profile.v1'] = jsonEncode(
+        profile.toJson(),
+      );
+      final upgrading = SecureStore(
+        fallback: prefs,
+        hardware: hardware,
+        software: software,
+      );
+      final restored = await upgrading.loadProfile();
+      expect(restored?.deviceId, profile.deviceId);
+      // Allow the unawaited migration microtask to finish.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(hardware.value, isNotNull);
+      expect(secure.data['micago.connection_profile.v1'], isNull);
+
+      final nextLaunch = SecureStore(
+        fallback: prefs,
+        hardware: hardware,
+        software: software,
+      );
+      secure.reads = 0;
+      expect((await nextLaunch.loadProfile())?.token, profile.token);
+      expect(secure.reads, 0);
+    },
+  );
+
+  test(
+    'healthy hardware KeyStore rescues a device previously trapped in compatibility mode on re-pair',
+    () async {
+      final hardware = _HardwareStore();
+      await prefs.setBool('micago.credential_software_backend.v1', true);
+      software.value = jsonEncode(profile.toJson());
+      final trappedStore = SecureStore(
+        fallback: prefs,
+        hardware: hardware,
+        software: software,
+      );
+      expect(await trappedStore.compatibilityStorageEnabled(), isTrue);
+
+      await trappedStore.prepareCredentialStorage();
+      expect(await trappedStore.compatibilityStorageEnabled(), isFalse);
+      await trappedStore.saveProfile(profile);
+      expect(hardware.value, isNotNull);
+      expect(software.value, isNull);
+    },
+  );
+
+  test(
+    'Android non-secret preferences stay in SharedPreferencesAsync without hitting flutter_secure_storage',
+    () async {
+      final hardware = _HardwareStore();
+      final androidStore = SecureStore(
+        fallback: prefs,
+        hardware: hardware,
+        software: software,
+      );
+      await androidStore.writeValue('micago.theme.mode', 'dark');
+      expect(await androidStore.readValue('micago.theme.mode'), 'dark');
       expect(secure.reads, 0);
       expect(secure.writes, 0);
     },

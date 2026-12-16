@@ -16,3 +16,13 @@
 -keep class com.google.android.odml.image.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
+
+# Keep credential storage, flutter_secure_storage enums/ciphers, Tink crypto,
+# and UnifiedPush classes intact under R8 full mode in release APKs.
+-keep class com.micago.credentials.** { *; }
+-keep class com.micago.message.mica_go.** { *; }
+-keep class com.it_nomads.fluttersecurestorage.** { *; }
+-keep class com.google.crypto.tink.** { *; }
+-keep class org.unifiedpush.** { *; }
+-dontwarn com.google.crypto.tink.**
+-dontwarn org.unifiedpush.**

@@ -18,7 +18,7 @@ import 'core/theme_controller.dart';
 import 'features/contacts/contacts_service.dart';
 import 'features/settings/message_display_controller.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!isLinuxDesktop) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
@@ -28,6 +28,9 @@ Future<void> main() async {
   // headless engine, so its callbacks must exist before anything else.
   installUnifiedPushBackgroundHooks();
   await initializeUnifiedPush();
+  if (args.contains('--unifiedpush-bg')) {
+    return;
+  }
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     debugPrint('[Startup] FlutterError: ${details.exception}');

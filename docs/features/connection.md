@@ -42,7 +42,7 @@ Flutter 只把带 `error.code = unauthorized` 的 micaGO 401 识别为凭据拒�
 
 Flutter 后台通知操作可能使用较早保存的线路，失败时不自行删除配对；回到前台后由统一线路选择确认。消息发送仍不自动重试，避免重复发送。
 
-Android 默认用 Keystore 保存凭据。部分设备 Keystore 无法工作时，只能经用户明确选择改用软件加密存储；不能自动回退到明文。Windows 用 Credential Manager，普通连接配置文件不包含凭据。Linux 的存储行为需要在目标桌面环境核对。
+Android 默认使用独立的无生物识别限制 AndroidKeyStore AES-256-GCM 原子文件（`micago_hw_credentials_v1`）保存凭据，旧版 `flutter_secure_storage` 中的凭据会在首次读取后平滑迁移；非机密偏好不写入 Keystore。若此前正常设备被误困在兼容模式，重新配对探测硬件 Keystore 正常后会自动退出兼容模式。仅当设备硬件 Keystore 确实不可用时，才经用户明确同意改用软件加密存储；不能自动回退到明文。Windows 用 Credential Manager，普通连接配置文件不包含凭据。Linux 的存储行为需要在目标桌面环境核对。
 
 Linux 使用系统 Secret Service 保存设备凭据。读取已有配对及开始新配对时，先通过 D-Bus 激活 `org.freedesktop.secrets`。若该服务名不能自动激活，则尝试 KDE 已安装的 `org.kde.secretservicecompat`，由 KSecretD 提供标准接口。兑换一次性邀请码前，复用安全存储读写探针确认凭据能写入并读回。服务不可用或密钥环锁定时给出对应提示，保留已有凭据，用户恢复服务后可重试。
 
