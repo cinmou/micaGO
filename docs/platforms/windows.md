@@ -72,6 +72,6 @@ Ctrl+F 搜索，F6 / Shift+F6 切区域，Shift+F10 / 菜单键打开消息菜�
 
 ## 打包与验证
 
-使用 [package-release-x64.ps1](../../MicaGoWindowsClient/scripts/package-release-x64.ps1) 的正常 x64 Release build 输出，再由安装器脚本包装。客户端每天静默检查一次 GitHub Releases 并缓存检查结果与已跳过版本；发现包含 Windows 安装包的新版本时，在设置/关于入口显示角标并通过侧栏 `InfoBar` 提示，弹窗展示更新说明并支持流式下载、SHA-256 校验后拉起 Inno Setup 安装器并优雅退出当前进程（含托盘释放）。升级时，Inno Setup 用 `AppMutex` 在解包前提示退出仍在运行的 micaGO（包括托盘状态）。旧版本没有这个标记，点击安装时检查旧进程并提示退出。进程路径不可读时，检查同名进程及安装目录中已有的 EXE，避免 Restart Manager 无权限关闭进程时直接开始解包。Restart Manager 仍检查待替换的 EXE 和 DLL。验收时分别用前台和托盘状态运行旧版再启动安装器，确认退出后能继续升级。不要换成旧的 RID-specific self-contained publish 路径；它曾在激活 Page XBF 时崩溃。
+使用 [package-release-x64.ps1](../../MicaGoWindowsClient/scripts/package-release-x64.ps1) 的正常 x64 Release build 输出，再由安装器脚本包装。客户端每天静默检查一次 GitHub Releases 并缓存检查结果与已跳过版本；发现包含 Windows 安装包的新版本时，在设置/关于入口显示角标并通过侧栏 `InfoBar` 提示，弹窗展示更新说明并支持流式下载、SHA-256 校验后拉起 Inno Setup 安装器并优雅退出当前进程（含托盘释放）。升级与卸载时，Inno Setup 在 `PrepareToInstall` / `InitializeUninstall` 中自动关闭运行中的 `micaGO.App.exe`（包括托盘驻留状态）：先通过 `Local\micaGO.App.Shutdown` 事件请求新版优雅退出（释放托盘图标与句柄），对不支持该事件的旧版依次回退到 `taskkill /IM` 与 `taskkill /F /T /IM`，并保留 Restart Manager 检查；仅在跨权限无法自动关闭时提示用户手动退出。验收时分别用前台和托盘状态运行旧版再启动安装器，确认能自动关闭并继续升级。不要换成旧的 RID-specific self-contained publish 路径；它曾在激活 Page XBF 时崩溃。
 
 [Core 契约测试](../../MicaGoWindowsClient/tests/micaGO.Core.ContractTests) 覆盖语义与协议；原生构建、Release 启动、DPI、主题、IME、辅助功能、通知和摄像头要在 Windows 上检查。不要把文档中的历史测试数量当作当前覆盖数量。

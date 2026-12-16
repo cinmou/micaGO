@@ -36,7 +36,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=force
-AppMutex=micaGO.App.Running
+CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 SetupLogging=yes
 VersionInfoCompany=micaGO
@@ -69,44 +69,108 @@ Name: "{autodesktop}\micaGO"; Filename: "{app}\{#AppExeName}"; Tasks: desktopico
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,micaGO}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function InstalledAppIsRunning: Boolean;
+const
+  EVENT_MODIFY_STATE = $0002;
+
+function OpenEvent(dwDesiredAccess: DWORD; bInheritHandle: BOOL; lpName: string): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function SetEvent(hEvent: THandle): BOOL;
+  external 'SetEvent@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsAppProcessRunning: Boolean;
 var
-  Locator, Wmi, Processes, Process: Variant;
-  AppPath, ProcessPath: String;
-  Index: Integer;
+  Locator, Wmi, Processes: Variant;
 begin
-  Result := False;
-  AppPath := ExpandConstant('{app}\{#AppExeName}');
+  Result := CheckForMutexes('micaGO.App.Running');
+  if Result then
+    Exit;
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Wmi := Locator.ConnectServer('.', 'root\CIMV2');
-    Processes := Wmi.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE Name = ''{#AppExeName}''');
-    for Index := 0 to Processes.Count - 1 do
-    begin
-      Process := Processes.ItemIndex(Index);
-      ProcessPath := '';
-      if not VarIsNull(Process.ExecutablePath) then
-        ProcessPath := Process.ExecutablePath;
-      // WMI can report the process name without exposing its path.
-      if (CompareText(ProcessPath, AppPath) = 0) or
-         ((ProcessPath = '') and FileExists(AppPath)) then
-      begin
-        Result := True;
-        Exit;
-      end;
-    end;
+    Processes := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''{#AppExeName}''');
+    Result := Processes.Count > 0;
   except
     Log('Could not check for a running micaGO process: ' + GetExceptionMessage);
   end;
 end;
 
-function NextButtonClick(CurPageID: Integer): Boolean;
+function WaitForAppExit(TimeoutMs: Integer): Boolean;
+var
+  Elapsed: Integer;
 begin
-  Result := True;
-  if (CurPageID = wpReady) and InstalledAppIsRunning then
+  Elapsed := 0;
+  while IsAppProcessRunning and (Elapsed < TimeoutMs) do
   begin
-    Log('micaGO is still running from the selected installation directory.');
+    Sleep(100);
+    Elapsed := Elapsed + 100;
+  end;
+  Result := not IsAppProcessRunning;
+end;
+
+procedure SignalGracefulShutdown;
+var
+  EventHandle: THandle;
+begin
+  EventHandle := OpenEvent(EVENT_MODIFY_STATE, False, 'Local\micaGO.App.Shutdown');
+  if EventHandle <> 0 then
+  begin
+    Log('Signaling running micaGO instance to exit gracefully.');
+    SetEvent(EventHandle);
+    CloseHandle(EventHandle);
+  end;
+end;
+
+function StopRunningApp: Boolean;
+var
+  ResultCode: Integer;
+begin
+  if not IsAppProcessRunning then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  // 1. Ask newer micaGO instances (including tray-hidden ones) to exit cleanly.
+  SignalGracefulShutdown;
+  if WaitForAppExit(2500) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  // 2. Try standard WM_CLOSE for older instances without the shutdown event.
+  Log('Attempting graceful taskkill for micaGO.');
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if WaitForAppExit(1500) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  // 3. Force-close instances that swallowed WM_CLOSE (e.g. older tray-hidden builds).
+  Log('Force-closing running micaGO process before file replacement.');
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := WaitForAppExit(3000);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not StopRunningApp then
+  begin
+    Log('micaGO is still running and could not be closed automatically.');
+    Result := CustomMessage('ExitRunningApp');
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := StopRunningApp;
+  if not Result then
+  begin
+    Log('micaGO is still running during uninstall and could not be closed automatically.');
     SuppressibleMsgBox(CustomMessage('ExitRunningApp'), mbInformation, MB_OK, IDOK);
-    Result := False;
   end;
 end;

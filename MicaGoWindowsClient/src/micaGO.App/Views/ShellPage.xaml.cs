@@ -1519,7 +1519,7 @@ public sealed partial class ShellPage : Page
     private async Task ShowSendErrorAsync(string message)
     {
         var l=AppServices.Current.Localization;
-        await new ContentDialog{Title=l["sendFailed"],Content=message,CloseButtonText=l["close"],XamlRoot=XamlRoot}.ShowAsync();
+        await new ContentDialog{Title=l["sendFailed"],Content=message,CloseButtonText=l["close"],XamlRoot=XamlRoot,RequestedTheme=ActualTheme}.ShowAsync();
     }
     private void Thread_DragOver(object sender,DragEventArgs e)
     {
@@ -1545,20 +1545,57 @@ public sealed partial class ShellPage : Page
         var target=_viewModel?.SelectedChat?.ListKey;if(target is null)return;e.Handled=true;
         try{await StageDataPackageAsync(package,target);}catch(Exception error){await ShowSendErrorAsync(error.Message);}
     }
+
+    // Unpackaged WinUI 3 apps have no MSIX package identity, so ApplicationData.Current
+    // throws 0x80073D54. Stage pasted/dropped virtual items under %TEMP%\micaGO-paste instead.
+    private static async Task<StorageFolder> GetPasteTempFolderAsync()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "micaGO-paste");
+        Directory.CreateDirectory(directory);
+        return await StorageFolder.GetFolderFromPathAsync(directory);
+    }
+
     private async Task StageDataPackageAsync(DataPackageView package,string target)
     {
         var entries=new List<(string Path, bool IsTemp)>();
+        StorageFolder? tempFolder = null;
         if(package.Contains(StandardDataFormats.StorageItems))foreach(var file in (await package.GetStorageItemsAsync()).OfType<StorageFile>()) {
             if(!string.IsNullOrWhiteSpace(file.Path)){entries.Add((file.Path, false));continue;}
-            var copied=await file.CopyAsync(ApplicationData.Current.TemporaryFolder,file.Name,NameCollisionOption.GenerateUniqueName);
+            tempFolder ??= await GetPasteTempFolderAsync();
+            var copied=await file.CopyAsync(tempFolder,file.Name,NameCollisionOption.GenerateUniqueName);
             entries.Add((copied.Path, true));
         }
         if(entries.Count==0&&package.Contains(StandardDataFormats.Bitmap)) {
-            var bitmap=await package.GetBitmapAsync();using var source=await bitmap.OpenReadAsync();
+            var bitmap=await package.GetBitmapAsync();
+            using var source=await bitmap.OpenReadAsync();
             var decoder=await BitmapDecoder.CreateAsync(source);
-            var file=await ApplicationData.Current.TemporaryFolder.CreateFileAsync($"micaGO-paste-{Guid.NewGuid():N}.png",CreationCollisionOption.GenerateUniqueName);
-            using(var destination=await file.OpenAsync(FileAccessMode.ReadWrite)) {
-                var encoder=await BitmapEncoder.CreateForTranscodingAsync(destination,decoder);await encoder.FlushAsync();
+            var alphaMode=decoder.BitmapAlphaMode==BitmapAlphaMode.Ignore?BitmapAlphaMode.Ignore:BitmapAlphaMode.Straight;
+            var pixels=await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                alphaMode,
+                new BitmapTransform(),
+                ExifOrientationMode.RespectExifOrientation,
+                ColorManagementMode.DoNotColorManage);
+            var dpiX=decoder.DpiX>0?decoder.DpiX:96.0;
+            var dpiY=decoder.DpiY>0?decoder.DpiY:96.0;
+            tempFolder ??= await GetPasteTempFolderAsync();
+            var file=await tempFolder.CreateFileAsync($"micaGO-paste-{Guid.NewGuid():N}.png",CreationCollisionOption.GenerateUniqueName);
+            try {
+                using var destination=await file.OpenAsync(FileAccessMode.ReadWrite);
+                var encoder=await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId,destination);
+                encoder.SetPixelData(
+                    BitmapPixelFormat.Bgra8,
+                    alphaMode,
+                    decoder.OrientedPixelWidth,
+                    decoder.OrientedPixelHeight,
+                    dpiX,
+                    dpiY,
+                    pixels.DetachPixelData());
+                await encoder.FlushAsync();
+            }
+            catch {
+                TryDeleteTempFile(file.Path);
+                throw;
             }
             entries.Add((file.Path, true));
         }

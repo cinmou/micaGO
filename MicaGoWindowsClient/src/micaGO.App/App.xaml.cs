@@ -17,8 +17,11 @@ public partial class App : Application
     private static bool _isExiting;
     private static bool _servicesDisposed;
     private static TrayIconService? _tray;
-    // Keep the Inno Setup AppMutex marker open for the primary process lifetime.
+    // Keep the Inno Setup marker open and listen for graceful shutdown requests
+    // from the installer/uninstaller (works even when hidden in the system tray).
     private static Mutex? _installerMutex;
+    private static EventWaitHandle? _shutdownEvent;
+    private static RegisteredWaitHandle? _shutdownWait;
     private static readonly object _pendingNotificationGate = new();
     private static (string ChatId, string? DeviceId, long Through)? _pendingNotificationActivation;
 
@@ -76,6 +79,7 @@ public partial class App : Application
         }
 
         _installerMutex = new Mutex(false, "micaGO.App.Running");
+        RegisterInstallerShutdownSignal(dispatcher);
         await LaunchAsync();
 #endif
     }
@@ -275,15 +279,37 @@ public partial class App : Application
         if (window is MainWindow main) main.NotifyShownFromTray();
     }
 
+    private static void RegisterInstallerShutdownSignal(Microsoft.UI.Dispatching.DispatcherQueue dispatcher)
+    {
+        try
+        {
+            _shutdownEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\micaGO.App.Shutdown");
+            _shutdownWait = ThreadPool.RegisterWaitForSingleObject(
+                _shutdownEvent,
+                static (state, timedOut) =>
+                {
+                    if (timedOut || state is not Microsoft.UI.Dispatching.DispatcherQueue queue) return;
+                    queue.TryEnqueue(RequestGracefulExit);
+                },
+                dispatcher,
+                Timeout.Infinite,
+                executeOnlyOnce: true);
+        }
+        catch { }
+    }
+
     internal static void RequestGracefulExit() => ExitFromTray();
 
     private static void ExitFromTray()
     {
         _isExiting = true;
+        _shutdownWait?.Unregister(null); _shutdownWait = null;
+        _shutdownEvent?.Dispose(); _shutdownEvent = null;
         _tray?.Dispose(); _tray = null;
         MainWindow?.Close();
         _connectionWindow?.Close();
         DisposeServices();
+        _installerMutex?.Dispose(); _installerMutex = null;
         Current.Exit();
     }
 
