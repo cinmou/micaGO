@@ -40,6 +40,11 @@ final class BackendController: ObservableObject {
     @Published private(set) var binarySource: String = "none"  // bundled | override | default | none
     @Published private(set) var launchedBindAddress: String?
 
+    var hasUnrecoveredFailure: Bool {
+        guard case .failed = processState else { return false }
+        return !intentionalStop && (!autoRestart || restartWork == nil)
+    }
+
     // Persisted settings
     @Published var userBinaryPath: String { didSet { defaults.set(userBinaryPath, forKey: K.binaryPath) } }
     @Published var manageLifecycleWithApp: Bool { didSet { defaults.set(manageLifecycleWithApp, forKey: K.autoStart) } }
@@ -322,8 +327,8 @@ final class BackendController: ObservableObject {
         restartWork?.cancel(); restartWork = nil
         healthyResetWork?.cancel(); healthyResetWork = nil
         nextRestartInfo = nil
-        guard let proc = process else { return }
         intentionalStop = true
+        guard let proc = process else { return }
         processState = .stopping
         appendLog("stopping backend…")
         proc.terminate()

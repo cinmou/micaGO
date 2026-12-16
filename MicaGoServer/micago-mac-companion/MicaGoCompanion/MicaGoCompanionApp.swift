@@ -249,11 +249,14 @@ final class MenuBarStatusItemController: NSObject, NSMenuDelegate {
 
 /// AppDelegate owns app-lifetime bootstrap (so polling/auto-start run even when
 /// launched silently with no window) and clean shutdown of the child backend.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var menuBarStatusItem: MenuBarStatusItemController?
+    private let faultNotifications = FaultNotifications()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        faultNotifications.installDelegate()
         menuBarStatusItem = MenuBarStatusItemController(
             model: AppModel.shared,
             runtime: RuntimeMonitor.shared,
@@ -299,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppModel.shared.refreshAfterBackendStart()
             AppModel.shared.startPolling()
             RuntimeMonitor.shared.startMonitoring()
+            faultNotifications.start()
             await ContactsStore.shared.loadIfAuthorized()
             if ContactsStore.shared.loaded {
                 await AppModel.shared.syncContactCache(
@@ -310,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        faultNotifications.stop()
         BackendController.shared.shutdownForQuitIfNeeded()
         TunnelController.shared.shutdownForQuit()
         RuntimeMonitor.shared.releaseKeepAwake()

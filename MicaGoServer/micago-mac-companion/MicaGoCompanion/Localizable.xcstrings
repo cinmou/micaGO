@@ -1,6 +1,38 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Cloudflare Tunnel could not connect. Check its status in Connections.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare Tunnel 未能连接，请在「连接」页面查看状态。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare Tunnel 無法連線，請到「連線」頁面查看狀態。"
+          }
+        }
+      }
+    },
+    "Open Messages on this Mac to send messages from paired devices.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在这台 Mac 上打开「信息」，已配对设备才能发送消息。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在這台 Mac 上打開「訊息」，已配對裝置才能傳送訊息。"
+          }
+        }
+      }
+    },
     "Refresh": {
       "localizations": {
         "zh-Hans": {
@@ -3584,6 +3616,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "待確認 / 延遲比對的傳送"
+          }
+        }
+      }
+    },
+    "The micaGO server could not start or stopped unexpectedly.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "micaGO 服务端启动失败或意外停止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "micaGO 伺服器無法啟動或意外停止。"
           }
         }
       }

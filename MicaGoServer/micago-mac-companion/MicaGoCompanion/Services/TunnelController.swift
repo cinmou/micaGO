@@ -117,6 +117,15 @@ final class TunnelController: ObservableObject {
         }
     }
 
+    var hasUnregisteredTunnel: Bool {
+        guard !intentionalStop else { return false }
+        switch state {
+        case .starting, .failed: return true
+        case .stopped: return startWithServer && lastObservedServerHealthy == true
+        default: return false
+        }
+    }
+
     // MARK: - Discovery (async, never blocks the main thread)
 
     /// Result bundle produced by the background probes.
@@ -253,6 +262,7 @@ final class TunnelController: ObservableObject {
     private func launch() {
         guard !quitting, process == nil, recovery.enabled else { return }
         lifecycleGeneration = UUID()
+        intentionalStop = false
         guard let path = cloudflaredPath, configFound else {
             cancelRecovery()
             let reason = cloudflaredPath == nil
@@ -269,7 +279,6 @@ final class TunnelController: ObservableObject {
             return
         }
 
-        intentionalStop = false
         lastError = nil
         connectedAt = nil
         processOutput = ""
