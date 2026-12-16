@@ -120,4 +120,4 @@ cd MicaGoFlutterClient/linux/packaging/aur && makepkg -si
 
 [BlueBubbles](https://github.com/BlueBubblesApp) 與 [imsg](https://imsg.sh) 為 Messages 行為研究提供參考，它們是獨立專案。第三方圖形與函式庫保留各自[聲明](MicaGoWindowsClient/THIRD-PARTY-NOTICES.md)與[符號來源](MicaGoFlutterClient/tool/compat_symbols/NOTICE.md)。
 
-made with ♥️ for everyone
+Made with ❤️ for everyone.

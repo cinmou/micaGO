@@ -357,7 +357,7 @@
                                      HorizontalAlignment="Left" Click="AboutOpenSourceLink_Click">
                         <TextBlock x:Name="AboutOpenSourceLabel" Style="{StaticResource CaptionTextBlockStyle}"/>
                     </HyperlinkButton>
-                    <TextBlock Text="made with ♥️ for everyone" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" Margin="0,20,0,12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="Made with ❤️ for everyone." Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Center" Margin="0,20,0,12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
 
                 <StackPanel x:Name="DeveloperSection" Spacing="4" Visibility="Collapsed">

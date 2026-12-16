@@ -1316,7 +1316,7 @@ private struct AboutPage: View {
             .disabled(!updates.canCheckForUpdates)
         }
 
-        Text(verbatim: "made with ♥️ for everyone")
+        Text(verbatim: "Made with ❤️ for everyone.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .center)

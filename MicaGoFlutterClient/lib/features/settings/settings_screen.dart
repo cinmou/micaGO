@@ -306,7 +306,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Built with ♥️ for everyone.',
+              'Made with ❤️ for everyone.',
               style: Theme.of(
                 context,
               ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
@@ -3085,7 +3085,7 @@ class _AboutBodyState extends State<_AboutBody> {
         ),
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 24),
-          child: Text('made with ♥️ for everyone', textAlign: TextAlign.center),
+          child: Text('Made with ❤️ for everyone.', textAlign: TextAlign.center),
         ),
       ],
     );

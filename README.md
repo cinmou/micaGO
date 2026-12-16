@@ -120,4 +120,4 @@ For code changes, start with [architecture](docs/ARCHITECTURE.md), [build/test/r
 
 [BlueBubbles](https://github.com/BlueBubblesApp) and [imsg](https://imsg.sh) informed research into Messages behavior. They are independent projects. Third-party graphics and libraries retain their [notices](MicaGoWindowsClient/THIRD-PARTY-NOTICES.md) and [symbol attribution](MicaGoFlutterClient/tool/compat_symbols/NOTICE.md).
 
-made with ♥️ for everyone
+Made with ❤️ for everyone.
