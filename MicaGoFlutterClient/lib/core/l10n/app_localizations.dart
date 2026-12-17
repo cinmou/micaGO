@@ -61,8 +61,6 @@ const _strings = {
     'desktop.contacts': "Contacts",
     'desktop.data': "Data",
     'desktop.importContacts': "Import contacts (.vcf)",
-    'desktop.contactsLocal':
-        "{n} local contacts. Import names, phone numbers, emails and photos. Stored locally.",
     'desktop.clearContacts': "Clear imported contacts",
     'desktop.contactsImported':
         "Imported {n} contacts and skipped {skipped} unusable entries.",
@@ -611,7 +609,6 @@ const _strings = {
     'desktop.contacts': "联系人",
     'desktop.data': "数据管理",
     'desktop.importContacts': "导入联系人（.vcf）",
-    'desktop.contactsLocal': "已保存 {n} 位本地联系人。导入姓名、电话、邮箱和头像，保存在本机。",
     'desktop.clearContacts': "清除已导入联系人",
     'desktop.contactsImported': "已导入 {n} 位联系人，跳过 {skipped} 条无法解析或没有可用电话、邮箱的记录。",
     'desktop.contactPhotosFailed': '有 {n} 个头像无法导入，联系人资料已保留。',
@@ -1118,7 +1115,6 @@ const _strings = {
     'desktop.contacts': "聯絡人",
     'desktop.data': "資料管理",
     'desktop.importContacts': "匯入聯絡人（.vcf）",
-    'desktop.contactsLocal': "已儲存 {n} 位本機聯絡人。匯入姓名、電話、電子郵件及頭像，儲存在本機。",
     'desktop.clearContacts': "清除已匯入聯絡人",
     'desktop.contactsImported':
         "已匯入 {n} 位聯絡人，略過 {skipped} 筆無法解析或沒有可用電話、電子郵件的記錄。",

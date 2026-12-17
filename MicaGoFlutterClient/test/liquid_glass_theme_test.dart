@@ -68,6 +68,19 @@ class _TestCache extends LocalCacheStore {
   Future<List<ChatSummary>> hiddenChats() async => hiddenChatItems;
 
   @override
+  Future<Set<String>> legacyHiddenChatGuids() async =>
+      hiddenChatItems.map((chat) => chat.guid).toSet();
+
+  @override
+  Future<void> applyChatVisibility(Set<String> hidden) async {}
+
+  @override
+  Future<int> hiddenChatCount() async => hiddenChatItems.length;
+
+  @override
+  Future<int> hiddenMessageCount() async => 0;
+
+  @override
   Future<List<MessageModel>> listMessages(
     String chatGuid, {
     int? limit = 200,

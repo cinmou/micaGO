@@ -82,13 +82,9 @@ class _ContactsMatchingTileState extends State<ContactsMatchingTile> {
           ListTile(
             leading: const Icon(Icons.contacts_outlined),
             title: Text(strings.t('desktop.importContacts')),
-            subtitle: Text(
-              contacts.status == ContactsStatus.denied
-                  ? strings.t('contacts.readFailed')
-                  : strings
-                        .t('desktop.contactsLocal')
-                        .replaceAll('{n}', '${contacts.importedContactCount}'),
-            ),
+            subtitle: contacts.status == ContactsStatus.denied
+                ? Text(strings.t('contacts.readFailed'))
+                : null,
             trailing: _busy
                 ? const SizedBox(
                     width: 20,

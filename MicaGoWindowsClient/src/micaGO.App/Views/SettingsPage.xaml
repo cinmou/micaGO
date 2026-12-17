@@ -266,7 +266,7 @@
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xEDE1;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock x:Name="ImportVcfLabel" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="VcfImportStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="VcfImportStatus" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
                                 <Button x:Name="ImportVcfButton" Click="ImportVcfButton_Click"/>

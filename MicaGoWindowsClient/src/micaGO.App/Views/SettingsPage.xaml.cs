@@ -74,7 +74,6 @@ public sealed partial class SettingsPage : Page
         ApplyText();
         await LoadSmsStateAsync();
         _loading=false;services.Notifications.Enabled=NotificationToggle.IsOn;services.Notifications.ShowMessageText=NotificationPreviewToggle.IsOn;ApplyText();ApplySection(_context?.Section??"general");
-        await RestoreVcfSummaryAsync();
         UpdateHiddenContactsStatus();
         await LoadTestContactStateAsync();
     }
@@ -154,18 +153,6 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private const string VcfSummaryKey = "contacts.vcfSummary";
-
-    /// <summary>The last import result is persisted so the Contacts page still
-    /// shows it after an app restart (the contacts themselves already survive).</summary>
-    private async Task RestoreVcfSummaryAsync()
-    {
-        if (!string.IsNullOrWhiteSpace(VcfImportStatus.Text)) return;
-        var summary = await AppServices.Current.Cache.GetSettingAsync(VcfSummaryKey);
-        var parts = (summary ?? string.Empty).Split('|');
-        if (parts.Length >= 3)
-            VcfImportStatus.Text = string.Format(AppServices.Current.Localization["vcfImported"], parts[0], parts[1], parts[2]);
-    }
     private void ApplySettings(){var s=AppServices.Current;s.Notifications.Enabled=NotificationToggle.IsOn;s.Notifications.ShowMessageText=NotificationPreviewToggle.IsOn;NotificationPreviewToggle.IsEnabled=NotificationToggle.IsOn;var lang=LanguagePicker.SelectedIndex switch{1=>"en",2=>"zh-Hans",3=>"zh-Hant",_=>"system"};s.Localization.SetLanguage(lang);s.Notifications.HiddenBodyText=s.Localization["newMessage"];var root=App.MainWindow.Content as FrameworkElement;if(root is not null)root.RequestedTheme=ThemePicker.SelectedIndex switch{1=>ElementTheme.Light,2=>ElementTheme.Dark,_=>ElementTheme.Default};ApplyText();}
     private void AboutOpenSourceLink_Click(object sender,RoutedEventArgs e)
     {
@@ -489,17 +476,53 @@ public sealed partial class SettingsPage : Page
         var picker=new Windows.Storage.Pickers.FileOpenPicker();picker.FileTypeFilter.Add(".vcf");
         WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
         var files=await picker.PickMultipleFilesAsync();if(files.Count==0)return;
-        ImportVcfButton.IsEnabled=false;VcfImportStatus.Text=AppServices.Current.Localization["importingVcf"];
-        try{var contacts=0;var identities=0;var skipped=0;foreach(var file in files){var result=await AppServices.Current.VcfContacts.ImportAsync(file.Path);contacts+=result.ContactCount;identities+=result.IdentityCount;skipped+=result.SkippedCards;}if(_context is not null)await _context.Host.RefreshContactsAsync();VcfImportStatus.Text=string.Format(AppServices.Current.Localization["vcfImported"],contacts,identities,skipped);await AppServices.Current.Cache.SetSettingAsync(VcfSummaryKey,$"{contacts}|{identities}|{skipped}");}
-        catch(Exception exception){VcfImportStatus.Text=string.Format(AppServices.Current.Localization["vcfImportFailed"],exception.Message);}
-        finally{ImportVcfButton.IsEnabled=true;}
+        var l = AppServices.Current.Localization;
+        ImportVcfButton.IsEnabled = ClearVcfButton.IsEnabled = false;
+        ShowVcfStatus(l["importingVcf"], pending: true);
+        try
+        {
+            int contacts = 0, identities = 0, skipped = 0;
+            foreach (var file in files)
+            {
+                var result = await AppServices.Current.VcfContacts.ImportAsync(file.Path);
+                contacts += result.ContactCount;
+                identities += result.IdentityCount;
+                skipped += result.SkippedCards;
+            }
+            if (_context is not null) await _context.Host.RefreshContactsAsync();
+            ShowVcfStatus(string.Format(l["vcfImported"], contacts, identities, skipped));
+        }
+        catch (Exception exception)
+        {
+            ShowVcfStatus(string.Format(l["vcfImportFailed"], exception.Message));
+        }
+        finally { ImportVcfButton.IsEnabled = ClearVcfButton.IsEnabled = true; }
     }
+
+    private DispatcherTimer? _vcfStatusTimer;
+    private void ShowVcfStatus(string message, bool pending = false)
+    {
+        if (_vcfStatusTimer is null)
+        {
+            _vcfStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+            _vcfStatusTimer.Tick += (_, _) =>
+            {
+                _vcfStatusTimer.Stop();
+                VcfImportStatus.Visibility = Visibility.Collapsed;
+            };
+        }
+        _vcfStatusTimer.Stop();
+        VcfImportStatus.Text = message;
+        VcfImportStatus.Visibility = Visibility.Visible;
+        if (!pending) _vcfStatusTimer.Start();
+    }
+
     private async void ClearVcfButton_Click(object sender,RoutedEventArgs e)
     {
         var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["clearContactsTitle"],Content=l["clearContactsConfirm"],PrimaryButtonText=l["clearContacts"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};
         if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
         ImportVcfButton.IsEnabled=false;ClearVcfButton.IsEnabled=false;
-        try{await AppServices.Current.VcfContacts.ClearAllAsync();await AppServices.Current.Cache.SetSettingAsync(VcfSummaryKey,string.Empty);if(_context is not null)await _context.Host.RefreshContactsAsync();VcfImportStatus.Text=l["contactsCleared"];}
+        try{await AppServices.Current.VcfContacts.ClearAllAsync();if(_context is not null)await _context.Host.RefreshContactsAsync();ShowVcfStatus(l["contactsCleared"]);}
         finally{ImportVcfButton.IsEnabled=true;ClearVcfButton.IsEnabled=true;}
     }
     private void UpdateHiddenContactsStatus(){if(HiddenContactsStatus is null)return;var count=_context?.Host.HiddenChatCount??0;HiddenContactsStatus.Text=string.Format(AppServices.Current.Localization["hiddenContactsCount"],count);}
