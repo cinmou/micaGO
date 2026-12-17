@@ -2991,6 +2991,7 @@ class _AboutBody extends StatefulWidget {
 }
 
 class _AboutBodyState extends State<_AboutBody> {
+  static const _repository = 'https://github.com/cinmou/micaGO';
   static const int _debugUnlockTaps = 7;
 
   int _versionTapCount = 0;
@@ -3050,11 +3051,11 @@ class _AboutBodyState extends State<_AboutBody> {
       children: [
         Card(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
             child: Column(
               children: [
                 const _FloatingMicaGoLogo(),
-                const SizedBox(height: 22),
+                const SizedBox(height: 14),
                 Text(
                   'micaGO',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -3065,31 +3066,37 @@ class _AboutBodyState extends State<_AboutBody> {
             ),
           ),
         ),
-        const SizedBox(height: 20),
-        Text(
-          strings.t('settings.about'),
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         Card(
           child: Column(
             children: [
               _AboutInfoTile(
-                icon: Icons.auto_awesome_rounded,
+                leading: _leadingIcon(Icons.auto_awesome_rounded),
                 title: strings.t('settings.version'),
                 value: 'Muscovite v$kAppVersionDisplay',
                 onTap: _handleVersionTap,
               ),
               const Divider(height: 1),
               _AboutInfoTile(
-                icon: Icons.code_outlined,
+                leading: SizedBox(
+                  width: 40,
+                  child: Center(
+                    child: Image.asset(
+                      'lib/Assets/github.png',
+                      width: 24,
+                      height: 24,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      excludeFromSemantics: true,
+                    ),
+                  ),
+                ),
                 title: strings.t('settings.openSource'),
-                value: 'GitHub',
-                onTap: () => _openExternal('https://github.com/cinmou/MicaGo'),
+                value: _repository,
+                onTap: () => _openExternal(_repository),
               ),
               const Divider(height: 1),
               _AboutInfoTile(
-                icon: Icons.science_outlined,
+                leading: _leadingIcon(Icons.science_outlined),
                 title: strings.t('settings.status'),
                 value: _debugUnlocked
                     ? strings.t('settings.debugEnabled')
@@ -3100,7 +3107,7 @@ class _AboutBodyState extends State<_AboutBody> {
               // C74: checks GitHub for a newer release and opens the unified
               // update dialog when a newer build is available.
               _AboutInfoTile(
-                icon: Icons.system_update_alt_outlined,
+                leading: _leadingIcon(Icons.system_update_alt_outlined),
                 title: strings.t('settings.checkUpdates'),
                 value: _updateValueLabel(app, strings),
                 onTap: app.checkingUpdate ? null : _runUpdateCheck,
@@ -3450,13 +3457,13 @@ class _FloatingMicaGoLogoState extends State<_FloatingMicaGoLogo>
 }
 
 class _AboutInfoTile extends StatelessWidget {
-  final IconData icon;
+  final Widget leading;
   final String title;
   final String value;
   final VoidCallback? onTap;
 
   const _AboutInfoTile({
-    required this.icon,
+    required this.leading,
     required this.title,
     required this.value,
     this.onTap,
@@ -3466,14 +3473,14 @@ class _AboutInfoTile extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!isLinuxDesktop && maybeIsMiuixTheme(context, listen: true)) {
       return MicaMiuixInfoRow(
-        leading: _leadingIcon(icon),
+        leading: leading,
         title: title,
         summary: value,
         onClick: onTap,
       );
     }
     return ListTile(
-      leading: _leadingIcon(icon),
+      leading: leading,
       title: Text(title),
       subtitle: Text(value),
       onTap: onTap,

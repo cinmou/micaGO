@@ -180,11 +180,25 @@ public sealed partial class SettingsPage : Page
         ConnectionHeader.Text=l["connection"];ConnectionSubtitle.Text=l["route"];UnpairLabel.Text=l["unpair"];UnpairDescription.Text=l["unpairDescription"];DisconnectButton.Content=l["unpairConfirm"];BuildRouteRows();BehaviorHeader.Text=l["appBehavior"];TrayLabel.Text=l["tray"];TrayDescription.Text=l["trayDescription"];LanguageLabel.Text=l["language"];SmsLabel.Text=l["allowSms"];
         AppearanceHeader.Text=l["appearance"];ThemeLabel.Text=l["theme"];LocalizePickers(l);EmojiHeader.Text=l["emoji"];TwemojiFlagsLabel.Text=l["twemojiFlags"];TwemojiFlagsDescription.Text=l["twemojiFlagsDescription"];MessageDisplayHeader.Text=l["messageDisplay"];HideUnsupportedLabel.Text=l["hideUnsupported"];HideUnsupportedDescription.Text=l["hideUnsupportedBody"];MergeSystemLabel.Text=l["mergeSystem"];MergeSystemDescription.Text=l["mergeSystemBody"];MergeTapbacksLabel.Text=l["mergeTapbacks"];MergeTapbacksDescription.Text=l["mergeTapbacksBody"];EffectHintsLabel.Text=l["effectHints"];EffectHintsDescription.Text=l["effectHintsBody"];ChatBackgroundLabel.Text=l["chatBackground"];ChooseBackgroundButton.Content=l["choose"];ClearBackgroundButton.Content=l["removeBackground"];BubbleColorLabel.Text=l["bubbleColor"];BubbleColorDescription.Text=l["bubbleColorDescription"];BubbleColorPickLabel.Text=l["presetColors"];BubbleColorButtonText.Text=l["moreColors"];BuildBubbleSwatches();
         NotificationsHeader.Text=l["notifications"];NotificationLabel.Text=l["notify"];NotificationDescription.Text=l["notificationDescription"];NotificationPreviewLabel.Text=l["notificationPreview"];NotificationPreviewDescription.Text=l["notificationPreviewDescription"];
-        DataPageTitle.Text=l["data"];ContactsHeader.Text=l["contacts"];ContactsHint.Text=l["contactsHint"];MacContactsSyncLabel.Text=l["macContactsSync"];UpdateMacContactsSyncStatus();ImportVcfLabel.Text=l["importVcf"];ImportVcfButton.Content=l["chooseVcf"];ClearVcfButton.Content=l["clearContacts"];HiddenMessagesLabel.Text=l["hiddenMessages"];HiddenContactsLabel.Text=l["hiddenContacts"];StorageHeader.Text=l["cache"];CacheLabel.Text=l["cacheLabel"];ClearCacheHint.Text=l["clearCache"];ClearCacheButton.Content=l["clearCacheButton"];
+        DataPageTitle.Text=l["data"];ContactsHeader.Text=l["contacts"];MacContactsSyncLabel.Text=l["macContactsSync"];UpdateMacContactsSyncStatus();ImportVcfLabel.Text=l["importVcf"];ImportVcfButton.Content=l["chooseVcf"];ClearVcfButton.Content=l["clearContacts"];HiddenMessagesLabel.Text=l["hiddenMessages"];HiddenContactsLabel.Text=l["hiddenContacts"];StorageHeader.Text=l["cache"];CacheLabel.Text=l["cacheLabel"];ClearCacheHint.Text=l["clearCache"];ClearCacheButton.Content=l["clearCacheButton"];
         DeveloperModeLabel.Text=l["developerMode"];TestingHeader.Text=l["developer"];TestContactLabel.Text=l["testContact"];TestContactHint.Text=l["testContactHint"];DiagnosticsHeader.Text=l["realtimeDiagnostics"];DebugSyncNowButton.Content=l["syncNow"];DebugReconnectButton.Content=l["reconnect"];DebugCopyLogButton.Content=l["copyLog"];DebugClearLogButton.Content=l["clearLog"];
-        AboutHeader.Text=l["about"];var asmVersion=typeof(SettingsPage).Assembly.GetName().Version;AboutVersionText.Text=asmVersion is null?"?":asmVersion.Revision>0?$"{asmVersion.ToString(3)} ({asmVersion.Revision})":asmVersion.ToString(3);AboutGitHubLabel.Text=l["viewOnGitHub"];AboutUpdateLabel.Text=l["checkUpdates"];AboutAutoUpdateLabel.Text=l["autoCheckUpdates"];AboutAutoUpdateDescription.Text=l["autoCheckUpdatesDescription"];ApplyCachedUpdateStatus(l);AboutOpenSourceLabel.Text=l["openSource"];
+        ApplyAboutText(l);
         ApplyToggleLabels(l);
         UpdateBackgroundStatus();UpdateHiddenContactsStatus();UpdateHiddenMessagesStatus();
+    }
+
+    private void ApplyAboutText(LocalizationService l)
+    {
+        AboutHeader.Text = l["about"];
+        var version = typeof(SettingsPage).Assembly.GetName().Version;
+        AboutVersionText.Text = version is null ? "?" : version.Revision > 0
+            ? $"{version.ToString(3)} ({version.Revision})" : version.ToString(3);
+        AboutGitHubLabel.Text = l["viewOnGitHub"];
+        AboutUpdateLabel.Text = l["checkUpdates"];
+        AboutAutoUpdateLabel.Text = l["autoCheckUpdates"];
+        AboutAutoUpdateDescription.Text = l["autoCheckUpdatesDescription"];
+        ApplyCachedUpdateStatus(l);
+        AboutOpenSourceLabel.Text = l["openSource"];
     }
 
     private ToggleSwitch[] AllSettingsToggles() =>
@@ -449,14 +463,10 @@ public sealed partial class SettingsPage : Page
     private void UpdateBackgroundStatus(){if(ChatBackgroundStatus is null)return;var l=AppServices.Current.Localization;var custom=!string.IsNullOrWhiteSpace(AppServices.Current.Appearance.ChatBackgroundPath)&&File.Exists(AppServices.Current.Appearance.ChatBackgroundPath);ChatBackgroundStatus.Text=l[custom?"customBackground":"defaultMicaBackground"];ClearBackgroundButton.IsEnabled=custom;BackgroundStretchPicker.IsEnabled=custom;}
     private void UpdateMacContactsSyncStatus()
     {
-        if (MacContactsSyncStatus is null) return;
-        var l = AppServices.Current.Localization;
-        var sc = AppServices.Current.ServerContacts;
-        if (!MacContactsSyncToggle.IsOn) { MacContactsSyncStatus.Text = l["macContactsSyncOff"]; return; }
-        if (!sc.ServerFeatureEnabled) { MacContactsSyncStatus.Text = l["macContactsSyncDisabledOnMac"]; return; }
-        MacContactsSyncStatus.Text = sc.SyncedContactCount > 0
-            ? string.Format(l["macContactsSyncCount"], sc.SyncedContactCount)
-            : l["macContactsSyncEmpty"];
+        var services = AppServices.Current;
+        MacContactsSyncStatus.Text = services.Localization["macContactsSyncDisabledOnMac"];
+        MacContactsSyncStatus.Visibility = MacContactsSyncToggle.IsOn && !services.ServerContacts.ServerFeatureEnabled
+            ? Visibility.Visible : Visibility.Collapsed;
     }
     private async void MacContactsSyncToggle_Toggled(object sender, RoutedEventArgs e)
     {
@@ -519,6 +529,8 @@ public sealed partial class SettingsPage : Page
 
     private void ApplyCachedUpdateStatus(LocalizationService l)
     {
+        AboutUpdateStatus.Visibility = AppUpdateService.Checking || AppUpdateService.LatestResult is not null
+            ? Visibility.Visible : Visibility.Collapsed;
         if (AppUpdateService.Checking)
         {
             AboutUpdateStatus.Text = l["updateChecking"];
@@ -541,7 +553,7 @@ public sealed partial class SettingsPage : Page
         {
             UpdateCheckStatus.UpToDate => l["updateUpToDate"],
             UpdateCheckStatus.Unknown => l["updateUnknown"],
-            _ => l["updateCheckNow"],
+            _ => string.Empty,
         };
         AboutUpdateButton.Content = l["updateCheckButton"];
     }

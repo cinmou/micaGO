@@ -249,7 +249,6 @@
                 <StackPanel x:Name="DataSection" Spacing="4" Visibility="Collapsed">
                     <TextBlock x:Name="DataPageTitle" Style="{StaticResource MicaGoSettingsPageTitleStyle}"/>
                     <TextBlock x:Name="ContactsHeader" Style="{StaticResource MicaGoSettingsHeaderStyle}" Margin="1,4,0,4"/>
-                    <TextBlock x:Name="ContactsHint" Margin="1,0,0,8" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -319,16 +318,16 @@
                             <Image Width="56" Height="56" Source="ms-appx:///Assets/micaGO.Windows.png"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="micaGO"/>
-                                <TextBlock x:Name="AboutVersionText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="AboutVersionText" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE774;"/>
+                            <Path Width="20" Height="20" Stretch="Uniform" Fill="{ThemeResource TextFillColorPrimaryBrush}" Data="M1429.017,627.375c-0.834,0.429 -1.145,0.801 -1.597,1.914c-1.28,3.144 -1.621,7.269 -0.846,10.322l0.17,0.672l-0.699,1.03c-1.577,2.331 -2.531,4.65 -3.074,7.469c-0.37,1.914 -0.338,5.657 0.073,8.464c0.385,2.622 1.421,5.913 2.425,7.698c2.686,4.765 6.82,7.824 12.865,9.521c0.684,0.191 1.265,0.373 1.295,0.399c0.026,0.029 -0.065,0.399 -0.206,0.825c-0.376,1.127 -0.581,2.434 -0.587,3.723l-0.003,1.133l-1.01,0.144c-1.571,0.22 -3.552,0.106 -4.624,-0.276c-1.697,-0.599 -2.692,-1.459 -4.964,-4.289c-2.287,-2.854 -3.893,-4.189 -5.745,-4.774c-1.086,-0.343 -1.497,-0.361 -2.249,-0.106c-1.676,0.57 -2.454,2.68 -1.553,4.219c0.379,0.643 0.866,1.022 1.732,1.345c0.904,0.338 1.6,0.992 3.361,3.165c2.766,3.408 4.483,4.829 7.019,5.81c1.732,0.669 2.751,0.834 5.155,0.834c1.163,0 2.281,-0.038 2.49,-0.085l0.373,-0.082l0.038,3.03l0.035,3.03l0.355,0.575c1.18,1.917 3.864,1.917 5.044,0l0.355,-0.578l0.065,-7.231c0.05,-5.461 0.103,-7.345 0.217,-7.701c0.261,-0.807 0.928,-1.97 1.544,-2.686c0.737,-0.86 0.96,-1.365 0.966,-2.187c0.006,-0.775 -0.308,-1.538 -0.863,-2.093c-0.581,-0.581 -0.887,-0.699 -2.537,-0.963c-6.509,-1.039 -10.413,-2.997 -12.65,-6.338c-1.982,-2.959 -2.88,-6.72 -2.739,-11.482c0.05,-1.741 0.109,-2.255 0.358,-3.141c0.537,-1.923 1.544,-3.793 2.839,-5.281c0.338,-0.388 0.71,-0.89 0.831,-1.116c0.326,-0.625 0.291,-1.729 -0.091,-2.962c-0.434,-1.392 -0.611,-2.839 -0.517,-4.201c0.079,-1.11 0.22,-1.952 0.355,-2.084c0.132,-0.135 2.354,0.687 3.728,1.38c0.766,0.388 2.064,1.119 2.886,1.626c2.222,1.371 2.278,1.383 4.583,0.843c3.091,-0.722 5.24,-0.969 8.423,-0.969c3.182,0 5.331,0.247 8.423,0.969c2.305,0.54 2.36,0.528 4.583,-0.843c2.877,-1.779 6.412,-3.329 6.661,-2.921c0.053,0.085 0.164,0.687 0.244,1.333c0.22,1.808 0.029,3.529 -0.611,5.466c-0.282,0.857 -0.252,1.726 0.082,2.378c0.112,0.217 0.508,0.749 0.878,1.177c1.301,1.512 2.284,3.388 2.845,5.422c0.241,0.872 0.264,1.212 0.261,3.72c-0.006,2.302 -0.047,2.992 -0.258,4.169c-0.963,5.334 -3.194,8.59 -7.254,10.578c-2.167,1.06 -4.709,1.773 -7.894,2.211c-1.436,0.197 -1.996,0.42 -2.581,1.028c-0.508,0.531 -0.763,1.192 -0.763,1.979c0,0.819 0.238,1.397 0.89,2.161c0.696,0.816 1.177,1.626 1.503,2.537c0.27,0.76 0.273,0.793 0.332,7.994l0.059,7.231l0.355,0.578c1.18,1.917 3.864,1.917 5.044,0l0.355,-0.578l0.035,-6.996c0.038,-7.439 0,-8.141 -0.514,-9.756c-0.156,-0.484 -0.282,-0.913 -0.282,-0.957c-0.003,-0.041 0.197,-0.109 0.437,-0.153c1.368,-0.25 4.043,-1.186 5.552,-1.943c2.19,-1.101 3.79,-2.269 5.34,-3.893c3.397,-3.558 5.232,-8.39 5.569,-14.682c0.276,-5.179 -0.699,-8.978 -3.291,-12.812l-0.699,-1.03l0.17,-0.672c0.772,-3.047 0.434,-7.184 -0.846,-10.322c-0.452,-1.113 -0.763,-1.486 -1.597,-1.914c-0.661,-0.338 -0.766,-0.355 -2.09,-0.355c-1.594,0 -2.657,0.185 -4.439,0.778c-1.456,0.481 -4.069,1.723 -5.637,2.677l-1.116,0.678l-0.822,-0.185c-2.798,-0.631 -5.657,-0.928 -8.925,-0.928c-3.268,0 -6.127,0.297 -8.925,0.928l-0.822,0.185l-1.116,-0.678c-1.568,-0.954 -4.181,-2.196 -5.637,-2.677c-1.782,-0.593 -2.845,-0.778 -4.439,-0.778c-1.324,0 -1.43,0.018 -2.09,0.355"/>
                             <TextBlock x:Name="AboutGitHubLabel" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                            <HyperlinkButton x:Name="AboutGitHubLink" Grid.Column="2" VerticalAlignment="Center" Padding="8,5" Content="github.com/cinmou/MicaGo" NavigateUri="https://github.com/cinmou/MicaGo"/>
+                            <HyperlinkButton x:Name="AboutGitHubLink" Grid.Column="2" VerticalAlignment="Center" Padding="8,5" Content="github.com/cinmou/micaGO" NavigateUri="https://github.com/cinmou/micaGO"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
@@ -337,7 +336,7 @@
                             <FontIcon Width="20" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE895;"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock x:Name="AboutUpdateLabel" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="AboutUpdateStatus" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="AboutUpdateStatus" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <Button x:Name="AboutUpdateButton" Grid.Column="2" VerticalAlignment="Center" Click="CheckForUpdates_Click"/>
                         </Grid>

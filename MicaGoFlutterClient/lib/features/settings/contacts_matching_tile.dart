@@ -190,18 +190,8 @@ class _ServerContactsSyncTileState extends State<ServerContactsSyncTile> {
   Widget build(BuildContext context) {
     final contacts = context.watch<ContactsService>();
     final strings = MicaLocalizations.of(context);
-    final String? subtitle;
-    if (!contacts.serverSyncEnabled) {
-      subtitle = null;
-    } else if (!contacts.serverFeatureEnabled) {
-      subtitle = strings.t('contacts.macSyncDisabledOnMac');
-    } else if (contacts.syncedContactCount > 0) {
-      subtitle = strings
-          .t('contacts.macSyncCount')
-          .replaceAll('{n}', '${contacts.syncedContactCount}');
-    } else {
-      subtitle = strings.t('contacts.macSyncEmpty');
-    }
+    final disabledOnMac =
+        contacts.serverSyncEnabled && !contacts.serverFeatureEnabled;
 
     return MicaGlassSwitchTile(
       secondary: _busy
@@ -215,7 +205,9 @@ class _ServerContactsSyncTileState extends State<ServerContactsSyncTile> {
               child: Icon(Icons.cloud_download_outlined),
             ),
       title: Text(strings.t('contacts.macSync')),
-      subtitle: subtitle == null ? null : Text(subtitle),
+      subtitle: disabledOnMac
+          ? Text(strings.t('contacts.macSyncDisabledOnMac'))
+          : null,
       value: contacts.serverSyncEnabled,
       onChanged: _busy ? null : (v) => _toggle(contacts, v),
     );

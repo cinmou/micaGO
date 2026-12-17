@@ -100,6 +100,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - lib/Assets/github.png
     - lib/Assets/launcher_icons/
     - lib/Assets/test_contact_avatar.png
     - lib/Assets/MicaGoC.icon/Assets/shibuya_e50a.png

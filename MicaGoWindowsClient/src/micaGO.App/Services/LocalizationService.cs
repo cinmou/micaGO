@@ -9,9 +9,9 @@ public sealed class LocalizationService
 {
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> VcfStrings = new Dictionary<string, IReadOnlyDictionary<string, string>>
     {
-        ["en"] = new Dictionary<string, string> { ["contactsHint"]="Match message addresses with Mac synced contacts or local vCard files. Local imports always take priority.", ["macContactsSync"]="Sync contacts from Mac", ["macContactsSyncCount"]="{0} contacts synced from Mac. Local vCard imports take priority.", ["macContactsSyncEmpty"]="One-way sync of names and thumbnails from Mac.", ["macContactsSyncOff"]="Only local vCard contacts are used on this PC.", ["macContactsSyncDisabledOnMac"]="Disabled in micaGO Companion on Mac.", ["importVcf"]="Import contacts from vCard (.vcf)", ["chooseVcf"]="Choose files…", ["clearContacts"]="Clear all", ["clearContactsTitle"]="Clear imported contacts?", ["clearContactsConfirm"]="All names and photos imported from vCard files will be removed from this PC.", ["contactsCleared"]="Imported contacts and photos cleared.", ["cancel"]="Cancel", ["importingVcf"]="Importing vCard contacts…", ["vcfImported"]="Imported {0} contacts across {1} addresses; skipped {2} cards.", ["vcfImportFailed"]="vCard import failed: {0}" },
-        ["zh-Hans"] = new Dictionary<string, string> { ["contactsHint"]="可使用 Mac 单向同步的联系人，或导入本地 vCard 文件匹配消息地址；本地导入始终优先显示。", ["macContactsSync"]="从 Mac 同步联系人与头像", ["macContactsSyncCount"]="已从 Mac 同步 {0} 位联系人，本地导入优先显示。", ["macContactsSyncEmpty"]="单向同步 Mac 联系人姓名与缩略头像。", ["macContactsSyncOff"]="已关闭，仅使用本机导入的 vCard 联系人。", ["macContactsSyncDisabledOnMac"]="已在 Mac 端 micaGO Companion 中关闭同步。", ["importVcf"]="从 vCard（.vcf）导入联系人", ["chooseVcf"]="选择文件…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已导入的联系人？", ["clearContactsConfirm"]="从 vCard 导入的所有姓名和头像都将从这台电脑移除。", ["contactsCleared"]="已清除导入的联系人和头像。", ["cancel"]="取消", ["importingVcf"]="正在导入 vCard 联系人…", ["vcfImported"]="已导入 {0} 位联系人、{1} 个地址；跳过 {2} 张名片。", ["vcfImportFailed"]="vCard 导入失败：{0}" },
-        ["zh-Hant"] = new Dictionary<string, string> { ["contactsHint"]="可使用 Mac 單向同步的聯絡人，或匯入本機 vCard 檔案比對訊息地址；本機匯入始終優先顯示。", ["macContactsSync"]="從 Mac 同步聯絡人與頭像", ["macContactsSyncCount"]="已從 Mac 同步 {0} 位聯絡人，本機匯入優先顯示。", ["macContactsSyncEmpty"]="單向同步 Mac 聯絡人姓名與縮圖頭像。", ["macContactsSyncOff"]="已關閉，僅使用本機匯入的 vCard 聯絡人。", ["macContactsSyncDisabledOnMac"]="已在 Mac 端 micaGO Companion 中關閉同步。", ["importVcf"]="從 vCard（.vcf）匯入聯絡人", ["chooseVcf"]="選擇檔案…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已匯入的聯絡人？", ["clearContactsConfirm"]="從 vCard 匯入的所有姓名與頭像都會從這台電腦移除。", ["contactsCleared"]="已清除匯入的聯絡人與頭像。", ["cancel"]="取消", ["importingVcf"]="正在匯入 vCard 聯絡人…", ["vcfImported"]="已匯入 {0} 位聯絡人、{1} 個地址；略過 {2} 張名片。", ["vcfImportFailed"]="vCard 匯入失敗：{0}" },
+        ["en"] = new Dictionary<string, string> { ["macContactsSync"]="Sync Mac contacts", ["macContactsSyncDisabledOnMac"]="Disabled in micaGO Companion on Mac.", ["importVcf"]="Import contacts from vCard (.vcf)", ["chooseVcf"]="Choose files…", ["clearContacts"]="Clear all", ["clearContactsTitle"]="Clear imported contacts?", ["clearContactsConfirm"]="All names and photos imported from vCard files will be removed from this PC.", ["contactsCleared"]="Imported contacts and photos cleared.", ["cancel"]="Cancel", ["importingVcf"]="Importing vCard contacts…", ["vcfImported"]="Imported {0} contacts across {1} addresses; skipped {2} cards.", ["vcfImportFailed"]="vCard import failed: {0}" },
+        ["zh-Hans"] = new Dictionary<string, string> { ["macContactsSync"]="同步Mac联系人", ["macContactsSyncDisabledOnMac"]="Mac 端已关闭同步", ["importVcf"]="从 vCard（.vcf）导入联系人", ["chooseVcf"]="选择文件…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已导入的联系人？", ["clearContactsConfirm"]="从 vCard 导入的所有姓名和头像都将从这台电脑移除。", ["contactsCleared"]="已清除导入的联系人和头像。", ["cancel"]="取消", ["importingVcf"]="正在导入 vCard 联系人…", ["vcfImported"]="已导入 {0} 位联系人、{1} 个地址；跳过 {2} 张名片。", ["vcfImportFailed"]="vCard 导入失败：{0}" },
+        ["zh-Hant"] = new Dictionary<string, string> { ["macContactsSync"]="同步Mac聯絡人", ["macContactsSyncDisabledOnMac"]="Mac 端已關閉同步", ["importVcf"]="從 vCard（.vcf）匯入聯絡人", ["chooseVcf"]="選擇檔案…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已匯入的聯絡人？", ["clearContactsConfirm"]="從 vCard 匯入的所有姓名與頭像都會從這台電腦移除。", ["contactsCleared"]="已清除匯入的聯絡人與頭像。", ["cancel"]="取消", ["importingVcf"]="正在匯入 vCard 聯絡人…", ["vcfImported"]="已匯入 {0} 位聯絡人、{1} 個地址；略過 {2} 張名片。", ["vcfImportFailed"]="vCard 匯入失敗：{0}" },
     };
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Tables = new Dictionary<string, IReadOnlyDictionary<string, string>>
     {
@@ -189,14 +189,13 @@ public sealed class LocalizationService
         values["about"] = traditional ? "關於" : chinese ? "关于" : "About";
         values["aboutSubtitle"] = traditional ? "透過你的 Mac 在 Windows 上使用 iMessage" : chinese ? "通过你的 Mac 在 Windows 上使用 iMessage" : "iMessage on Windows, through your Mac";
         values["version"] = traditional ? "版本 {0} · Muscovite" : chinese ? "版本 {0} · Muscovite" : "Version {0} · Muscovite";
-        values["viewOnGitHub"] = traditional ? "在 GitHub 上檢視專案" : chinese ? "在 GitHub 上查看项目" : "View the project on GitHub";
+        values["viewOnGitHub"] = traditional ? "開源地址" : chinese ? "开源地址" : "Source code";
         values["bubbleColorDescription"] = traditional ? "選擇你傳送的訊息所使用的顏色。" : chinese ? "选择你发送的消息所使用的颜色。" : "Choose the color of messages you send.";
         values["customColorMode"] = traditional ? "自訂" : chinese ? "自定义" : "Custom";
         values["moreColors"] = traditional ? "更多顏色…" : chinese ? "更多颜色…" : "More colors…";
         values["openSource"] = traditional ? "開源與許可" : chinese ? "开源与许可" : "Open source & licenses";
         // C74: GitHub release update check.
         values["checkUpdates"] = traditional ? "檢查更新" : chinese ? "检查更新" : "Check for updates";
-        values["updateCheckNow"] = traditional ? "點按檢查最新版本" : chinese ? "点按检查最新版本" : "Check GitHub for a newer release";
         values["updateCheckButton"] = traditional ? "立即檢查" : chinese ? "立即检查" : "Check now";
         values["updateChecking"] = traditional ? "正在檢查…" : chinese ? "正在检查…" : "Checking…";
         values["updateUpToDate"] = traditional ? "已是最新版本" : chinese ? "已是最新版本" : "Up to date";
@@ -220,7 +219,7 @@ public sealed class LocalizationService
         values["updateAssetUnavailable"] = traditional ? "新版本已發行，但 Windows 安裝包尚未上傳。" : chinese ? "新版本已发布，但 Windows 安装包尚未上传。" : "This release is published, but the Windows installer is not attached yet.";
         values["updateSkippedHint"] = traditional ? "已略過版本 {0}" : chinese ? "已跳过版本 {0}" : "Version {0} skipped";
         values["autoCheckUpdates"] = traditional ? "自動檢查更新" : chinese ? "自动检查更新" : "Auto check for updates";
-        values["autoCheckUpdatesDescription"] = traditional ? "每天靜默檢查一次 GitHub 新版本" : chinese ? "每天静默检查一次 GitHub 新版本" : "Quietly check GitHub releases once a day";
+        values["autoCheckUpdatesDescription"] = traditional ? "每天一次" : chinese ? "每天一次" : "Once a day";
         values["longImage"] = traditional ? "長圖" : chinese ? "长图" : "Long";
         values["attachmentTooLarge"] = traditional ? "「{0}」超過 100 MB 大小限制。" : chinese ? "“{0}”超过 100 MB 大小限制。" : "\"{0}\" exceeds the 100 MB limit.";
         // Thread & global search, conversation details enrichment, media viewer, staging, multi-select, display options, and diagnostics.

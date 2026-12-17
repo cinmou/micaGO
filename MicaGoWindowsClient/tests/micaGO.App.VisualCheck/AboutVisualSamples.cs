@@ -25,11 +25,9 @@ public sealed partial class SettingsPage
     internal void LoadAboutVisualSample()
     {
         Loaded-=SettingsPage_Loaded;NavigationCacheMode=NavigationCacheMode.Required;
-        ApplySection("about");var l=AppServices.Current.Localization;
-        AboutHeader.Text=l["about"];
-        AboutVersionText.Text="0.99.9 (113)";AboutGitHubLabel.Text=l["viewOnGitHub"];
-        AboutUpdateLabel.Text=l["checkUpdates"];AboutUpdateStatus.Text=l["updateCheckNow"];
-        AboutUpdateButton.Content=l["updateCheckButton"];AboutOpenSourceLabel.Text=l["openSource"];
+        ApplySection("about");
+        AboutAutoUpdateToggle.IsOn = true;
+        ApplyAboutText(AppServices.Current.Localization);
     }
     internal bool HasCompactNoticesLink=>AboutOpenSourceLink.ActualWidth>0&&AboutOpenSourceLink.ActualHeight<40;
 }
