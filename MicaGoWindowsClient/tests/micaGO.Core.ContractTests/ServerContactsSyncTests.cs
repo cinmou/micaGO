@@ -30,7 +30,7 @@ internal static class ServerContactsSyncTests
                     ]),
                 new Dictionary<string, byte[]>
                 {
-                    [aliceHash] = [1, 2, 3, 4],
+                    [aliceHash] = [0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70],
                     [hiddenHash] = [5, 6, 7, 8],
                 });
 
@@ -60,6 +60,27 @@ internal static class ServerContactsSyncTests
             if (resolvedWithAvatar?.AvatarPath != alicePath)
                 throw new Exception("Expected cached AvatarPath after EnsureAvatarAsync.");
 
+            var toast = NotificationAvatar.ResolveUri(resolvedWithAvatar.AvatarPath);
+            if (toast is not { IsFile: true } || !toast.LocalPath.EndsWith(".jpg")
+                || !File.ReadAllBytes(toast.LocalPath).SequenceEqual(File.ReadAllBytes(alicePath)))
+                throw new Exception("Expected a JPEG notification avatar without a vCard.");
+            await sync.SyncAsync(force: true);
+            if (!File.Exists(toast.LocalPath) || NotificationAvatar.ResolveUri(alicePath) != toast)
+                throw new Exception("Sync should retain the notification image for an unchanged hash.");
+
+            var png = Path.Combine(tempDir, "photo.img");
+            File.WriteAllBytes(png, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+            var pngUri = NotificationAvatar.ResolveUri(png);
+            if (pngUri is null || !pngUri.LocalPath.EndsWith(".png")
+                || NotificationAvatar.ResolveUri(pngUri.LocalPath) != pngUri)
+                throw new Exception("Expected PNG cache and ordinary PNG paths to resolve to the same image.");
+
+            var invalid = Path.Combine(tempDir, "invalid.img");
+            File.WriteAllBytes(invalid, [1, 2]);
+            if (NotificationAvatar.ResolveUri(invalid) is not null)
+                throw new Exception("Truncated avatar should fall back to a plain notification.");
+
             // Local vCard import takes precedence over Mac contact without overwriting server_contacts.
             await cache.UpsertContactsAsync([new ContactMatch("+15551112222", "Alice Local", null, "vcf", 100, "vcf:alice")]);
             var localWins = await cache.ResolveContactAsync("+15551112222");
@@ -76,7 +97,7 @@ internal static class ServerContactsSyncTests
             await sync.SetEnabledAsync(false);
             if (await cache.ResolveContactAsync("+15551112222") is not null)
                 throw new Exception("Disabling Mac sync must clear server contacts.");
-            if (File.Exists(alicePath))
+            if (File.Exists(alicePath) || File.Exists(toast.LocalPath))
                 throw new Exception("Disabling Mac sync must delete cached server avatar files.");
         }
         finally

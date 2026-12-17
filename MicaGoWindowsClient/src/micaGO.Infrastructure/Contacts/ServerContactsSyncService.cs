@@ -187,7 +187,7 @@ public sealed class ServerContactsSyncService
         var retained = contacts
             .Select(c => c.AvatarHash?.Trim().ToLowerInvariant())
             .Where(h => !string.IsNullOrEmpty(h))
-            .Select(h => h + ".img")
+            .SelectMany(h => new[] { h + ".img", h + ".img.jpg", h + ".img.png" })
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var path in Directory.EnumerateFiles(_avatarDirectory))
         {

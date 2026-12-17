@@ -1,5 +1,6 @@
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
+using MicaGo.Infrastructure.Contacts;
 
 namespace MicaGo.App.Services;
 
@@ -96,7 +97,7 @@ public sealed class NotificationService : IDisposable
         var visibleBody = ShowMessageText ? body : HiddenBodyText;
         try
         {
-            if (TryGetAvatarUri(avatarPath, out var avatarUri))
+            if (NotificationAvatar.ResolveUri(avatarPath) is { } avatarUri)
             {
                 try
                 {
@@ -180,19 +181,6 @@ public sealed class NotificationService : IDisposable
         {
             System.Diagnostics.Debug.WriteLine($"[Notifications] dismissal failed: {error.GetType().Name}");
         }
-    }
-
-    private static bool TryGetAvatarUri(string? avatarPath, out Uri? avatarUri)
-    {
-        avatarUri = null;
-        if (string.IsNullOrWhiteSpace(avatarPath) || !File.Exists(avatarPath)) return false;
-        var extension = Path.GetExtension(avatarPath);
-        if (!extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
-            && !extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-            && !extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
-            && !extension.Equals(".svg", StringComparison.OrdinalIgnoreCase)) return false;
-        avatarUri = new Uri(Path.GetFullPath(avatarPath), UriKind.Absolute);
-        return avatarUri.IsFile;
     }
 
     public void Dispose()
