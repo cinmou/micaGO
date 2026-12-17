@@ -6,7 +6,7 @@ using MicaGo.Infrastructure.Storage;
 
 namespace MicaGo.Infrastructure.Connection;
 
-public sealed class MessagePreferenceSync(LocalCacheStore cache, Func<IMicaGoApi?> api)
+public sealed class MessagePreferenceSync(LocalCacheStore cache, Func<IMicaGoApi?> api) : IHiddenPreferences
 {
     private const string Key = "message.preferences.v1";
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -133,7 +133,7 @@ public sealed class MessagePreferenceSync(LocalCacheStore cache, Func<IMicaGoApi
             ErrorKey = HasConflicts ? "prefsConflict" : null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { ErrorKey = "prefsOffline"; }
+        catch { ErrorKey = "prefsSyncFailed"; }
         await PublishAsync(ct);
     }
 

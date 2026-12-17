@@ -530,7 +530,7 @@ public sealed partial class SettingsPage : Page
     private void HiddenContactsButton_Click(object sender,RoutedEventArgs e)=>_context?.Host.OpenHiddenContacts();
     private void UpdateHiddenMessagesStatus(){if(HiddenMessagesStatus is not null)HiddenMessagesStatus.Text=string.Format(AppServices.Current.Localization["hiddenMessagesCount"],_context?.Host.HiddenMessageCount??0);}
     private void HiddenMessagesButton_Click(object sender,RoutedEventArgs e)=>_context?.Host.OpenHiddenMessages();
-    private async void ClearCacheButton_Click(object sender,RoutedEventArgs e){var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["clearCacheTitle"],Content=l["clearCacheConfirm"],PrimaryButtonText=l["clearCacheButton"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;await AppServices.Current.Cache.ClearContentCacheAsync();await AppServices.Current.Media.ClearAsync();ClearCacheHint.Text=l["cacheCleared"];}
+    private async void ClearCacheButton_Click(object sender,RoutedEventArgs e){var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["clearCacheTitle"],Content=l["clearCacheConfirm"],PrimaryButtonText=l["clearCacheButton"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();MediaGalleryCache.Clear();await AppServices.Current.Cache.ClearContentCacheAsync();await AppServices.Current.Media.ClearAsync();ClearCacheHint.Text=l["cacheCleared"];}
 
     private async void DeveloperModeToggle_Toggled(object sender, RoutedEventArgs e)
     {
@@ -755,6 +755,7 @@ public sealed partial class SettingsPage : Page
         await services.Connection.DisconnectAsync();
         App.UpdateTrayContacts([]);
         MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();
+        MediaGalleryCache.Clear();
         try{await services.Notifications.DismissAllAsync();await services.Cache.ClearContentCacheAsync(discardPending:true);MicaGo.Infrastructure.Connection.OutgoingSendService.ClearOwnedFiles();await services.Media.ClearAsync();}catch{}
         _context?.Host.NavigateToConnection();
     }

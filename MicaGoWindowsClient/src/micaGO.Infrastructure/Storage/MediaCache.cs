@@ -25,24 +25,19 @@ public sealed class MediaCache
         if (!AccessAllowed) throw new MicaGo.Infrastructure.Api.MicaGoApiException("Pair again to access media.", 401);
     }
 
-    private string CachePath(string id, bool preview, bool playable)
+    private string CachePath(string id, string suffix)
     {
-        var suffix = playable ? ".playable" : preview ? ".preview" : ".original";
         var safe = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)));
         return Path.Combine(Root, safe + suffix);
     }
 
-    public string? TryGetPath(string attachmentId, bool preview = false, bool playable = false)
+    private string CachePath(string id, bool preview, bool playable) =>
+        CachePath(id, playable ? ".playable" : preview ? ".preview" : ".original");
+
+    private string? TouchIfExists(string path)
     {
-        EnsureAllowed();
-        var path = CachePath(attachmentId, preview, playable);
         var file = new FileInfo(path);
-        if (!file.Exists && preview && !playable)
-        {
-            path = CachePath(attachmentId, preview: false, playable: false);
-            file = new FileInfo(path);
-        }
-        if (!file.Exists) return null;
+        if (!file.Exists || file.Length == 0) return null;
         if (file.LastWriteTimeUtc < DateTime.UtcNow.AddMinutes(-1))
         {
             try { file.LastWriteTimeUtc = DateTime.UtcNow; }
@@ -51,9 +46,67 @@ public sealed class MediaCache
         return path;
     }
 
-    public Task<string> GetAsync(IMicaGoApi api, string attachmentId, bool preview = false, bool playable = false, CancellationToken cancellationToken = default)
+    public string? TryGetPath(string attachmentId, bool preview = false, bool playable = false, bool allowOriginalFallback = true)
     {
-        if (TryGetPath(attachmentId, preview, playable) is { } hit) return Task.FromResult(hit);
+        EnsureAllowed();
+        var hit = TouchIfExists(CachePath(attachmentId, preview, playable));
+        if (hit is null && preview && !playable && allowOriginalFallback)
+        {
+            hit = TouchIfExists(CachePath(attachmentId, preview: false, playable: false));
+        }
+        return hit;
+    }
+
+    public string? TryGetGridThumbnailPath(string attachmentId)
+    {
+        EnsureAllowed();
+        return TouchIfExists(CachePath(attachmentId, ".grid"));
+    }
+
+    public string? TryGetThumbnailPath(string attachmentId, bool includeGrid = true)
+    {
+        EnsureAllowed();
+        if (includeGrid && TouchIfExists(CachePath(attachmentId, ".grid")) is { } grid) return grid;
+        if (TouchIfExists(CachePath(attachmentId, ".thumb")) is { } thumb) return thumb;
+        if (TouchIfExists(CachePath(attachmentId, ".preview")) is { } preview) return preview;
+        return TouchIfExists(CachePath(attachmentId, ".original"));
+    }
+
+    public Task<string> GetThumbnailAsync(IMicaGoApi api, string attachmentId, CancellationToken cancellationToken = default, bool includeGrid = true)
+    {
+        if (TryGetThumbnailPath(attachmentId, includeGrid) is { } hit) return Task.FromResult(hit);
+        var path = CachePath(attachmentId, ".thumb");
+        var task = _inFlight.GetOrAdd(path, _ => DownloadThumbnailCoalescedAsync(api, attachmentId, path));
+        return task.WaitAsync(cancellationToken);
+    }
+
+    public async Task<string?> SaveGridThumbnailAsync(string attachmentId, byte[] jpegBytes, CancellationToken cancellationToken = default)
+    {
+        if (jpegBytes.Length == 0) return null;
+        EnsureAllowed();
+        var path = CachePath(attachmentId, ".grid");
+        if (TouchIfExists(path) is { } existing) return existing;
+        await WriteAsync(path, output => output.WriteAsync(jpegBytes, cancellationToken).AsTask(), cancellationToken);
+        return path;
+    }
+
+    private async Task<string> DownloadThumbnailCoalescedAsync(IMicaGoApi api, string attachmentId, string path)
+    {
+        try
+        {
+            if (TouchIfExists(path) is { } cached) return cached;
+            await WriteAsync(path, output => api.CopyAttachmentThumbnailAsync(attachmentId, output, CancellationToken.None), CancellationToken.None);
+            return path;
+        }
+        finally
+        {
+            _inFlight.TryRemove(path, out _);
+        }
+    }
+
+    public Task<string> GetAsync(IMicaGoApi api, string attachmentId, bool preview = false, bool playable = false, CancellationToken cancellationToken = default, bool allowOriginalFallback = true)
+    {
+        if (TryGetPath(attachmentId, preview, playable, allowOriginalFallback) is { } hit) return Task.FromResult(hit);
         var path = CachePath(attachmentId, preview, playable);
         var task = _inFlight.GetOrAdd(path, _ => DownloadCoalescedAsync(api, attachmentId, path, preview, playable));
         return task.WaitAsync(cancellationToken);
@@ -63,7 +116,7 @@ public sealed class MediaCache
     {
         try
         {
-            if (TryGetPath(attachmentId, preview, playable) is { } cached) return cached;
+            if (TryGetPath(attachmentId, preview, playable, allowOriginalFallback: false) is { } cached) return cached;
             await WriteAsync(path, output => api.CopyAttachmentAsync(attachmentId, output, preview, playable, CancellationToken.None), CancellationToken.None);
             return path;
         }
@@ -149,7 +202,7 @@ public sealed class MediaCache
         {
             var partial = file.Extension == ".part";
             if (partial && file.LastWriteTimeUtc > now.AddHours(-1)) continue;
-            if (!partial && file.Extension is not (".original" or ".preview" or ".playable")) continue;
+            if (!partial && file.Extension is not (".original" or ".preview" or ".playable" or ".thumb" or ".grid")) continue;
             var length = file.Length;
             if (file.FullName != keep && (partial || file.LastWriteTimeUtc < now.AddDays(-30) || _bytes + length > target))
             {

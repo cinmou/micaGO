@@ -58,12 +58,45 @@ public sealed partial class ShellPage
             }
             results.Add($"{(Math.Abs(ConnectionStatusRow.ActualHeight-38)<=1/(XamlRoot?.RasterizationScale??1)?"PASS":"FAIL")} connection state restores standard height ({ConnectionStatusRow.ActualHeight:F3})");
             results.Add($"{(MessageList.AllowDrop?"PASS":"FAIL")} message canvas accepts native drag/drop");
+            CheckContactBarMaterials(results);
             File.WriteAllLines(Path.Combine(AppContext.BaseDirectory,"shell-check.log"),results);timer.Stop();
         };timer.Start();
     }
+    private void CheckContactBarMaterials(List<string> results)
+    {
+        var height = ContactBarMicaLayer.ActualHeight;
+        var originalTheme = RequestedTheme;
+        ChatBackgroundImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
+            new Uri("ms-appx:///Assets/test_contact_avatar.png"));
+        SetChatBackgroundVisibility(true);
+        foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+        {
+            RequestedTheme = theme;
+            UpdateLayout();
+            var valid = height > 0 && ContactBarMicaLayer.Visibility == Visibility.Collapsed
+                && ContactBarAcrylicLayer.Visibility == Visibility.Visible
+                && ContactBarAcrylicLayer.Background is Microsoft.UI.Xaml.Media.AcrylicBrush
+                && Math.Abs(ContactBarAcrylicLayer.ActualHeight - height) < 1
+                && Math.Abs(ContactBarSpacer.Height - height) < 1
+                && Grid.GetRow(MessageCanvas) == 0 && Grid.GetRowSpan(MessageCanvas) == 2
+                && Grid.GetRowSpan(ChatBackgroundImage) == 2;
+            results.Add($"{(valid ? "PASS" : "FAIL")} {theme} wallpaper contact bar keeps height and uses Acrylic");
+        }
+        RequestedTheme = originalTheme;
+        SetChatBackgroundVisibility(false);
+        ChatBackgroundImage.Source = null;
+        UpdateLayout();
+        var restored = ContactBarMicaLayer.Visibility == Visibility.Visible
+            && Grid.GetRow(MessageCanvas) == 1 && ContactBarSpacer.Height == 0
+            && ContactBarAcrylicLayer.Visibility == Visibility.Collapsed
+            && Math.Abs(ContactBarMicaLayer.ActualHeight - height) < 1;
+        results.Add($"{(restored ? "PASS" : "FAIL")} clearing wallpaper restores the Mica overlay");
+    }
+
     private static bool FindText(DependencyObject element,string text)
     {
         if(element is TextBlock block&&block.Text==text)return true;
+        if(element is RichTextBlock rich && Controls.FlagEmojiTextRenderer.GetEmojiText(rich)==text)return true;
         for(var i=0;i<Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(element);i++)
             if(FindText(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(element,i),text))return true;
         return false;

@@ -17,6 +17,8 @@ internal static class VisualCheck
 
     public static void Run()
     {
+        if (Environment.GetEnvironmentVariable("MICAGO_HIDDEN_CHECK") == "1") { RunHiddenCheck(); return; }
+        if (Environment.GetEnvironmentVariable("MICAGO_VIEWER_CHECK") == "1") { RunViewerCheck(); return; }
         if(Environment.GetEnvironmentVariable("MICAGO_README_CAPTURE")=="1"){Views.ReadmeCapture.Run();return;}
         if(Environment.GetEnvironmentVariable("MICAGO_ABOUT_CHECK")=="1"){Views.AboutVisualCheck.Run();return;}
         AppServices.Current.Localization.SetLanguage("zh-Hans");
@@ -91,5 +93,89 @@ internal static class VisualCheck
         _shellWindow = new Window { Title = "micaGO Shell Preview", Content = shell, SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base } };
         _shellWindow.AppWindow.Resize(new Windows.Graphics.SizeInt32(1500, 1100));
         _shellWindow.Activate();
+    }
+
+    private static async void RunHiddenCheck()
+    {
+        AppServices.Current.Localization.SetLanguage("zh-Hans");
+        var log = Path.Combine(AppContext.BaseDirectory, "hidden-check.log");
+        File.WriteAllText(log, "Starting\n");
+        Application.Current.UnhandledException += (_, e) => File.AppendAllText(log, e.Exception.ToString());
+        var frame = new Frame { RequestedTheme = ElementTheme.Dark, Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 32)) };
+        _window = new Window { Content = frame };
+        _window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1160, 840));
+        _window.Activate();
+        try
+        {
+            foreach (var messages in new[] { false, true })
+            {
+                File.AppendAllText(log, messages ? "Messages\n" : "Contacts\n");
+                await Views.HiddenItemsPage.CheckAsync(frame, messages);
+                File.AppendAllText(log, "PASS empty, single, select, cancel, batch, last item\n");
+            }
+        }
+        catch (Exception ex) { File.AppendAllText(log, ex.ToString()); }
+        finally { Application.Current.Exit(); }
+    }
+
+    private static async void RunViewerCheck()
+    {
+        var root = new Grid();
+        _window = new Window { Content = root, Title = "Offline viewer check" };
+        _window.Activate();
+        var id = Guid.NewGuid().ToString("N");
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)));
+        var path = Path.Combine(AppServices.Current.Media.Root, hash + ".original");
+        var log = Path.Combine(AppContext.BaseDirectory, "viewer-check.log");
+        try
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Assets", "test_contact_avatar.png"), path);
+            var item = new Attachment(id, "Offline sample.png", "image/png", new FileInfo(path).Length);
+            var message = new Message("sample", "demo", "", "10:30", false, MessageDeliveryState.Delivered);
+            await Task.Delay(350);
+            var details = new Views.ConversationDetailsPage();
+            root.Children.Add(details);
+            var results = new List<string>();
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            MediaViewerService.CheckViewer = (window, image, retry) =>
+            {
+                var decoded = image.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 };
+                results.Add($"decoded={decoded}, retry={retry.Visibility}");
+                window.DispatcherQueue.TryEnqueue(() => { window.Close(); opened.TrySetResult(); });
+            };
+            await details.CheckSharedContentAsync(message, item);
+            await opened.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            results.Add("Details tile opened");
+            root.Children.Clear();
+            var shell = new Views.ShellPage();
+            shell.LoadVisualSamples();
+            root.Children.Add(shell);
+            var bubble = new MessageBubble();
+            root.Children.Add(bubble);
+            await Task.Delay(150);
+            opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await bubble.CheckViewerAsync(message, item);
+            await opened.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            results.Add("Bubble opened");
+            File.Move(path, Path.ChangeExtension(path, ".preview"));
+            File.WriteAllText(path, "invalid");
+            await MediaViewerService.ShowAsync(root.XamlRoot, message, item, ["demo"], [item]);
+            File.Delete(Path.ChangeExtension(path, ".preview"));
+            await MediaViewerService.ShowAsync(root.XamlRoot, message, item, ["demo"], [item]);
+            if (!results.SequenceEqual(new[] {
+                "decoded=True, retry=Collapsed", "Details tile opened",
+                "decoded=True, retry=Collapsed", "Bubble opened",
+                "decoded=True, retry=Visible", "decoded=False, retry=Visible"
+            })) throw new Exception(string.Join(", ", results));
+            File.WriteAllLines(log, results);
+        }
+        catch (Exception error) { File.WriteAllText(log, error.ToString()); }
+        finally
+        {
+            MediaViewerService.CheckViewer = null;
+            File.Delete(path);
+            File.Delete(Path.ChangeExtension(path, ".preview"));
+            Application.Current.Exit();
+        }
     }
 }

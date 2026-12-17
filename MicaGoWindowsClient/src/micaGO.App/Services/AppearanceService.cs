@@ -90,27 +90,28 @@ public sealed class AppearanceService(LocalCacheStore cache)
         return _customAvatars.TryGetValue(conversationKey, out var path) && File.Exists(path) ? path : null;
     }
 
-    public async Task SetCustomAvatarAsync(string conversationKey, string sourcePath)
+    public async Task SetCustomAvatarAsync(string conversationKey, byte[] png)
     {
         await InitializeAsync();
-        if (string.IsNullOrWhiteSpace(conversationKey) || string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return;
-        var extension = Path.GetExtension(sourcePath).ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(extension)) extension = ".png";
+        ArgumentException.ThrowIfNullOrWhiteSpace(conversationKey);
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "micaGO", "appearance", "avatars");
         Directory.CreateDirectory(directory);
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(conversationKey.Trim().ToLowerInvariant())))[..24];
-        var destination = Path.Combine(directory, hash + extension);
-        foreach (var oldFile in Directory.EnumerateFiles(directory, hash + ".*"))
+        // A new URI prevents WinUI from reusing an earlier crop from the image cache.
+        var destination = Path.Combine(directory, $"{hash}.{Guid.NewGuid():N}.png");
+        var oldPath = GetCustomAvatarPath(conversationKey);
+        try
         {
-            if (!string.Equals(oldFile, destination, StringComparison.OrdinalIgnoreCase))
-            {
-                try { File.Delete(oldFile); } catch { }
-            }
+            await File.WriteAllBytesAsync(destination, png);
+            await cache.SetSettingAsync(AvatarKeyPrefix + conversationKey, destination);
         }
-        if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
-            File.Copy(sourcePath, destination, overwrite: true);
+        catch
+        {
+            TryDeleteAvatar(destination);
+            throw;
+        }
         _customAvatars[conversationKey] = destination;
-        await cache.SetSettingAsync(AvatarKeyPrefix + conversationKey, destination);
+        TryDeleteAvatar(oldPath);
         AppearanceChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -118,17 +119,22 @@ public sealed class AppearanceService(LocalCacheStore cache)
     {
         await InitializeAsync();
         if (string.IsNullOrWhiteSpace(conversationKey)) return;
-        _customAvatars.Remove(conversationKey, out var oldPath);
         await cache.SetSettingAsync(AvatarKeyPrefix + conversationKey, string.Empty);
+        _customAvatars.Remove(conversationKey, out var oldPath);
+        TryDeleteAvatar(oldPath);
+        AppearanceChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static void TryDeleteAvatar(string? oldPath)
+    {
         if (!string.IsNullOrWhiteSpace(oldPath) && File.Exists(oldPath))
         {
             var avatarsRoot = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "micaGO", "appearance", "avatars"));
             if (Path.GetFullPath(oldPath).StartsWith(avatarsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
-                try { File.Delete(oldPath); } catch { }
+                try { File.Delete(oldPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
-        AppearanceChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public async Task SetDisplayOptionsAsync(MessageDisplayOptions options)

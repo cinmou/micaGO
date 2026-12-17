@@ -21,6 +21,8 @@ public interface IMicaGoApi : IDisposable
     Task<Message> SendTextAsync(string chatId, string text, string? tempId = null, CancellationToken cancellationToken = default);
     Task<AttachmentUploadResult> SendAttachmentAsync(string chatId, string tempId, string filePath, bool isAudioMessage = false, IProgress<double>? progress = null, CancellationToken cancellationToken = default);
     Task CopyAttachmentAsync(string attachmentId, Stream destination, bool preview = false, bool playable = false, CancellationToken cancellationToken = default);
+    Task CopyAttachmentThumbnailAsync(string attachmentId, Stream destination, CancellationToken cancellationToken = default) =>
+        CopyAttachmentAsync(attachmentId, destination, preview: true, playable: false, cancellationToken: cancellationToken);
     Task<MessageActionCapabilities> GetMessageActionCapabilitiesAsync(CancellationToken cancellationToken = default);
     Task EditMessageAsync(string chatId, string messageId, string text, int partIndex = 0, CancellationToken cancellationToken = default);
     Task RetractMessageAsync(string chatId, string messageId, int partIndex = 0, CancellationToken cancellationToken = default);

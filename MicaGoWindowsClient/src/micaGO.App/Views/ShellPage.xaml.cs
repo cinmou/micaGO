@@ -420,7 +420,12 @@ public sealed partial class ShellPage : Page
                 var newY=newContainer.TransformToVisual(MessageList).TransformPoint(new Windows.Foundation.Point()).Y;
                 _messageScroller.ChangeView(null,_messageScroller.VerticalOffset+(newY-oldY),null,true);
             }
-            else MessageList.ScrollIntoView(restored,ScrollIntoViewAlignment.Leading);
+            else
+            {
+                MessageList.ScrollIntoView(restored,ScrollIntoViewAlignment.Leading);
+                MessageList.UpdateLayout();
+                RevealMessageBelowContactBar(restored);
+            }
         }
         finally{_autoLoadingOlder=false;}
     }
@@ -1082,12 +1087,12 @@ public sealed partial class ShellPage : Page
 
     public void OpenHiddenContacts()
     {
-        DetailFrame.Navigate(typeof(HiddenContactsPage),new ShellNavigationContext(this,null,"contacts"),ForwardTransition());
+        DetailFrame.Navigate(typeof(HiddenItemsPage), HiddenItemsSource.Contacts(this),ForwardTransition());
     }
 
     public void OpenThirdPartyNotices()=>DetailFrame.Navigate(typeof(ThirdPartyNoticesPage),new ShellNavigationContext(this,null,"about"),ForwardTransition());
 
-    public void OpenHiddenMessages()=>DetailFrame.Navigate(typeof(HiddenMessagesPage),new ShellNavigationContext(this,null,"data"),ForwardTransition());
+    public void OpenHiddenMessages()=>DetailFrame.Navigate(typeof(HiddenItemsPage), HiddenItemsSource.Messages(this),ForwardTransition());
 
     public void GoBackInDetail()
     {
@@ -1108,7 +1113,7 @@ public sealed partial class ShellPage : Page
         ConversationPane.Visibility = Visibility.Collapsed;
         UpdateConversationViewed();
         DetailFrame.Visibility = Visibility.Visible;
-        DetailFrame.Navigate(typeof(ConversationDetailsPage), new ShellNavigationContext(this, chat), ForwardTransition());
+        DetailFrame.Navigate(typeof(ConversationDetailsPage), new ShellNavigationContext(this, chat), new DrillInNavigationTransitionInfo());
     }
 
     public async Task OpenChatAsync(string chatId, long? notificationThrough = null)
@@ -1246,6 +1251,7 @@ public sealed partial class ShellPage : Page
         MessageList.ScrollIntoView(row, ScrollIntoViewAlignment.Default);
         MessageList.UpdateLayout();
         await Task.Delay(140);
+        RevealMessageBelowContactBar(row);
         if (MessageList.ContainerFromItem(row) is UIElement container)
         {
             container.Opacity = 0.35;
@@ -1361,6 +1367,7 @@ public sealed partial class ShellPage : Page
 
     public int HiddenChatCount=>_viewModel?.HiddenChatCount??0;
     public int HiddenMessageCount=>_viewModel?.HiddenMessageCount??0;
+    internal ChatSummary? ChatForMessage(string route) => _viewModel?.ChatForMessage(route);
     public IReadOnlyList<ChatSummary> HiddenChats=>_viewModel?.HiddenChats??[];
     public async Task<int> RestoreHiddenChatsAsync(IEnumerable<string> chatIds)=>_viewModel is null?0:await _viewModel.RestoreHiddenChatsAsync(chatIds);
     public Task<IReadOnlyList<Message>> GetHiddenMessagesAsync()=>_viewModel?.GetHiddenMessagesAsync()??Task.FromResult<IReadOnlyList<Message>>([]);
@@ -1413,12 +1420,38 @@ public sealed partial class ShellPage : Page
                 ? new BitmapImage { CreateOptions = BitmapCreateOptions.IgnoreImageCache, UriSource = new Uri(path!, UriKind.Absolute) }
                 : null;
         }
-        var visibility = hasBackground ? Visibility.Visible : Visibility.Collapsed;
-        ChatBackgroundImage.Visibility = visibility;
-        ChatBackgroundScrim.Visibility = visibility;
+        SetChatBackgroundVisibility(hasBackground);
         MicaGo.App.Services.ChatSurfaceBrushes.Apply(solid: hasBackground);
         Controls.MessageBubble.RefreshAppearance();
         Controls.FlagEmojiTextRenderer.RefreshAttachedTargets();
+    }
+
+    private void SetChatBackgroundVisibility(bool hasBackground)
+    {
+        var visibility = hasBackground ? Visibility.Visible : Visibility.Collapsed;
+        ChatBackgroundImage.Visibility = visibility;
+        ChatBackgroundScrim.Visibility = visibility;
+        ContactBarAcrylicLayer.Visibility = visibility;
+        ContactBarMicaLayer.Visibility = hasBackground ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetRow(MessageCanvas, hasBackground ? 0 : 1);
+        Grid.SetRowSpan(MessageCanvas, hasBackground ? 2 : 1);
+        ContactBarSpacer.Height = hasBackground ? ContactBar.ActualHeight : 0;
+    }
+
+    private void ContactBar_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (ContactBarAcrylicLayer.Visibility == Visibility.Visible)
+            ContactBarSpacer.Height = e.NewSize.Height;
+    }
+
+    private void RevealMessageBelowContactBar(MessageRow row)
+    {
+        if (ContactBarSpacer.Height <= 0 || _messageScroller is null ||
+            MessageList.ContainerFromItem(row) is not FrameworkElement container) return;
+        var top = container.TransformToVisual(MessageList).TransformPoint(new Windows.Foundation.Point()).Y;
+        var inset = ContactBarSpacer.Height + MessageList.Padding.Top;
+        if (top < inset)
+            _messageScroller.ChangeView(null, Math.Max(0, _messageScroller.VerticalOffset + top - inset), null, true);
     }
 
     private static SlideNavigationTransitionInfo ForwardTransition() => new() { Effect = SlideNavigationTransitionEffect.FromRight };

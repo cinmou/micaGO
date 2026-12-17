@@ -270,7 +270,8 @@ public sealed class LocalCacheStore : IDisposable
     public async Task<IReadOnlyList<Message>> GetThreadDetailCandidatesAsync(
         IReadOnlyList<string> chatIds,
         int limit = 250,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int offset = 0)
     {
         var distinct = chatIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (distinct.Length == 0 || limit <= 0) return [];
@@ -286,7 +287,8 @@ public sealed class LocalCacheStore : IDisposable
                 placeholders[i] = $"$c{i}";
                 cmd.Parameters.AddWithValue(placeholders[i], distinct[i]);
             }
-            cmd.CommandText = $"SELECT json FROM messages WHERE chat_guid IN ({string.Join(',', placeholders)}) AND {DetailCandidateSql} AND {HiddenFilterSql} ORDER BY date_created DESC, rowid DESC LIMIT $limit";
+            cmd.CommandText = $"SELECT json FROM messages WHERE chat_guid IN ({string.Join(',', placeholders)}) AND {DetailCandidateSql} AND {HiddenFilterSql} ORDER BY date_created DESC, rowid DESC LIMIT $limit OFFSET $offset";
+            cmd.Parameters.AddWithValue("$offset", offset);
             cmd.Parameters.AddWithValue("$limit", limit);
             var rows = new List<Message>();
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);

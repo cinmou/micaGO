@@ -1,20 +1,25 @@
+using System.Collections.ObjectModel;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using MicaGo.App.Services;
 using MicaGo.Core.Models;
+using Windows.UI.ViewManagement;
 
 namespace MicaGo.App.Views;
 
 public sealed partial class ConversationDetailsPage : Page
 {
-    private bool _loadingMute = true;
-    private bool _loadingPin = true;
+    private bool _muted;
+    private bool _pinned;
     private ChatSummary? _chat;
     private ShellNavigationContext? _context;
-    private IReadOnlyList<DetailsMediaItem> _allMedia = [];
+    private readonly ObservableCollection<DetailsMediaItem> _allMedia = [];
     private IReadOnlyList<string> _routes = [];
     private CancellationTokenSource? _pageCts;
 
@@ -23,9 +28,12 @@ public sealed partial class ConversationDetailsPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        SaveDetailsSnapshot();
+        if (_chat is not null) _chat.PropertyChanged -= ChatPropertyChanged;
         _pageCts?.Cancel();
         _pageCts?.Dispose();
         _pageCts = null;
+        ResetRevealVisual(SharedContentSection);
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -42,209 +50,574 @@ public sealed partial class ConversationDetailsPage : Page
             return;
         }
 
+        ResetRevealVisual(SharedContentSection);
+        SharedContentSection.Visibility = Visibility.Collapsed;
+
         var l = AppServices.Current.Localization;
-        ParticipantsHeader.Text = l["participants"];
+        _selected = "";
+        _hasMembers = false;
+        MembersTab.Content = l["tabMembers"];
+        MediaTab.Content = l["tabMedia"];
+        FilesTab.Content = l["tabFiles"];
+        LinksTab.Content = l["tabLinks"];
+        EmptyTab.Text = l["tabEmpty"];
+        PageRetry.Content = l["retry"];
         ToolTipService.SetToolTip(DetailsBackButton, l["back"]);
         ToolTipService.SetToolTip(DetailsSearchButton, l["searchConversation"]);
-        ConversationHeader.Text = l["conversation"];
-        MediaHeader.Text = l["sharedMedia"];
-        FilesHeader.Text = l["sharedFiles"];
-        LinksHeader.Text = l["sharedLinks"];
-        MuteLabel.Text = l["mute"];
-        PinLabel.Text = l["pin"];
-
+        EditLabel.Text = l["edit"];
+        SearchLabel.Text = l["profileSearch"];
+        _chat.PropertyChanged += ChatPropertyChanged;
         HeroAvatar.DisplayName = _chat.Title;
-        HeroAvatar.ProfilePicture = Ui.Image(_chat.AvatarPath);
         TitleText.Text = _chat.Title;
         ServiceText.Text = _chat.ServiceLabel;
         RefreshAvatarButtons(l);
+        _muted = _chat.IsMuted;
+        _pinned = _chat.IsPinned;
+        PinButton.IsEnabled = false;
+        UpdateActions();
 
-        // Participants are a group-chat concept (Flutter's details sheet does
-        // the same); a 1:1 contact shows its routes/handles instead.
-        if (_chat.IsGroup && (_chat.Participants?.Count ?? 0) > 0)
+        // Establish the core 1:1 routes card synchronously before awaiting I/O
+        // so the page settles cleanly during the frame drill-in transition.
+        if (!_chat.IsGroup)
         {
-            var participants = new List<DetailsParticipantItem>();
-            foreach (var identity in _chat.Participants!.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                var contact = await AppServices.Current.Cache.ResolveContactAsync(identity);
-                participants.Add(new DetailsParticipantItem(
-                    DisplayName: contact?.DisplayName ?? identity,
-                    HandleSubtitle: contact is not null ? identity : null,
-                    AvatarImage: Ui.Image(contact?.AvatarPath)));
-            }
-            ParticipantsList.ItemsSource = participants;
+            PrepareRoutesCardSync(l);
         }
         else
         {
-            ParticipantsHeader.Visibility = Visibility.Collapsed;
-            ParticipantsCard.Visibility = Visibility.Collapsed;
+            RoutesHeader.Visibility = Visibility.Collapsed;
+            RoutesCard.Visibility = Visibility.Collapsed;
         }
 
-        _loadingMute = true;
-        MuteToggle.IsOn = _chat.IsMuted;
-        _loadingMute = false;
-        _loadingPin = true;
-        PinToggle.IsOn = await IsEnabledAsync("chat.pinned.");
-        _loadingPin = false;
-        await LoadRoutesCardAsync(l);
+        var pinTask = IsEnabledAsync("chat.pinned.");
+        Task? participantsTask = null;
+        if (_chat.IsGroup && (_chat.Participants?.Count ?? 0) > 0)
+        {
+            participantsTask = LoadParticipantsAsync(token);
+        }
+
+        var pinned = await pinTask;
+        if (token.IsCancellationRequested) return;
+        _pinned = pinned;
+        PinButton.IsEnabled = true;
+        UpdateActions();
+
+        if (!_chat.IsGroup)
+        {
+            await LoadRoutesCardAsync(l, token);
+            if (token.IsCancellationRequested) return;
+        }
+        else if (participantsTask is not null)
+        {
+            await participantsTask;
+            if (token.IsCancellationRequested) return;
+        }
 
         _routes = _chat.RouteIds is { Count: > 0 } ? _chat.RouteIds : [_chat.Id];
-        await LoadDetailsContentAsync(l, token);
+        await LoadDetailsContentAsync(token);
+    }
+
+    private async Task LoadParticipantsAsync(CancellationToken cancellationToken)
+    {
+        if (_chat?.Participants is not { Count: > 0 } rawParticipants) return;
+        var distinct = rawParticipants.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var resolved = await Task.WhenAll(distinct.Select(async identity =>
+        {
+            var contact = await AppServices.Current.Cache.ResolveContactAsync(identity);
+            return new DetailsParticipantItem(
+                DisplayName: contact?.DisplayName ?? identity,
+                HandleSubtitle: contact is not null ? identity : null,
+                AvatarImage: Ui.Image(contact?.AvatarPath));
+        }));
+        if (cancellationToken.IsCancellationRequested) return;
+        ParticipantsList.ItemsSource = resolved;
+        _hasMembers = resolved.Length > 0;
+    }
+
+    private void ChatPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ChatSummary.AvatarPath) or nameof(ChatSummary.Initials))
+            RefreshAvatarButtons(AppServices.Current.Localization);
     }
 
     private void RefreshAvatarButtons(LocalizationService l)
     {
         var customPath = AppServices.Current.Appearance.GetCustomAvatarPath(PreferenceKey);
         var hasCustom = !string.IsNullOrWhiteSpace(customPath);
-        SetAvatarButton.Content = l[hasCustom ? "changeAvatar" : "setAvatar"];
-        RemoveAvatarButton.Content = l["removeAvatar"];
+        SetAvatarButton.Text = l[hasCustom ? "changeAvatar" : "setAvatar"];
+        RemoveAvatarButton.Text = l["restoreAvatar"];
         RemoveAvatarButton.Visibility = hasCustom ? Visibility.Visible : Visibility.Collapsed;
         if (_chat is not null)
         {
-            HeroAvatar.ProfilePicture = Ui.Image(customPath ?? _chat.AvatarPath);
+            var image = Ui.Image(customPath) ?? Ui.Image(_chat.AvatarPath);
+            HeroAvatar.Initials = _chat.Initials;
+            HeroAvatar.ProfilePicture = image;
+            PortraitBrush.ImageSource = image;
+            PortraitBackdrop.Visibility = image is null ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
-    private async Task LoadDetailsContentAsync(LocalizationService l, CancellationToken cancellationToken = default)
+    private sealed class PageState
     {
-        if (cancellationToken.IsCancellationRequested) return;
-        var messagesList = new List<Message>();
+        public string? Cursor;
+        public HashSet<string> Cursors { get; } = new(StringComparer.Ordinal);
+        public bool More = true;
+        public bool Busy;
+        public bool Failed;
+        public HashSet<string> Seen { get; } = new(StringComparer.Ordinal);
+    }
+
+    private readonly Dictionary<string, PageState> _pages = new();
+    private readonly ObservableCollection<DetailsFileItem> _files = [];
+    private readonly ObservableCollection<DetailsLinkItem> _links = [];
+    private string _selected = "";
+    private int _localOffset;
+    private bool _localMore;
+    private bool _readingLocal;
+    private bool _hasMembers;
+
+    private async Task LoadDetailsContentAsync(CancellationToken token)
+    {
+        _selected = "";
+        _pages.Clear();
+        _allMedia.Clear();
+        _files.Clear();
+        _links.Clear();
+        _localOffset = 0;
+        _localMore = true;
+        _readingLocal = false;
+        MediaList.ItemsSource = _allMedia;
+        FilesList.ItemsSource = _files;
+        LinksList.ItemsSource = _links;
+        MembersTab.Visibility = Visible(_hasMembers);
+        UpdateFilterLayout();
+        foreach (var kind in new[] { "media", "files", "links" })
+            _pages[kind] = new PageState { More = AppServices.Current.Connection.Api != null };
+
+        var routeKey = MediaGalleryCache.RouteKey(_routes);
+        var cached = MediaGalleryCache.TryGetDetails(routeKey);
+        if (cached is not null)
+        {
+            foreach (var item in cached.Media)
+            {
+                _allMedia.Add(item);
+                _pages["media"].Seen.Add(item.Attachment.Id);
+            }
+            foreach (var item in cached.Files)
+            {
+                _files.Add(item);
+                _pages["files"].Seen.Add(item.Attachment.Id);
+            }
+            foreach (var item in cached.Links)
+            {
+                _links.Add(item);
+                _pages["links"].Seen.Add(item.Url);
+            }
+            foreach (var (kind, state) in cached.Pages)
+            {
+                if (_pages.TryGetValue(kind, out var page))
+                {
+                    page.Cursor = state.Cursor;
+                    page.More = state.More && AppServices.Current.Connection.Api != null;
+                    foreach (var cursor in state.Cursors) page.Cursors.Add(cursor);
+                }
+            }
+            _localOffset = cached.LocalOffset;
+            _localMore = cached.LocalMore;
+
+            if (_hasMembers) SelectTab("members");
+            else if (FirstAvailable() is { } cachedFirst) SelectTab(cachedFirst);
+            else SelectTab("media");
+
+            // Quietly merge any newly arrived head items without blanking the grid.
+            var headTasks = new List<Task> { RefreshLocalHeadAsync(token) };
+            if (AppServices.Current.Connection.Api != null)
+            {
+                foreach (var kind in _pages.Keys)
+                    headTasks.Add(RefreshRemoteHeadAsync(kind, token));
+            }
+            await Task.WhenAll(headTasks);
+            if (token.IsCancellationRequested) return;
+            SaveDetailsSnapshot();
+            RefreshTab();
+            return;
+        }
+
+        if (_hasMembers) SelectTab("members");
+        await ReadLocalAsync(token);
+        if (token.IsCancellationRequested) return;
+        if (!_hasMembers && FirstAvailable() is { } first) SelectTab(first);
+        var tasks = _pages.Keys.Select(kind => ReadRemoteAsync(kind, token)).ToArray();
+        RefreshTab();
+        await Task.WhenAll(tasks);
+        if (token.IsCancellationRequested) return;
+        if (_selected == "")
+        {
+            var initial = FirstAvailable() ?? _pages.Keys.FirstOrDefault(k => _pages[k].More);
+            if (initial != null || _localMore) SelectTab(initial ?? "media");
+        }
+        SaveDetailsSnapshot();
+        RefreshTab();
+    }
+
+    private void SaveDetailsSnapshot()
+    {
+        if (_routes.Count == 0 || _pages.Count == 0) return;
+        var key = MediaGalleryCache.RouteKey(_routes);
+        if (string.IsNullOrEmpty(key)) return;
+        var pageCopies = _pages.ToDictionary(
+            kv => kv.Key,
+            kv => new CachedPageCursor(kv.Value.Cursor, kv.Value.More, kv.Value.Cursors.ToArray()),
+            StringComparer.Ordinal);
+        MediaGalleryCache.SaveDetails(key, new CachedDetailsSnapshot(
+            _allMedia.ToArray(),
+            _files.ToArray(),
+            _links.ToArray(),
+            pageCopies,
+            _localOffset,
+            _localMore));
+    }
+
+    private async Task RefreshLocalHeadAsync(CancellationToken token)
+    {
         try
         {
-            messagesList.AddRange(await AppServices.Current.Cache.GetThreadDetailCandidatesAsync(_routes, 300, cancellationToken));
+            var rows = await AppServices.Current.Cache.GetThreadDetailCandidatesAsync(_routes, 48, token, 0);
+            if (token.IsCancellationRequested) return;
+            foreach (var kind in _pages.Keys) AddRows(kind, rows);
         }
         catch { }
-        if (cancellationToken.IsCancellationRequested) return;
+    }
 
-        var api = AppServices.Current.Connection.Api;
-        if (api is not null)
+    private async Task RefreshRemoteHeadAsync(string kind, CancellationToken token)
+    {
+        try
         {
-            foreach (var kind in new[] { "media", "files", "links" })
-            {
-                if (cancellationToken.IsCancellationRequested) return;
-                try
-                {
-                    var remote = await api.GetChatMediaAsync(_routes, kind, limit: kind == "media" ? 120 : 60, cancellationToken: cancellationToken);
-                    messagesList.AddRange(remote.Messages);
-                }
-                catch { }
-            }
+            var api = AppServices.Current.Connection.Api;
+            if (api == null) return;
+            var result = await api.GetChatMediaAsync(_routes, kind, 24, null, token);
+            var hidden = await AppServices.Current.Cache.GetHiddenMessageKeysAsync(token);
+            if (token.IsCancellationRequested) return;
+            AddRows(kind, result.Messages.Where(m => !hidden.Contains(m.Id) && !hidden.Contains(m.ServerKey)));
         }
-        if (cancellationToken.IsCancellationRequested) return;
+        catch { }
+    }
 
-        var ordered = messagesList
-            .OrderByDescending(message => message.DateCreated)
-            .Where(message => !message.IsRetracted && !string.Equals(message.SemanticKind, "retracted", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+    private string? FirstAvailable() => _pages.Keys.FirstOrDefault(k => Count(k) > 0);
+    private int Count(string kind) => kind switch
+    {
+        "media" => _allMedia.Count, "files" => _files.Count, "links" => _links.Count, _ => 0
+    };
 
-        var seenAttachmentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var mediaItems = new List<DetailsMediaItem>();
-        var fileItems = new List<DetailsFileItem>();
-        var links = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var linkItems = new List<DetailsLinkItem>();
-
-        foreach (var message in ordered)
+    private async Task ReadLocalAsync(CancellationToken token)
+    {
+        const int batchSize = 120;
+        _readingLocal = true;
+        try
         {
-            if (linkItems.Count < 40)
+            var rows = await AppServices.Current.Cache.GetThreadDetailCandidatesAsync(_routes, batchSize, token, _localOffset);
+            if (token.IsCancellationRequested) return;
+            _localOffset += rows.Count;
+            _localMore = rows.Count == batchSize;
+            foreach (var kind in _pages.Keys) AddRows(kind, rows);
+        }
+        catch { if (!token.IsCancellationRequested) _localMore = false; }
+        finally { if (!token.IsCancellationRequested) _readingLocal = false; }
+    }
+
+    private async Task ReadRemoteAsync(string kind, CancellationToken token)
+    {
+        var page = _pages[kind];
+        if (page.Busy || !page.More) return;
+        page.Busy = true;
+        page.Failed = false;
+        try
+        {
+            var api = AppServices.Current.Connection.Api;
+            if (api == null) { page.More = false; return; }
+            var result = await api.GetChatMediaAsync(_routes, kind, 48, page.Cursor, token);
+            var hidden = await AppServices.Current.Cache.GetHiddenMessageKeysAsync(token);
+            if (token.IsCancellationRequested) return;
+            AddRows(kind, result.Messages.Where(m => !hidden.Contains(m.Id) && !hidden.Contains(m.ServerKey)));
+            page.More = result.HasMore && !string.IsNullOrEmpty(result.NextCursor) && page.Cursors.Add(result.NextCursor);
+            page.Cursor = result.NextCursor;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch { page.Failed = true; }
+        finally { page.Busy = false; }
+    }
+
+    private void AddRows(string kind, IEnumerable<Message> rows)
+    {
+        var seen = _pages[kind].Seen;
+        void AddLink(Message message, string? url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || !seen.Add(url!)) return;
+            InsertOrdered(_links, new DetailsLinkItem(url!, uri.Host, message), item => item.Message);
+        }
+
+        foreach (var message in rows.OrderByDescending(m => m.DateCreated))
+        {
+            if (message.IsRetracted || string.Equals(message.SemanticKind, "retracted", StringComparison.OrdinalIgnoreCase)) continue;
+            if (kind == "links")
             {
-                var url = MessageSemantics.ExtractFirstUrl(MessageSemantics.VisibleText(message.Text));
-                if (url is not null && links.Add(url))
-                {
-                    var host = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : string.Empty;
-                    linkItems.Add(new DetailsLinkItem(url, host));
-                }
+                AddLink(message, MessageSemantics.ExtractFirstUrl(MessageSemantics.VisibleText(message.Text)));
+                foreach (var att in message.Media.Where(a => a.IsLinkPreview)) AddLink(message, att.FileName);
+                continue;
             }
             foreach (var att in message.Media)
             {
-                if (!seenAttachmentIds.Add(att.Id)) continue;
-                if (att.IsLinkPreview)
-                {
-                    if (linkItems.Count < 40 && links.Add(att.FileName))
-                    {
-                        var host = Uri.TryCreate(att.FileName, UriKind.Absolute, out var uri) ? uri.Host : string.Empty;
-                        linkItems.Add(new DetailsLinkItem(att.FileName, host));
-                    }
-                    continue;
-                }
-                if (att.IsOpaquePreviewPayload) continue;
-                if ((att.IsImage || att.IsVideo) && !att.IsStickerLike)
-                {
-                    mediaItems.Add(new DetailsMediaItem(message, att));
-                }
-                else if (!att.IsStickerLike && fileItems.Count < 60)
-                {
-                    fileItems.Add(new DetailsFileItem(message, att));
-                }
+                if (att.IsLinkPreview || att.IsOpaquePreviewPayload || att.IsStickerLike ||
+                    (kind == "media") != (att.IsImage || att.IsVideo) || !seen.Add(att.Id)) continue;
+                if (kind == "media") InsertOrdered(_allMedia, new DetailsMediaItem(message, att), item => item.Message);
+                else InsertOrdered(_files, new DetailsFileItem(message, att), item => item.Message);
             }
         }
-
-        _allMedia = mediaItems;
-        var previewMedia = mediaItems.Take(12).ToArray();
-        MediaList.ItemsSource = previewMedia;
-        MediaHeaderRow.Visibility = previewMedia.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MediaList.Visibility = previewMedia.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (mediaItems.Count > previewMedia.Length)
-        {
-            ShowAllMediaButton.Content = string.Format(l["showAllMedia"], mediaItems.Count);
-            ShowAllMediaButton.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            ShowAllMediaButton.Visibility = Visibility.Collapsed;
-        }
-        foreach (var item in previewMedia)
-        {
-            _ = LoadPreviewAsync(item, cancellationToken);
-        }
-
-        FilesList.ItemsSource = fileItems;
-        FilesHeader.Visibility = fileItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        FilesCard.Visibility = fileItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        LinksList.ItemsSource = linkItems;
-        LinksHeader.Visibility = linkItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        LinksCard.Visibility = linkItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async Task LoadPreviewAsync(DetailsMediaItem item, CancellationToken cancellationToken = default)
+    private static void InsertOrdered<T>(ObservableCollection<T> items, T item, Func<T, Message> source)
     {
-        if (cancellationToken.IsCancellationRequested) return;
-        var api = AppServices.Current.Connection.Api;
-        if (api is null)
+        int lo = 0, hi = items.Count;
+        while (lo < hi)
         {
+            var mid = (lo + hi) / 2;
+            if (source(items[mid]).DateCreated < source(item).DateCreated) hi = mid;
+            else lo = mid + 1;
+        }
+        items.Insert(lo, item);
+    }
+
+    private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+
+    private void Filter_Click(object sender, RoutedEventArgs e) => SelectTab((string)((Button)sender).Tag);
+
+    private void UpdateFilterLayout()
+    {
+        Filters.ColumnDefinitions.Clear();
+        var col = 0;
+        foreach (var button in Filters.Children.OfType<Button>())
+        {
+            if (button.Visibility != Visibility.Visible) continue;
+            Filters.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(button, col++);
+        }
+    }
+
+    private void SelectTab(string kind)
+    {
+        _selected = kind;
+        var accent = new UISettings().GetColorValue(UIColorType.Accent);
+        foreach (var button in Filters.Children.OfType<Button>())
+        {
+            var selected = (string)button.Tag == kind;
+            button.Background = new SolidColorBrush(selected ? accent : Microsoft.UI.Colors.Transparent) { Opacity = .25 };
+            button.BorderThickness = new Thickness(0);
+            button.CornerRadius = new CornerRadius(16);
+            button.Padding = new Thickness(12, 6, 12, 6);
+        }
+        if (SharedContentSection.Visibility != Visibility.Visible)
+        {
+            SharedContentSection.Visibility = Visibility.Visible;
+            PlaySectionReveal(SharedContentSection, fromY: 6f);
+        }
+        RefreshTab();
+    }
+
+    private void RefreshTab()
+    {
+        if (_selected == "" || _pageCts == null) return;
+        ParticipantsCard.Visibility = Visible(_selected == "members");
+        MediaList.Visibility = Visible(_selected == "media");
+        FilesCard.Visibility = Visible(_selected == "files" && _files.Count > 0);
+        LinksCard.Visibility = Visible(_selected == "links" && _links.Count > 0);
+        _pages.TryGetValue(_selected, out var page);
+        var busy = page != null && (page.Busy || _readingLocal);
+        PageProgress.IsActive = busy;
+        PageProgress.Visibility = Visible(busy);
+        PageRetry.Visibility = Visible(page?.Failed == true && !busy);
+        EmptyTab.Visibility = Visible(page != null && !busy && !page.More && !_localMore && Count(_selected) == 0);
+        if (page != null && !busy && (page.More && !page.Failed || _localMore))
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_pageCts == null) return;
+                DetailScroll.UpdateLayout();
+                LoadNext();
+            });
+    }
+
+    private void DetailScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e) => LoadNext();
+    private void DetailScroll_SizeChanged(object sender, SizeChangedEventArgs e) => LoadNext();
+    private void PageRetry_Click(object sender, RoutedEventArgs e) => LoadNext(retry: true);
+
+    private async void LoadNext(bool retry = false)
+    {
+        if (_pageCts == null || !_pages.TryGetValue(_selected, out var page) || page.Busy || _readingLocal ||
+            (!retry && (DetailScroll.ViewportHeight <= 0 || DetailScroll.ScrollableHeight - DetailScroll.VerticalOffset > 240))) return;
+        var token = _pageCts.Token;
+        Task next;
+        if (page.More && (!page.Failed || retry)) next = ReadRemoteAsync(_selected, token);
+        else if (_localMore) next = ReadLocalAsync(token);
+        else return;
+        if (!next.IsCompleted) RefreshTab();
+        await next;
+        if (!token.IsCancellationRequested)
+        {
+            SaveDetailsSnapshot();
+            RefreshTab();
+        }
+    }
+
+    private static void ResetRevealVisual(UIElement element)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.StopAnimation("Translation");
+        visual.StopAnimation("Opacity");
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        visual.Opacity = 1f;
+    }
+
+    private static void PlaySectionReveal(UIElement element, float fromY)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.StopAnimation("Translation");
+        visual.StopAnimation("Opacity");
+        bool animationsEnabled;
+        try { animationsEnabled = new UISettings().AnimationsEnabled; }
+        catch { animationsEnabled = false; }
+        if (!animationsEnabled)
+        {
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Opacity = 1f;
             return;
         }
+
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
+
+        var opacity = compositor.CreateScalarKeyFrameAnimation();
+        opacity.InsertKeyFrame(0f, 0f);
+        opacity.InsertKeyFrame(1f, 1f, easing);
+        opacity.Duration = TimeSpan.FromMilliseconds(160);
+
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        visual.Opacity = 1f;
+        visual.StartAnimation("Opacity", opacity);
+
+        if (fromY != 0f)
+        {
+            var translation = compositor.CreateVector3KeyFrameAnimation();
+            translation.InsertKeyFrame(0f, new Vector3(0f, fromY, 0f));
+            translation.InsertKeyFrame(1f, Vector3.Zero, easing);
+            translation.Duration = TimeSpan.FromMilliseconds(200);
+            visual.StartAnimation("Translation", translation);
+        }
+    }
+
+    private readonly ConditionalWeakTable<Image, CancellationTokenSource> _tileCts = new();
+
+    private void CancelTileLoad(Image image)
+    {
+        if (_tileCts.TryGetValue(image, out var existing))
+        {
+            _tileCts.Remove(image);
+            try { existing.Cancel(); } catch { }
+            existing.Dispose();
+        }
+    }
+
+    private async Task LoadPreviewAsync(Image image, DetailsMediaItem item, CancellationTokenSource tileCts)
+    {
+        var cancellationToken = tileCts.Token;
+        if (cancellationToken.IsCancellationRequested) return;
+        var api = AppServices.Current.Connection.Api;
+        IDisposable? lease = null;
         try
         {
-            var path = AppServices.Current.Media.TryGetPath(item.Attachment.Id, preview: true)
-                ?? await AppServices.Current.Media.GetAsync(api, item.Attachment.Id, preview: true, cancellationToken: cancellationToken);
-            if (cancellationToken.IsCancellationRequested) return;
+            lease = await MediaGalleryCache.AcquirePreviewSlotAsync(cancellationToken);
+            if (cancellationToken.IsCancellationRequested || !ReferenceEquals(image.Tag, item)) return;
+            var id = item.Attachment.Id;
+            var path = AppServices.Current.Media.TryGetThumbnailPath(id, includeGrid: true);
+            if (path == null)
+            {
+                if (api == null) return;
+                path = await AppServices.Current.Media.GetThumbnailAsync(api, id, cancellationToken, includeGrid: true);
+            }
+            if (cancellationToken.IsCancellationRequested || !ReferenceEquals(image.Tag, item)) return;
             var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
             using var stream = await file.OpenAsync(Windows.Storage.FileAccessMode.Read);
-            if (cancellationToken.IsCancellationRequested) return;
-            var bitmap = new BitmapImage { DecodePixelWidth = 360 };
+            if (cancellationToken.IsCancellationRequested || !ReferenceEquals(image.Tag, item)) return;
+            var bitmap = new BitmapImage
+            {
+                DecodePixelWidth = 280,
+                DecodePixelType = DecodePixelType.Logical,
+            };
             await bitmap.SetSourceAsync(stream);
             if (cancellationToken.IsCancellationRequested) return;
-            item.PreviewBrush = new ImageBrush { ImageSource = bitmap, Stretch = Stretch.UniformToFill };
+            if (!AppServices.Current.Media.AccessAllowed) return;
+            MediaGalleryCache.PutGridBitmap(id, bitmap);
+            MediaGalleryCache.EnsureGridThumbnailInBackground(id, path);
+            if (ReferenceEquals(image.Tag, item) && ReferenceEquals(image.DataContext, item))
+                image.Source = bitmap;
         }
         catch { }
+        finally
+        {
+            lease?.Dispose();
+            if (_tileCts.TryGetValue(image, out var current) && ReferenceEquals(current, tileCts))
+            {
+                _tileCts.Remove(image);
+                tileCts.Dispose();
+            }
+        }
     }
 
     private bool _loadingMergeToggle;
     private bool _loadingSendRoute;
 
+    private void PrepareRoutesCardSync(Services.LocalizationService l)
+    {
+        if (_chat is null || _chat.IsGroup) return;
+        var candidates = _context?.Host.GetContactRoutes(_chat) ?? [];
+        RoutesHeader.Visibility = Visibility.Visible;
+        RoutesCard.Visibility = Visibility.Visible;
+        RoutesHeader.Text = l["routes"];
+        MergeRoutesLabel.Text = l["mergeRoutes"];
+        RoutesListText.Text = string.Join('\n',
+            candidates.Count > 0 ? candidates.Select(route => $"{route.Participants?.FirstOrDefault() ?? route.Id} · {route.ServiceLabel}") : [_chat.Participants?.FirstOrDefault() ?? _chat.Id]);
+
+        var likelyMerged = candidates.Count > 1 && (_chat.RouteIds?.Count ?? 0) > 1;
+        MergeRoutesToggle.Visibility = Visibility.Visible;
+        MergeRoutesToggle.IsEnabled = false;
+        MergeRoutesHint.Text = _chat.ContactId is null ? l["mergeNeedsContact"] : candidates.Count <= 1 ? l["mergeSingleRoute"] : string.Empty;
+        MergeRoutesHint.Visibility = string.IsNullOrEmpty(MergeRoutesHint.Text) ? Visibility.Collapsed : Visibility.Visible;
+        _loadingMergeToggle = true;
+        MergeRoutesToggle.IsOn = likelyMerged;
+        _loadingMergeToggle = false;
+
+        _loadingSendRoute = true;
+        SendRoutePicker.Items.Clear();
+        SendRouteLabel.Text = l["sendUsing"];
+        SendRouteLabel.Visibility = likelyMerged ? Visibility.Visible : Visibility.Collapsed;
+        SendRoutePicker.Visibility = likelyMerged ? Visibility.Visible : Visibility.Collapsed;
+        if (likelyMerged)
+        {
+            foreach (var route in candidates.Where(route => route.CanSendText))
+                SendRoutePicker.Items.Add(new ComboBoxItem { Content = $"{route.Participants?.FirstOrDefault() ?? route.Id} · {route.ServiceLabel}", Tag = route.Id });
+        }
+        _loadingSendRoute = false;
+    }
+
     /// <summary>
     /// Route grouping and explicit account linking use persistent contact identity.
     /// </summary>
-    private async Task LoadRoutesCardAsync(Services.LocalizationService l)
+    private async Task LoadRoutesCardAsync(Services.LocalizationService l, CancellationToken cancellationToken = default)
     {
         if (_chat is null || _chat.IsGroup) return;
         var mergeKey = "chat.mergeRoutes." + (_chat.ContactId ?? _chat.Id);
         var stored = await AppServices.Current.Cache.GetSettingAsync(mergeKey);
-        _loadingSendRoute=true;
-        SendRoutePicker.Items.Clear();
-        SendRouteLabel.Visibility=Visibility.Collapsed;
-        SendRoutePicker.Visibility=Visibility.Collapsed;
+        if (cancellationToken.IsCancellationRequested) return;
+        _loadingSendRoute = true;
         var candidates = _context?.Host.GetContactRoutes(_chat) ?? [];
         var routes = candidates.Select(route=>route.Id).ToArray();
         RoutesHeader.Visibility = Visibility.Visible;
@@ -268,12 +641,19 @@ public sealed partial class ConversationDetailsPage : Page
             SendRouteLabel.Text=l["sendUsing"];
             SendRouteLabel.Visibility=Visibility.Visible;
             SendRoutePicker.Visibility=Visibility.Visible;
-            _loadingSendRoute=true;
+            SendRoutePicker.Items.Clear();
             foreach(var route in candidates.Where(route=>route.CanSendText))
                 SendRoutePicker.Items.Add(new ComboBoxItem{Content=$"{route.Participants?.FirstOrDefault() ?? route.Id} · {route.ServiceLabel}",Tag=route.Id});
             var savedRoute=await AppServices.Current.Cache.GetSettingAsync("chat.sendRoute."+(_chat.ContactId??_chat.Id));
+            if (cancellationToken.IsCancellationRequested) return;
             var activeRoute=ContactConversationSemantics.Merge(candidates,savedRoute).PrimaryRouteId;
             SendRoutePicker.SelectedIndex=SendRoutePicker.Items.Cast<ComboBoxItem>().ToList().FindIndex(item=>string.Equals(item.Tag as string,activeRoute,StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            SendRoutePicker.Items.Clear();
+            SendRouteLabel.Visibility = Visibility.Collapsed;
+            SendRoutePicker.Visibility = Visibility.Collapsed;
         }
         _loadingSendRoute=false;
     }
@@ -284,7 +664,7 @@ public sealed partial class ConversationDetailsPage : Page
         var mergeKey = "chat.mergeRoutes." + (_chat.ContactId ?? _chat.Id);
         await AppServices.Current.Cache.SetSettingAsync(mergeKey, MergeRoutesToggle.IsOn ? "1" : "0");
         if (_context is not null) await _context.Host.RefreshContactsAsync();
-        await LoadRoutesCardAsync(AppServices.Current.Localization);
+        await LoadRoutesCardAsync(AppServices.Current.Localization, _pageCts?.Token ?? CancellationToken.None);
     }
 
     private async void SendRoutePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -299,17 +679,28 @@ public sealed partial class ConversationDetailsPage : Page
 
     private string PreferenceKey => string.IsNullOrWhiteSpace(_chat?.ContactId) ? _chat!.Id : "contact:" + _chat.ContactId.ToUpperInvariant();
 
-    private async void MuteToggle_Toggled(object sender, RoutedEventArgs e)
+    private void UpdateActions()
     {
-        if (_loadingMute || _chat is null) return;
+        var l = AppServices.Current.Localization;
+        MuteLabel.Text = l[_muted ? "unmuteAction" : "muteAction"];
+        MuteIcon.Glyph = _muted ? "\uEA8F" : "\uE74F";
+        PinLabel.Text = l[_pinned ? "unpinAction" : "pinAction"];
+        PinIcon.Glyph = _pinned ? "\uE77A" : "\uE718";
+    }
+
+    private async void MuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_chat is null) return;
         var services = AppServices.Current;
-        var muted = MuteToggle.IsOn;
-        MuteToggle.IsEnabled = false;
+        var muted = !_muted;
+        MuteButton.IsEnabled = false;
         try
         {
             var api = services.Connection.Api as MicaGo.Infrastructure.Api.MicaGoApi ?? throw new InvalidOperationException("Connect to the Mac to change conversation notifications.");
             var routes = _chat.RouteIds is { Count: > 0 } ? _chat.RouteIds : [_chat.Id];
             await api.SetChatsMutedAsync(routes, muted);
+            _muted = muted;
+            UpdateActions();
             await services.Cache.SetSettingAsync("chat.muted." + PreferenceKey, "0");
             foreach (var route in routes)
                 await services.Cache.SetSettingAsync("chat.muted." + route, "0");
@@ -317,43 +708,73 @@ public sealed partial class ConversationDetailsPage : Page
         }
         catch (Exception error)
         {
-            _loadingMute = true;
-            MuteToggle.IsOn = !muted;
-            _loadingMute = false;
+            if (_pageCts is null) return;
             var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = services.Localization["mute"], Content = error.Message, CloseButtonText = "OK" };
             await dialog.ShowAsync();
         }
-        finally { MuteToggle.IsEnabled = true; }
+        finally { MuteButton.IsEnabled = true; }
     }
 
-    private async void PinToggle_Toggled(object sender, RoutedEventArgs e)
+    private async void PinButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_loadingPin || _chat is null) return;
-        await AppServices.Current.Cache.SetSettingAsync("chat.pinned." + PreferenceKey, PinToggle.IsOn ? "1" : "0");
-        if (_context is not null) await _context.Host.RefreshContactsAsync();
+        if (_chat is null) return;
+        PinButton.IsEnabled = false;
+        try
+        {
+            await AppServices.Current.Cache.SetSettingAsync("chat.pinned." + PreferenceKey, _pinned ? "0" : "1");
+            _pinned = !_pinned;
+            UpdateActions();
+            if (_context is not null) await _context.Host.RefreshContactsAsync();
+        }
+        catch (Exception error)
+        {
+            if (_pageCts is not null)
+                await new ContentDialog { XamlRoot = XamlRoot, Title = PinLabel.Text, Content = error.Message, CloseButtonText = "OK" }.ShowAsync();
+        }
+        finally { PinButton.IsEnabled = true; }
     }
 
     private void BackButton_Click(object sender, RoutedEventArgs e) => _context?.Host.ExitDetailMode();
 
-    private async void SetAvatarButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_chat is null) return;
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".bmp", ".webp" }) picker.FileTypeFilter.Add(ext);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
-        await AppServices.Current.Appearance.SetCustomAvatarAsync(PreferenceKey, file.Path);
-        RefreshAvatarButtons(AppServices.Current.Localization);
-        if (_context is not null) await _context.Host.RefreshContactsAsync();
-    }
+    private async void SetAvatarButton_Click(object sender, RoutedEventArgs e) => await EditAvatarAsync(false);
+    private async void RemoveAvatarButton_Click(object sender, RoutedEventArgs e) => await EditAvatarAsync(true);
 
-    private async void RemoveAvatarButton_Click(object sender, RoutedEventArgs e)
+    private async Task EditAvatarAsync(bool restore)
     {
-        if (_chat is null) return;
-        await AppServices.Current.Appearance.ClearCustomAvatarAsync(PreferenceKey);
-        RefreshAvatarButtons(AppServices.Current.Localization);
-        if (_context is not null) await _context.Host.RefreshContactsAsync();
+        if (_chat is null || _context is null || _pageCts is null) return;
+        var token = _pageCts.Token;
+        var key = PreferenceKey;
+        var host = _context.Host;
+        var services = AppServices.Current;
+        var l = services.Localization;
+        EditButton.IsEnabled = false;
+        try
+        {
+            if (restore)
+            {
+                await services.Appearance.ClearCustomAvatarAsync(key);
+            }
+            else
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".bmp", ".webp" }) picker.FileTypeFilter.Add(ext);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
+                var file = await picker.PickSingleFileAsync();
+                if (file is null || token.IsCancellationRequested) return;
+                var png = await AvatarCropDialog.ShowAsync(file, XamlRoot, ActualTheme, l, token);
+                if (png is null || token.IsCancellationRequested) return;
+                await services.Appearance.SetCustomAvatarAsync(key, png);
+            }
+            // Refresh the canonical chat before reading its inherited avatar.
+            await host.RefreshContactsAsync();
+            if (!token.IsCancellationRequested) RefreshAvatarButtons(l);
+        }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested)
+                await new ContentDialog { XamlRoot = XamlRoot, Title = l["edit"], Content = l["avatarFailed"], CloseButtonText = l["close"] }.ShowAsync();
+        }
+        finally { EditButton.IsEnabled = true; }
     }
 
     private async void DetailsSearchButton_Click(object sender, RoutedEventArgs e)
@@ -362,65 +783,49 @@ public sealed partial class ConversationDetailsPage : Page
         await _context.Host.ShowConversationSearchAsync();
     }
 
-    private async void ShowAllMediaButton_Click(object sender, RoutedEventArgs e)
+    private void MediaTile_Loaded(object sender, RoutedEventArgs e) => StartPreview((FrameworkElement)sender);
+    private void MediaTile_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
     {
-        if (_chat is null || _allMedia.Count == 0 || XamlRoot is null) return;
-        var l = AppServices.Current.Localization;
-        var grid = new GridView
+        if (sender.IsLoaded) StartPreview(sender);
+    }
+
+    private void MediaTile_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Content: Grid grid } && grid.Children[0] is Image image)
         {
-            SelectionMode = ListViewSelectionMode.None,
-            IsItemClickEnabled = true,
-            ItemsSource = _allMedia,
-            MaxHeight = 520,
-        };
-        grid.ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
-            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <Grid Width="136" Height="104" Margin="4" ToolTipService.ToolTip="{Binding Label}">
-                    <Rectangle Fill="{Binding PreviewBrush}" RadiusX="8" RadiusY="8" />
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6" Padding="6,2" CornerRadius="4"
-                            Background="#99000000" Visibility="{Binding VideoBadgeVisibility}">
-                        <FontIcon FontSize="11" Foreground="White" Glyph="&#xE768;" />
-                    </Border>
-                </Grid>
-            </DataTemplate>
-            """);
-        foreach (var item in _allMedia.Skip(12)) _ = LoadPreviewAsync(item, _pageCts?.Token ?? CancellationToken.None);
-        DetailsMediaItem? picked = null;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ActualTheme,
-            Title = string.Format(l["allMediaTitle"], _chat.Title),
-            Content = new Grid { MinWidth = 560, Children = { grid } },
-            CloseButtonText = l["close"],
-        };
-        grid.ItemClick += (_, args) =>
-        {
-            if (args.ClickedItem is DetailsMediaItem clicked)
-            {
-                picked = clicked;
-                dialog.Hide();
-            }
-        };
-        await dialog.ShowAsync();
-        if (picked is not null && AppServices.Current.Connection.Api is not null)
-        {
-            try
-            {
-                await Services.MediaViewerService.ShowAsync(
-                    XamlRoot,
-                    picked.Message,
-                    picked.Attachment,
-                    _routes,
-                    _allMedia.Select(m => m.Attachment).ToArray());
-            }
-            catch { }
+            CancelTileLoad(image);
+            image.Tag = null;
+            image.Source = null;
         }
     }
 
-    private async void MediaTile_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    private void StartPreview(FrameworkElement tile)
     {
-        if (sender is FrameworkElement { DataContext: DetailsMediaItem item } && XamlRoot is not null && AppServices.Current.Connection.Api is not null)
+        if (_pageCts == null || tile is not Button { DataContext: DetailsMediaItem item, Content: Grid grid }
+            || grid.Children[0] is not Image image) return;
+        if (image.Tag is DetailsMediaItem current
+            && string.Equals(current.Attachment.Id, item.Attachment.Id, StringComparison.OrdinalIgnoreCase)
+            && image.Source is not null)
+        {
+            image.Tag = item;
+            return;
+        }
+        CancelTileLoad(image);
+        image.Tag = item;
+        if (MediaGalleryCache.TryGetGridBitmap(item.Attachment.Id) is { } cached)
+        {
+            image.Source = cached;
+            return;
+        }
+        image.Source = null;
+        var tileCts = CancellationTokenSource.CreateLinkedTokenSource(_pageCts.Token);
+        _tileCts.AddOrUpdate(image, tileCts);
+        _ = LoadPreviewAsync(image, item, tileCts);
+    }
+
+    private async void MediaTile_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: DetailsMediaItem item } && XamlRoot is not null)
         {
             try
             {
@@ -476,35 +881,10 @@ public sealed record DetailsFileItem(Message Message, Attachment Attachment)
     public string IconGlyph => Attachment.IsAudio ? "\uE8D6" : Attachment.IsLocation ? "\uE707" : "\uE8A5";
 }
 
-public sealed record DetailsLinkItem(string Url, string Host);
+public sealed record DetailsLinkItem(string Url, string Host, Message Message);
 
-public sealed class DetailsMediaItem : System.ComponentModel.INotifyPropertyChanged
+public sealed record DetailsMediaItem(Message Message, Attachment Attachment)
 {
-    private Brush _previewBrush;
-
-    public DetailsMediaItem(Message message, Attachment attachment)
-    {
-        Message = message;
-        Attachment = attachment;
-        _previewBrush = Application.Current.Resources.TryGetValue("SubtleFillColorSecondaryBrush", out var value) && value is Brush brush
-            ? brush
-            : new SolidColorBrush(Microsoft.UI.Colors.Gray);
-    }
-
-    public Message Message { get; }
-    public Attachment Attachment { get; }
     public string Label => Attachment.FileName;
     public Visibility VideoBadgeVisibility => Attachment.IsVideo ? Visibility.Visible : Visibility.Collapsed;
-
-    public Brush PreviewBrush
-    {
-        get => _previewBrush;
-        set
-        {
-            _previewBrush = value;
-            PropertyChanged?.Invoke(this, new(nameof(PreviewBrush)));
-        }
-    }
-
-    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 }

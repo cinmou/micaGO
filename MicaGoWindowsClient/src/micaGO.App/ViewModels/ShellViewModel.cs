@@ -59,6 +59,7 @@ public sealed class ShellViewModel : IAsyncDisposable
     public bool IsLoadingOlder { get; private set; }
     public bool HasMoreMessages { get; private set; }
     public bool IsViewingHistoricalWindow { get; private set; }
+    internal ChatSummary? ChatForMessage(string route) => _allChats.FirstOrDefault(chat => MatchesRoute(chat, route));
     public int HiddenChatCount => HiddenChats.Count;
     public int HiddenMessageCount => _hiddenMessageKeys.Count;
     public IReadOnlyList<ChatSummary> HiddenChats => _allChats.Where(IsChatHidden).Concat(
@@ -91,7 +92,7 @@ public sealed class ShellViewModel : IAsyncDisposable
         }
         ApplyVisibleChats(false); StateChanged?.Invoke(this,EventArgs.Empty);
         try { await RefreshContactsAsync(); }
-        catch { SyncStatus=_services.Localization["prefsOffline"]; StateChanged?.Invoke(this,EventArgs.Empty); }
+        catch { SyncStatus=_services.Localization["prefsSyncFailed"]; StateChanged?.Invoke(this,EventArgs.Empty); }
     });
 
     private void OnMessagePreferencesChanged(object? sender, EventArgs args) => Dispatch(() => {
@@ -149,7 +150,7 @@ public sealed class ShellViewModel : IAsyncDisposable
         _realtime.ChatMuteChanged += (_, _) => Dispatch(async () =>
         {
             try { await RefreshContactsAsync(); }
-            catch { SyncStatus = _services.Localization["prefsOffline"]; StateChanged?.Invoke(this, EventArgs.Empty); }
+            catch { SyncStatus = _services.Localization["prefsSyncFailed"]; StateChanged?.Invoke(this, EventArgs.Empty); }
         });
         _realtime.ContactsChanged += (_, _) => Dispatch(async () =>
         {
@@ -287,11 +288,13 @@ public sealed class ShellViewModel : IAsyncDisposable
     public async Task<int> RestoreHiddenChatsAsync(IEnumerable<string> chatIds,CancellationToken cancellationToken=default)
     {
         var requested=chatIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var routes=HiddenChats.Where(chat=>requested.Contains(chat.Id)).SelectMany(chat=>chat.RouteIds is{Count:>0}?chat.RouteIds:[chat.Id]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        await _services.ChatPreferences.SetHiddenAsync(routes,false,cancellationToken);
-        _hiddenChatGuids=_services.ChatPreferences.Hidden;
-        ApplyVisibleChats(false); StateChanged?.Invoke(this,EventArgs.Empty);
-        return routes.Length;
+        var chats = HiddenChats.Where(chat => requested.Contains(chat.Id)).ToArray();
+        if (chats.Length == 0) return 0;
+        var routes = chats.SelectMany(chat => chat.RouteIds is { Count: > 0 } ? chat.RouteIds : [chat.Id])
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        // As for messages, the preference Changed handler updates the visible list.
+        await _services.ChatPreferences.SetHiddenAsync(routes, false, cancellationToken);
+        return chats.Length;
     }
 
     public Task<IReadOnlyList<Message>> GetHiddenMessagesAsync(CancellationToken cancellationToken=default)=>_services.Cache.GetHiddenMessagesAsync(cancellationToken);

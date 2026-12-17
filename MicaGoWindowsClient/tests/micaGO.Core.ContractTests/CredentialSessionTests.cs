@@ -123,6 +123,7 @@ internal static class CredentialSessionTests
             var preview = await media.GetAsync(api, "second", preview: true);
             File.SetLastWriteTimeUtc(preview, DateTime.UtcNow.AddDays(-1));
             if (media.TryGetPath("private", preview: true) != old) throw new Exception("Preview fallback lost.");
+            if (media.TryGetPath("private", preview: true, allowOriginalFallback: false) != null) throw new Exception("Original returned as strict preview.");
             var playable = await media.GetAsync(api, "third", playable: true);
             if (File.Exists(preview) || !File.Exists(old) || !File.Exists(source) || new FileInfo(playable).Length != 2)
                 throw new Exception("Cache eviction did not preserve recent hits and source.");
