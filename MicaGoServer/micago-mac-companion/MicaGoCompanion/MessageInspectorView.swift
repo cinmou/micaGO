@@ -22,6 +22,8 @@ struct MessageInspectorPage: View {
                 Task { await vm.reload() }
             })
 
+            ServerAlertsDebugCard()
+
             BackendIdentityCard()
 
             FilesAndPathsCard()
@@ -923,5 +925,79 @@ private struct DatabaseMaintenanceCard: View {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "\(error)"
         }
         rebuilding = false
+    }
+}
+
+// MARK: - Server Alerts Test (Developer Tools)
+
+private struct ServerAlertsDebugCard: View {
+    @State private var sending = false
+    @State private var statusText: String?
+    @State private var statusIsError = false
+    @State private var showOpenSettings = false
+
+    var body: some View {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text(L10n.tr("debug.serverAlerts.title"))
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if sending {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            Text(L10n.tr("debug.serverAlerts.body"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await sendTest() }
+                } label: {
+                    Label(L10n.tr("debug.serverAlerts.sendTest"), systemImage: "bell.badge")
+                }
+                .buttonStyle(.bordered)
+                .disabled(sending)
+
+                if showOpenSettings {
+                    Button(L10n.tr("settings.serverAlerts.openSystemSettings")) {
+                        FaultNotifications.openSystemNotificationSettings()
+                    }
+                    .buttonStyle(.link)
+                    .controlSize(.small)
+                }
+                Spacer()
+            }
+
+            if let statusText, !statusText.isEmpty {
+                Text(statusText)
+                    .font(.caption)
+                    .foregroundStyle(statusIsError ? .orange : .green)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @MainActor
+    private func sendTest() async {
+        guard !sending else { return }
+        sending = true
+        statusText = nil
+        showOpenSettings = false
+        let res = await FaultNotifications.sendTestAlert()
+        if res.sent {
+            statusText = L10n.tr("debug.serverAlerts.sent")
+            statusIsError = false
+        } else if res.denied {
+            statusText = L10n.tr("settings.serverAlerts.denied")
+            statusIsError = true
+            showOpenSettings = true
+        } else {
+            statusText = res.error ?? L10n.tr("debug.serverAlerts.failed")
+            statusIsError = true
+        }
+        sending = false
     }
 }

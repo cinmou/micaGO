@@ -1,5 +1,37 @@
+import AppKit
 import Foundation
 import UserNotifications
+
+enum FaultNotificationSettings {
+    static let enabledKey = "faultNotif.enabled"
+    static let backendKey = "faultNotif.backend"
+    static let messagesKey = "faultNotif.messages"
+    static let fullDiskAccessKey = "faultNotif.fullDiskAccess"
+    static let tunnelKey = "faultNotif.tunnel"
+
+    static func bool(forKey key: String) -> Bool {
+        if let value = UserDefaults.standard.object(forKey: key) as? Bool {
+            return value
+        }
+        return true
+    }
+
+    static var isEnabled: Bool { bool(forKey: enabledKey) }
+
+    static func key(for rawFault: String) -> String {
+        switch rawFault {
+        case "backend": return backendKey
+        case "messages": return messagesKey
+        case "fullDiskAccess": return fullDiskAccessKey
+        case "tunnel": return tunnelKey
+        default: return enabledKey
+        }
+    }
+
+    static func isFaultEnabled(_ rawFault: String) -> Bool {
+        isEnabled && bool(forKey: key(for: rawFault))
+    }
+}
 
 @MainActor
 final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
@@ -43,6 +75,11 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
     func start() {
         guard monitor == nil else { return }
         installDelegate()
+        if FaultNotificationSettings.isEnabled {
+            Task { @MainActor in
+                await Self.requestAuthorizationIfNotDetermined()
+            }
+        }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.check()
@@ -56,7 +93,59 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
         monitor = nil
     }
 
+    static func authorizationStatus() async -> UNAuthorizationStatus {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return settings.authorizationStatus
+    }
+
+    @discardableResult
+    static func requestAuthorizationIfNotDetermined() async -> UNAuthorizationStatus {
+        let current = await authorizationStatus()
+        guard current == .notDetermined else { return current }
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        return await authorizationStatus()
+    }
+
+    @discardableResult
+    static func requestAuthorization() async -> UNAuthorizationStatus {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        return await authorizationStatus()
+    }
+
+    static func openSystemNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Sends a local test banner from Developer Tools to verify macOS alert
+    /// delivery and permission status.
+    static func sendTestAlert() async -> (sent: Bool, denied: Bool, error: String?) {
+        let center = UNUserNotificationCenter.current()
+        let status = await requestAuthorizationIfNotDetermined()
+        let authorized = status == .authorized || status == .provisional
+        guard authorized else {
+            return (false, status == .denied, nil)
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "micaGO"
+        content.body = L10n.tr("debug.serverAlerts.testBody")
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "micago.fault.test",
+            content: content,
+            trigger: nil
+        )
+        do {
+            try await center.add(request)
+            return (true, false, nil)
+        } catch {
+            return (false, false, error.localizedDescription)
+        }
+    }
+
     private func activeFaults() -> Set<Fault> {
+        guard FaultNotificationSettings.isEnabled else { return [] }
         let backend = BackendController.shared
         let model = AppModel.shared
         var faults: Set<Fault> = []
@@ -71,7 +160,7 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
             faults.insert(backend.failureKind == .fullDiskAccess ? .fullDiskAccess : .backend)
         }
         if TunnelController.shared.hasUnregisteredTunnel { faults.insert(.tunnel) }
-        return faults
+        return faults.filter { FaultNotificationSettings.isFaultEnabled($0.rawValue) }
     }
 
     private func check() async {
@@ -97,8 +186,8 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     private func post(_ fault: Fault) async {
         let center = UNUserNotificationCenter.current()
-        // Request permission when the first actionable fault persists.
-        let authorized = (try? await center.requestAuthorization(options: [.alert])) == true
+        let status = await Self.requestAuthorizationIfNotDetermined()
+        let authorized = status == .authorized || status == .provisional
         guard !Task.isCancelled, activeFaults().contains(fault) else { return }
         reported.insert(fault)
         guard authorized else { return }
@@ -106,6 +195,7 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = "micaGO"
         content.body = fault.message
+        content.sound = .default
         let request = UNNotificationRequest(
             identifier: fault.notificationIdentifier, content: content, trigger: nil
         )
@@ -115,7 +205,7 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list]
+        [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(

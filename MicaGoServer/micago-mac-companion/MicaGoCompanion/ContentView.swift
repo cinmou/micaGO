@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UserNotifications
 import Charts
 
 // MARK: - Sidebar
@@ -2220,6 +2221,8 @@ private struct AdvancedPage: View {
                 }
         }
 
+        ServerAlertsSettingsCard()
+
         SectionCard(title: "Updates") {
             Toggle("Automatically check for updates", isOn: $updates.automaticallyChecksForUpdates)
             Toggle("Automatically download updates", isOn: $updates.automaticallyDownloadsUpdates)
@@ -2238,6 +2241,75 @@ private struct AdvancedPage: View {
 
         SectionCard(title: L10n.localized("settings.developer.title")) {
             Toggle(L10n.tr("settings.developer.toggle"), isOn: $model.developerModeEnabled)
+        }
+    }
+}
+
+private struct ServerAlertsSettingsCard: View {
+    @AppStorage(FaultNotificationSettings.enabledKey) private var alertsEnabled = true
+    @AppStorage(FaultNotificationSettings.backendKey) private var backendAlert = true
+    @AppStorage(FaultNotificationSettings.messagesKey) private var messagesAlert = true
+    @AppStorage(FaultNotificationSettings.fullDiskAccessKey) private var fdaAlert = true
+    @AppStorage(FaultNotificationSettings.tunnelKey) private var tunnelAlert = true
+    @State private var authStatus: UNAuthorizationStatus = .authorized
+
+    var body: some View {
+        SectionCard(title: L10n.tr("settings.serverAlerts.title")) {
+            if authStatus == .denied {
+                HStack(spacing: 10) {
+                    Label(L10n.tr("settings.serverAlerts.denied"), systemImage: "bell.slash")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button(L10n.tr("settings.serverAlerts.openSystemSettings")) {
+                        FaultNotifications.openSystemNotificationSettings()
+                    }
+                    .controlSize(.small)
+                }
+                Divider()
+            } else if authStatus == .notDetermined {
+                HStack(spacing: 10) {
+                    Text(L10n.tr("settings.serverAlerts.notDetermined"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L10n.tr("settings.serverAlerts.allow")) {
+                        Task {
+                            authStatus = await FaultNotifications.requestAuthorization()
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                Divider()
+            }
+
+            Toggle(L10n.tr("settings.serverAlerts.enabled"), isOn: $alertsEnabled)
+                .onChange(of: alertsEnabled) { enabled in
+                    if enabled && authStatus == .notDetermined {
+                        Task {
+                            authStatus = await FaultNotifications.requestAuthorization()
+                        }
+                    }
+                }
+
+            Divider()
+
+            Toggle(L10n.tr("settings.serverAlerts.backend"), isOn: $backendAlert)
+                .disabled(!alertsEnabled)
+            Toggle(L10n.tr("settings.serverAlerts.messages"), isOn: $messagesAlert)
+                .disabled(!alertsEnabled)
+            Toggle(L10n.tr("settings.serverAlerts.fullDiskAccess"), isOn: $fdaAlert)
+                .disabled(!alertsEnabled)
+            Toggle(L10n.tr("settings.serverAlerts.tunnel"), isOn: $tunnelAlert)
+                .disabled(!alertsEnabled)
+        }
+        .task {
+            authStatus = await FaultNotifications.authorizationStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task {
+                authStatus = await FaultNotifications.authorizationStatus()
+            }
         }
     }
 }
