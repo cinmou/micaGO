@@ -13,6 +13,12 @@ import (
 // Version is the semantic version of the backend. Bumped per milestone.
 var Version = "v1.0.0"
 
+// BuildNumber is the monotonic build number aligned with Flutter, macOS Companion, and Windows.
+var BuildNumber = 119
+
+// Codename is the release codename shared across server, Web UI, and clients.
+var Codename = "Phlogopite"
+
 // Commit and BuildTime are injected at build time via:
 //
 //	go build -ldflags "-X micagoserver/internal/version.Commit=<sha> \

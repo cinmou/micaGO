@@ -39,9 +39,6 @@ const I18N = {
     noChats: "No conversations yet",
     youPrefix: "You: ",
     you: "You",
-    markRead: "Mark as read",
-    markUnread: "Mark as unread",
-    markedUnreadToast: "Marked as unread",
     selectConversation: "Select a conversation",
     scrollToBottom: "Scroll to bottom",
     dropToAttach: "Drop files to attach",
@@ -50,10 +47,6 @@ const I18N = {
     backToChats: "Back to conversations",
     searchChat: "Search messages",
     mediaFilesLinks: "Media, files & links",
-    live: "Live",
-    reconnecting: "Reconnecting",
-    liveTooltip: "Real-time sync connected",
-    reconnectingTooltip: "Reconnecting…",
     inChatSearchPlaceholder: "Search messages or files in this chat…",
     closeSearch: "Close search",
     searching: "Searching…",
@@ -127,6 +120,54 @@ const I18N = {
     todayAt: "Today {time}",
     yesterdayAt: "Yesterday {time}",
     listSep: ", ",
+    settings: "Settings",
+    settingsTitle: "Settings",
+    settingsAppearance: "Appearance & Language",
+    settingsTheme: "Theme",
+    themeSystem: "System",
+    themeLightShort: "Light",
+    themeDarkShort: "Dark",
+    settingsLanguage: "Language",
+    langAuto: "Follow browser",
+    settingsMessaging: "Messaging",
+    settingsSendKey: "Send shortcut",
+    sendKeyEnter: "Enter",
+    sendKeyModEnter: "{mod} + Enter",
+    sendKeyHintEnter: "Press Enter to send, Shift + Enter for a new line.",
+    sendKeyHintMod: "Press {mod} + Enter to send, Enter for a new line.",
+    settingsNotifications: "Notifications",
+    settingsBrowserNotify: "Desktop notifications",
+    settingsBrowserNotifyBody: "Notify when a new message arrives while this tab is in the background.",
+    settingsNotifyPreview: "Show message preview",
+    settingsNotifyPreviewBody: "Include sender and message text in desktop notifications.",
+    notifyUnsupported: "This browser does not support desktop notifications.",
+    notifyDenied: "Notifications are blocked in your browser site settings.",
+    newMessage: "New message",
+    settingsMessageDisplay: "Message Display",
+    settingsMergeSystem: "Merge consecutive system notices",
+    settingsMergeSystemBody: "Combine back-to-back system notices (such as people joining, leaving, or renaming a group) to reduce clutter.",
+    settingsMergeTapbacks: "Attach tapbacks to bubbles",
+    settingsMergeTapbacksBody: "When off, reactions are shown as separate rows.",
+    settingsEffectHints: "Show message effect hints",
+    settingsEffectHintsBody: "Show labels like “Sent with Slam” below bubbles with effects.",
+    sysMergedMore: "{label} (+{n})",
+    reactionRowText: "{sender} reacted {emoji}",
+    settingsHiddenChats: "Hidden Conversations",
+    hiddenChatsCount: "{n} hidden",
+    noHiddenChats: "No hidden conversations",
+    restore: "Restore",
+    restoreAll: "Restore all",
+    restoredChatToast: "Conversation restored",
+    restoredChatsToast: "Restored {n} conversations",
+    restoreFailedToast: "Failed to restore conversation",
+    prevPage: "Previous",
+    nextPage: "Next",
+    pageIndicator: "Page {page} of {total}",
+    settingsAbout: "About",
+    viewOnGitHub: "GitHub",
+    logoutConfirmTitle: "Sign out of micaGO?",
+    logoutConfirmBody: "You will need to enter the Web UI password again to reconnect this browser.",
+    cancel: "Cancel",
     effects: {
       "com.apple.MobileSMS.expressivesend.impact": "Sent with Slam",
       "com.apple.MobileSMS.expressivesend.loud": "Sent with Loud",
@@ -167,9 +208,6 @@ const I18N = {
     noChats: "暂无会话",
     youPrefix: "你: ",
     you: "你",
-    markRead: "标为已读",
-    markUnread: "标为未读",
-    markedUnreadToast: "已标为未读",
     selectConversation: "选择一个会话",
     scrollToBottom: "回到底部",
     dropToAttach: "松开即可添加到发送栏",
@@ -178,10 +216,6 @@ const I18N = {
     backToChats: "返回会话列表",
     searchChat: "搜索聊天记录",
     mediaFilesLinks: "媒体、文件与链接",
-    live: "实时",
-    reconnecting: "重连中",
-    liveTooltip: "实时同步已连接",
-    reconnectingTooltip: "正在重连…",
     inChatSearchPlaceholder: "搜索本会话消息或文件名…",
     closeSearch: "关闭搜索",
     searching: "搜索中…",
@@ -255,6 +289,54 @@ const I18N = {
     todayAt: "今天 {time}",
     yesterdayAt: "昨天 {time}",
     listSep: "、",
+    settings: "设置",
+    settingsTitle: "设置",
+    settingsAppearance: "外观与语言",
+    settingsTheme: "主题",
+    themeSystem: "跟随系统",
+    themeLightShort: "浅色",
+    themeDarkShort: "深色",
+    settingsLanguage: "语言",
+    langAuto: "跟随浏览器",
+    settingsMessaging: "输入与发送",
+    settingsSendKey: "发送快捷键",
+    sendKeyEnter: "Enter",
+    sendKeyModEnter: "{mod} + Enter",
+    sendKeyHintEnter: "按 Enter 发送，Shift + Enter 换行。",
+    sendKeyHintMod: "按 {mod} + Enter 发送，Enter 换行。",
+    settingsNotifications: "通知",
+    settingsBrowserNotify: "浏览器桌面通知",
+    settingsBrowserNotifyBody: "网页处于后台或未聚焦时，收到新消息弹出桌面提醒。",
+    settingsNotifyPreview: "显示消息预览",
+    settingsNotifyPreviewBody: "在通知中显示消息正文；关闭后仅提示有新消息。",
+    notifyUnsupported: "当前浏览器不支持桌面通知。",
+    notifyDenied: "浏览器已拦截本站点的通知权限，请在浏览器站点设置中允许。",
+    newMessage: "收到一条新消息",
+    settingsMessageDisplay: "消息显示",
+    settingsMergeSystem: "合并连续系统通知",
+    settingsMergeSystemBody: "将群成员进出、改群名等连续出现的系统通知合并显示，避免刷屏。",
+    settingsMergeTapbacks: "将回应合并到原消息气泡",
+    settingsMergeTapbacksBody: "关闭后，爱心和点赞回应会作为独立消息行显示。",
+    settingsEffectHints: "显示消息特效提示",
+    settingsEffectHintsBody: "在带有特效的气泡下方显示如「以震撼效果发送」提示。",
+    sysMergedMore: "{label}（另有 {n} 条）",
+    reactionRowText: "{sender} 回应了 {emoji}",
+    settingsHiddenChats: "隐藏的会话",
+    hiddenChatsCount: "已隐藏 {n} 个会话",
+    noHiddenChats: "暂无隐藏的会话",
+    restore: "恢复",
+    restoreAll: "全部恢复",
+    restoredChatToast: "已恢复会话",
+    restoredChatsToast: "已恢复 {n} 个会话",
+    restoreFailedToast: "恢复会话失败",
+    prevPage: "上一页",
+    nextPage: "下一页",
+    pageIndicator: "第 {page} / {total} 页",
+    settingsAbout: "关于",
+    viewOnGitHub: "GitHub",
+    logoutConfirmTitle: "退出当前网页会话？",
+    logoutConfirmBody: "退出后，下次在此浏览器访问需要重新输入访问密码。",
+    cancel: "取消",
     effects: {
       "com.apple.MobileSMS.expressivesend.impact": "以震撼效果发送",
       "com.apple.MobileSMS.expressivesend.loud": "以放大效果发送",
@@ -295,9 +377,6 @@ const I18N = {
     noChats: "尚無對話",
     youPrefix: "你: ",
     you: "你",
-    markRead: "標為已讀",
-    markUnread: "標為未讀",
-    markedUnreadToast: "已標為未讀",
     selectConversation: "選擇一個對話",
     scrollToBottom: "捲動到底部",
     dropToAttach: "放開即可加入附件",
@@ -306,10 +385,6 @@ const I18N = {
     backToChats: "返回對話列表",
     searchChat: "搜尋聊天記錄",
     mediaFilesLinks: "媒體、檔案與連結",
-    live: "即時",
-    reconnecting: "重新連線中",
-    liveTooltip: "即時同步已連線",
-    reconnectingTooltip: "正在重新連線…",
     inChatSearchPlaceholder: "搜尋本對話訊息或檔名…",
     closeSearch: "關閉搜尋",
     searching: "搜尋中…",
@@ -383,6 +458,54 @@ const I18N = {
     todayAt: "今天 {time}",
     yesterdayAt: "昨天 {time}",
     listSep: "、",
+    settings: "設定",
+    settingsTitle: "設定",
+    settingsAppearance: "外觀與語言",
+    settingsTheme: "主題",
+    themeSystem: "跟隨系統",
+    themeLightShort: "淺色",
+    themeDarkShort: "深色",
+    settingsLanguage: "語言",
+    langAuto: "跟隨瀏覽器",
+    settingsMessaging: "輸入與傳送",
+    settingsSendKey: "傳送快捷鍵",
+    sendKeyEnter: "Enter",
+    sendKeyModEnter: "{mod} + Enter",
+    sendKeyHintEnter: "按 Enter 傳送，Shift + Enter 換行。",
+    sendKeyHintMod: "按 {mod} + Enter 傳送，Enter 換行。",
+    settingsNotifications: "通知",
+    settingsBrowserNotify: "瀏覽器桌面通知",
+    settingsBrowserNotifyBody: "網頁位於背景或未聚焦時，收到新訊息彈出桌面提醒。",
+    settingsNotifyPreview: "顯示訊息預覽",
+    settingsNotifyPreviewBody: "在通知中顯示訊息內容；關閉後僅提示有新訊息。",
+    notifyUnsupported: "目前瀏覽器不支援桌面通知。",
+    notifyDenied: "瀏覽器已封鎖此網站的通知權限，請在瀏覽器網站設定中允許。",
+    newMessage: "收到一則新訊息",
+    settingsMessageDisplay: "訊息顯示",
+    settingsMergeSystem: "合併連續系統通知",
+    settingsMergeSystemBody: "將群組成員進出、更改群組名稱等連續出現的系統通知合併顯示，避免洗版。",
+    settingsMergeTapbacks: "將回應合併到原訊息氣泡",
+    settingsMergeTapbacksBody: "關閉後，愛心與按讚回應會以獨立訊息列顯示。",
+    settingsEffectHints: "顯示訊息特效提示",
+    settingsEffectHintsBody: "在套用特效的氣泡下方顯示如「以震撼效果傳送」提示。",
+    sysMergedMore: "{label}（另有 {n} 則）",
+    reactionRowText: "{sender} 回應了 {emoji}",
+    settingsHiddenChats: "隱藏的對話",
+    hiddenChatsCount: "已隱藏 {n} 個對話",
+    noHiddenChats: "沒有隱藏的對話",
+    restore: "還原",
+    restoreAll: "全部還原",
+    restoredChatToast: "已還原對話",
+    restoredChatsToast: "已還原 {n} 個對話",
+    restoreFailedToast: "還原對話失敗",
+    prevPage: "上一頁",
+    nextPage: "下一頁",
+    pageIndicator: "第 {page} / {total} 頁",
+    settingsAbout: "關於",
+    viewOnGitHub: "GitHub",
+    logoutConfirmTitle: "登出目前的網頁工作階段？",
+    logoutConfirmBody: "登出後，下次在此瀏覽器存取需要重新輸入存取密碼。",
+    cancel: "取消",
     effects: {
       "com.apple.MobileSMS.expressivesend.impact": "以震撼效果傳送",
       "com.apple.MobileSMS.expressivesend.loud": "以放大效果傳送",
@@ -401,6 +524,13 @@ const I18N = {
 };
 
 let currentLang = "en";
+let langMode = "auto"; // "auto" | "en" | "zh-Hans" | "zh-Hant"
+
+function detectBrowserLang() {
+  const preferred =
+    (Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language || "en";
+  return normalizeLang(preferred);
+}
 
 function normalizeLang(raw) {
   const s = String(raw || "").trim().toLowerCase().replaceAll("_", "-");
@@ -418,6 +548,7 @@ function initLang() {
   try {
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
     if (saved && SUPPORTED_LANGS.includes(saved)) {
+      langMode = saved;
       currentLang = saved;
       document.documentElement.lang = currentLang;
       return;
@@ -425,10 +556,31 @@ function initLang() {
   } catch {
     // ignore storage errors
   }
-  const preferred =
-    (Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language || "en";
-  currentLang = normalizeLang(preferred);
+  langMode = "auto";
+  currentLang = detectBrowserLang();
   document.documentElement.lang = currentLang;
+}
+
+function setLangMode(mode) {
+  if (mode === "auto") {
+    langMode = "auto";
+    currentLang = detectBrowserLang();
+    try {
+      localStorage.removeItem(LANG_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  } else if (SUPPORTED_LANGS.includes(mode)) {
+    langMode = mode;
+    currentLang = mode;
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  }
+  document.documentElement.lang = currentLang;
+  renderAll();
 }
 
 function t(key, vars = null) {
@@ -450,14 +602,7 @@ function effectLabelFor(styleId) {
 
 function cycleLang() {
   const idx = SUPPORTED_LANGS.indexOf(currentLang);
-  currentLang = SUPPORTED_LANGS[(idx + 1) % SUPPORTED_LANGS.length];
-  document.documentElement.lang = currentLang;
-  try {
-    localStorage.setItem(LANG_STORAGE_KEY, currentLang);
-  } catch {
-    // ignore
-  }
-  renderAll();
+  setLangMode(SUPPORTED_LANGS[(idx + 1) % SUPPORTED_LANGS.length]);
 }
 
 function updateLangButtons() {
@@ -493,7 +638,6 @@ const ICONS = {
   logout: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>`,
   search: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
   media: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>`,
-  markUnread: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5"/><circle cx="19" cy="5" r="3" fill="currentColor" stroke="none"/></svg>`,
   copy: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
   plus: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
   send: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>`,
@@ -508,37 +652,93 @@ const ICONS = {
   link: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
   moon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
   sun: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
+  settings: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`,
+  external: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`,
 };
 
 const THEME_STORAGE_KEY = "micago_web_theme";
+const PREFS_STORAGE_KEY = "micago_web_prefs";
+const IS_APPLE_PLATFORM = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+const MOD_KEY_LABEL = IS_APPLE_PLATFORM ? "⌘" : "Ctrl";
 
-function isDarkModeActive() {
-  const saved = document.documentElement.dataset.theme;
-  if (saved === "dark") return true;
-  if (saved === "light") return false;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
+let themeMode = "system"; // "system" | "light" | "dark"
 
-function initTheme() {
+const prefs = {
+  sendKey: "enter", // "enter" | "mod-enter"
+  notifications: false,
+  notificationPreview: true,
+  mergeConsecutiveSystem: true,
+  mergeTapbacks: true,
+  showEffectHints: true,
+};
+
+function loadPrefs() {
   try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "dark" || saved === "light") {
-      document.documentElement.dataset.theme = saved;
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      if (parsed.sendKey === "enter" || parsed.sendKey === "mod-enter") prefs.sendKey = parsed.sendKey;
+      if (typeof parsed.notifications === "boolean") prefs.notifications = parsed.notifications;
+      if (typeof parsed.notificationPreview === "boolean") prefs.notificationPreview = parsed.notificationPreview;
+      if (typeof parsed.mergeConsecutiveSystem === "boolean") prefs.mergeConsecutiveSystem = parsed.mergeConsecutiveSystem;
+      if (typeof parsed.mergeTapbacks === "boolean") prefs.mergeTapbacks = parsed.mergeTapbacks;
+      if (typeof parsed.showEffectHints === "boolean") prefs.showEffectHints = parsed.showEffectHints;
     }
   } catch {
     // ignore storage errors
   }
 }
 
-function toggleTheme() {
-  const next = isDarkModeActive() ? "light" : "dark";
-  document.documentElement.dataset.theme = next;
+function savePrefs() {
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, next);
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
   } catch {
     // ignore
   }
+}
+
+loadPrefs();
+
+function isDarkModeActive() {
+  if (themeMode === "dark") return true;
+  if (themeMode === "light") return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function applyThemeMode(mode) {
+  themeMode = mode === "dark" || mode === "light" ? mode : "system";
+  if (themeMode === "system") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = themeMode;
+  }
+  try {
+    if (themeMode === "system") localStorage.removeItem(THEME_STORAGE_KEY);
+    else localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+  } catch {
+    // ignore storage errors
+  }
   updateThemeButtons();
+}
+
+function initTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "dark" || saved === "light") {
+      themeMode = saved;
+      document.documentElement.dataset.theme = saved;
+      return;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  themeMode = "system";
+  delete document.documentElement.dataset.theme;
+}
+
+function toggleTheme() {
+  applyThemeMode(isDarkModeActive() ? "light" : "dark");
 }
 
 function updateThemeButtons() {
@@ -552,10 +752,20 @@ function updateThemeButtons() {
 }
 
 initTheme();
+try {
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (themeMode === "system") updateThemeButtons();
+  });
+} catch {
+  // ignore
+}
 
 const state = {
   authChecked: false,
   authenticated: false,
+  serverVersion: "",
+  serverBuild: 0,
+  serverCodename: "",
   loginError: "",
   loginShake: false,
   loginBusy: false,
@@ -569,6 +779,12 @@ const state = {
   contactAvatars: new Map(), // raw or normalized handle -> avatar SHA-256 hash
   contactIds: new Map(), // normalized handle or last10 -> stable contact id (for 1:1 merging)
   hiddenChats: new Set(),
+  hiddenChatsPage: 1,
+  chatPrefServerId: "",
+  chatPrefRevisions: new Map(), // chatGuid -> revision
+  restoringHidden: false,
+  settingsOpen: false,
+  logoutConfirmOpen: false,
   readServerId: "",
   readPositions: new Map(),
   selectedConvKey: null,
@@ -595,8 +811,6 @@ const state = {
   drawerHasMore: false,
   // Lightbox gallery
   lightbox: null, // { items: [{ url, downloadUrl, name }], index: number }
-  // Context menu
-  contextMenu: null, // { x, y, convKey, unread }
   toasts: [],
 };
 
@@ -887,6 +1101,14 @@ async function checkSessionAndStart() {
     const res = await fetch("/api/web/session", { credentials: "same-origin" });
     state.authChecked = true;
     if (res.ok) {
+      try {
+        const body = await res.json();
+        state.serverVersion = body?.version || "";
+        state.serverBuild = Number(body?.build) || 0;
+        state.serverCodename = body?.codename || "";
+      } catch {
+        // ignore JSON parse issues
+      }
       state.authenticated = true;
       renderAll();
       await bootstrapApp();
@@ -976,13 +1198,80 @@ async function loadHiddenPreferences() {
     const res = await apiFetch("/api/chat-preferences");
     if (!res.ok) return;
     const body = await res.json();
+    state.chatPrefServerId = body.serverId || "";
     const hidden = new Set();
+    const revisions = new Map();
     for (const item of body.data || []) {
+      revisions.set(item.chatGuid, item.revision || 0);
       if (item.hidden) hidden.add(item.chatGuid);
     }
+    state.chatPrefRevisions = revisions;
     state.hiddenChats = hidden;
   } catch {
     // ignore
+  }
+}
+
+function getHiddenChatEntries() {
+  const byGuid = new Map(state.chats.map((c) => [c.guid, c]));
+  const items = [];
+  for (const guid of state.hiddenChats) {
+    const chat = byGuid.get(guid);
+    const title = chat
+      ? convDisplayName({ primary: chat, routes: [chat] })
+      : resolveHandle(guid.replace(/^[^;]+;[^;]*;/, "")) || guid;
+    const subtitle = chat && !chat.isGroup ? chat.participants?.[0] || chat.chatIdentifier || guid : guid;
+    items.push({ guid, title, subtitle });
+  }
+  items.sort((a, b) => a.title.localeCompare(b.title));
+  return items;
+}
+
+async function restoreHiddenChats(guids, retried = false) {
+  const unique = Array.from(new Set((guids || []).filter(Boolean)));
+  if (unique.length === 0 || state.restoringHidden) return;
+  if (!state.chatPrefServerId) await loadHiddenPreferences();
+  if (!state.chatPrefServerId) {
+    addToast(t("restoreFailedToast"), "error");
+    return;
+  }
+  state.restoringHidden = true;
+  renderSettingsModal();
+  try {
+    const changes = unique.map((chatGuid) => ({
+      chatGuid,
+      hidden: false,
+      baseRevision: state.chatPrefRevisions.get(chatGuid) || 0,
+    }));
+    const res = await apiFetch("/api/chat-preferences", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        serverId: state.chatPrefServerId,
+        mutationId: `web-unhide-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+        changes,
+      }),
+    });
+    if (res.status === 409 && !retried) {
+      state.restoringHidden = false;
+      await loadHiddenPreferences();
+      await restoreHiddenChats(unique, true);
+      return;
+    }
+    if (!res.ok) {
+      addToast(t("restoreFailedToast"), "error");
+      return;
+    }
+    await loadHiddenPreferences();
+    updateDocumentTitle();
+    renderFilterTabs();
+    renderChatList();
+    addToast(unique.length === 1 ? t("restoredChatToast") : t("restoredChatsToast", { n: unique.length }));
+  } catch {
+    addToast(t("restoreFailedToast"), "error");
+  } finally {
+    state.restoringHidden = false;
+    renderSettingsModal();
   }
 }
 
@@ -1003,41 +1292,27 @@ async function loadReadState() {
   }
 }
 
-async function setConversationReadState(conv, markAsUnread) {
+async function markConversationRead(conv) {
   if (!conv || !state.readServerId) return;
   const changes = [];
   const now = Date.now();
 
   for (const r of conv.routes) {
+    if (!isRouteUnread(r)) continue;
     const pos = state.readPositions.get(r.guid);
-    if (markAsUnread) {
-      changes.push({
-        chatGuid: r.guid,
-        readThrough: pos?.readThrough || 0,
-        markedUnread: true,
-        baseUnreadRevision: pos?.unreadRevision || 0,
-      });
-      state.readPositions.set(r.guid, {
-        ...(pos || {}),
-        chatGuid: r.guid,
-        markedUnread: true,
-      });
-    } else {
-      if (!isRouteUnread(r)) continue;
-      const readThrough = Math.max(r.latestRenderableAt || 0, pos?.readThrough || 0, now);
-      const change = { chatGuid: r.guid, readThrough };
-      if (pos?.markedUnread) {
-        change.markedUnread = false;
-        change.baseUnreadRevision = pos.unreadRevision || 0;
-      }
-      changes.push(change);
-      state.readPositions.set(r.guid, {
-        ...(pos || {}),
-        chatGuid: r.guid,
-        readThrough,
-        markedUnread: false,
-      });
+    const readThrough = Math.max(r.latestRenderableAt || 0, pos?.readThrough || 0, now);
+    const change = { chatGuid: r.guid, readThrough };
+    if (pos?.markedUnread) {
+      change.markedUnread = false;
+      change.baseUnreadRevision = pos.unreadRevision || 0;
     }
+    changes.push(change);
+    state.readPositions.set(r.guid, {
+      ...(pos || {}),
+      chatGuid: r.guid,
+      readThrough,
+      markedUnread: false,
+    });
   }
   if (changes.length === 0) return;
 
@@ -1121,7 +1396,7 @@ async function selectConversation(convKey) {
 
   const conv = getSelectedConversation();
   if (!conv) return;
-  if (conv.unread) void setConversationReadState(conv, false);
+  if (conv.unread) void markConversationRead(conv);
 
   if (!state.messagesByConv.has(conv.key)) {
     await loadHistory(conv);
@@ -1480,6 +1755,14 @@ async function doLogin(password) {
       body: JSON.stringify({ password }),
     });
     if (res.ok) {
+      try {
+        const body = await res.json();
+        state.serverVersion = body?.version || state.serverVersion;
+        state.serverBuild = Number(body?.build) || state.serverBuild;
+        state.serverCodename = body?.codename || state.serverCodename;
+      } catch {
+        // ignore
+      }
       state.authenticated = true;
       state.loginError = "";
       state.loginBusy = false;
@@ -1510,6 +1793,12 @@ async function doLogout() {
     // ignore
   }
   state.authenticated = false;
+  state.serverVersion = "";
+  state.serverBuild = 0;
+  state.serverCodename = "";
+  state.settingsOpen = false;
+  state.hiddenChatsPage = 1;
+  state.logoutConfirmOpen = false;
   state.chats = [];
   state.selectedConvKey = null;
   state.messagesByConv.clear();
@@ -1536,18 +1825,15 @@ function connectWS() {
   ws.addEventListener("open", () => {
     state.live = true;
     wsRetryDelay = 1000;
-    renderLiveIndicator();
   });
 
   ws.addEventListener("close", () => {
     state.live = false;
-    renderLiveIndicator();
     if (state.authenticated) scheduleReconnect();
   });
 
   ws.addEventListener("error", () => {
     state.live = false;
-    renderLiveIndicator();
   });
 
   ws.addEventListener("message", (event) => {
@@ -1630,6 +1916,7 @@ function handleWSEvent(ev) {
         updateDocumentTitle();
         renderFilterTabs();
         renderChatList();
+        if (state.settingsOpen) renderSettingsModal();
       });
       break;
     case "contacts:updated":
@@ -1808,26 +2095,76 @@ function buildRenderModel(rawMessages) {
     if (isReactionMsg(m)) {
       const target = stripTapbackPrefix(m.associatedMessageGuid);
       if (!target) continue;
-      const t = m.associatedMessageType;
+      const assocType = m.associatedMessageType;
       const emoji =
         m.associatedMessageEmoji ||
-        TAPBACK_EMOJI[t >= 3000 ? t - 1000 : t] ||
+        TAPBACK_EMOJI[assocType >= 3000 ? assocType - 1000 : assocType] ||
         "👍";
-      const actor = m.isFromMe ? "__me__" : m.handle?.id || "other";
-      if (!reactionsByTarget.has(target)) reactionsByTarget.set(target, new Map());
-      const map = reactionsByTarget.get(target);
-      if (t >= 3000) map.delete(actor);
-      else map.set(actor, { emoji, sender: m.isFromMe ? t("you") : resolveHandle(m.handle?.id || "") });
+      const sender = m.isFromMe ? t("you") : resolveHandle(m.handle?.id || "");
+      if (prefs.mergeTapbacks) {
+        const actor = m.isFromMe ? "__me__" : m.handle?.id || "other";
+        if (!reactionsByTarget.has(target)) reactionsByTarget.set(target, new Map());
+        const map = reactionsByTarget.get(target);
+        if (assocType >= 3000) map.delete(actor);
+        else map.set(actor, { emoji, sender });
+      } else if (assocType < 3000) {
+        visible.push({
+          ...m,
+          _standaloneReaction: t("reactionRowText", { sender, emoji }),
+        });
+      }
       continue;
     }
     if (m.isDebugOnly) continue;
     const text = m.isRetracted ? t("retracted") : cleanText(m.text);
     const hasAtt = !m.isRetracted && Array.isArray(m.attachments) && m.attachments.length > 0;
     if (!text && !hasAtt && !m.isRetracted && !isSystemMessage(m)) continue;
+    if (
+      prefs.mergeConsecutiveSystem &&
+      isSystemMessage(m) &&
+      visible.length > 0 &&
+      isSystemMessage(visible[visible.length - 1])
+    ) {
+      const prev = visible[visible.length - 1];
+      visible[visible.length - 1] = {
+        ...m,
+        _mergedSystemCount: (prev._mergedSystemCount || 1) + 1,
+      };
+      byGuid.set(m.guid, visible[visible.length - 1]);
+      continue;
+    }
     visible.push(m);
     byGuid.set(m.guid, m);
   }
   return { visible, reactionsByTarget, byGuid };
+}
+
+function maybeNotifyIncomingMessage(msg, convKey) {
+  if (!prefs.notifications || msg.isFromMe || isReactionMsg(msg) || msg.isDebugOnly || isSystemMessage(msg)) {
+    return;
+  }
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  if (!document.hidden && document.hasFocus()) return;
+  if (state.hiddenChats.has(msg.chatGuid)) return;
+  const chat = state.chats.find((c) => c.guid === msg.chatGuid);
+  if (chat?.isMuted) return;
+  const conv = convKey ? getAllConversations().find((c) => c.key === convKey) : null;
+  const title = conv ? convDisplayName(conv) : resolveHandle(msg.handle?.id || "") || "micaGO";
+  const body = prefs.notificationPreview ? previewTextForMessage(msg) || t("newMessage") : t("newMessage");
+  try {
+    const n = new Notification(title, {
+      body,
+      icon: "/assets/logo.png",
+      tag: convKey || msg.chatGuid,
+    });
+    n.onclick = () => {
+      window.focus();
+      if (convKey) selectConversation(convKey);
+      n.close();
+    };
+  } catch {
+    // ignore browser notification errors
+  }
 }
 
 function handleIncomingMessage(msg, isUpdate = false) {
@@ -1876,7 +2213,7 @@ function handleIncomingMessage(msg, isUpdate = false) {
 
       if (convKey && state.selectedConvKey === convKey && document.visibilityState === "visible") {
         const conv = getSelectedConversation();
-        if (conv) void setConversationReadState(conv, false);
+        if (conv) void markConversationRead(conv);
       }
     } else {
       void loadChats();
@@ -1884,6 +2221,7 @@ function handleIncomingMessage(msg, isUpdate = false) {
     updateDocumentTitle();
     renderFilterTabs();
     renderChatList();
+    maybeNotifyIncomingMessage(msg, convKey);
   }
 
   if (convKey && state.selectedConvKey === convKey) {
@@ -2161,10 +2499,7 @@ function renderAll() {
               <span class="brand">micaGO</span>
             </div>
             <div class="topbar-actions">
-              <button class="icon-btn lang-btn" type="button" data-lang-toggle></button>
-              <button class="icon-btn" type="button" data-theme-toggle></button>
               <button id="btn-hide-sidebar" class="icon-btn" type="button" title="${escapeHtml(t("collapseSidebar"))}" aria-label="${escapeHtml(t("collapseSidebar"))}">${ICONS.panelClose}</button>
-              <button id="btn-logout" class="icon-btn" type="button" title="${escapeHtml(t("logout"))}" aria-label="${escapeHtml(t("logout"))}">${ICONS.logout}</button>
             </div>
           </div>
           <div class="search-box">
@@ -2175,10 +2510,21 @@ function renderAll() {
           <div id="filter-tabs" class="filter-tabs"></div>
         </div>
         <nav id="chat-list" class="chat-list"></nav>
+        <div class="sidebar-footer">
+          <button id="btn-open-settings" class="sidebar-foot-btn" type="button" title="${escapeHtml(t("settings"))}" aria-label="${escapeHtml(t("settings"))}">
+            ${ICONS.settings}
+            <span>${escapeHtml(t("settings"))}</span>
+          </button>
+          <button id="btn-logout" class="sidebar-foot-btn danger" type="button" title="${escapeHtml(t("logout"))}" aria-label="${escapeHtml(t("logout"))}">
+            ${ICONS.logout}
+            <span>${escapeHtml(t("logout"))}</span>
+          </button>
+        </div>
       </aside>
       <section id="main-pane" class="main"></section>
     </div>
-    <div id="context-menu-root"></div>
+    <div id="settings-root"></div>
+    <div id="confirm-root"></div>
     <div id="lightbox-root"></div>
     <div id="toasts-root" class="toasts"></div>
   `;
@@ -2186,22 +2532,21 @@ function renderAll() {
   const searchInput = document.getElementById("chat-search");
   const clearSearchBtn = document.getElementById("btn-clear-search");
 
-  document.querySelectorAll("[data-lang-toggle]").forEach((el) => {
-    el.addEventListener("click", cycleLang);
-  });
-  updateLangButtons();
-  document.querySelectorAll("[data-theme-toggle]").forEach((el) => {
-    el.addEventListener("click", toggleTheme);
-  });
-  updateThemeButtons();
-
   document.getElementById("btn-hide-sidebar").addEventListener("click", () => {
     state.sidebarOpen = false;
     renderShellClasses();
     renderMainHeader();
     if (!state.selectedConvKey) renderMain();
   });
-  document.getElementById("btn-logout").addEventListener("click", () => void doLogout());
+  document.getElementById("btn-open-settings").addEventListener("click", () => {
+    state.hiddenChatsPage = 1;
+    state.settingsOpen = true;
+    renderSettingsModal();
+  });
+  document.getElementById("btn-logout").addEventListener("click", () => {
+    state.logoutConfirmOpen = true;
+    renderLogoutConfirm();
+  });
   searchInput.addEventListener("input", () => {
     state.search = searchInput.value;
     clearSearchBtn.style.display = state.search ? "inline-flex" : "none";
@@ -2218,6 +2563,8 @@ function renderAll() {
   renderFilterTabs();
   renderChatList();
   renderMain();
+  renderSettingsModal();
+  renderLogoutConfirm();
   renderLightbox();
   renderToasts();
 }
@@ -2228,15 +2575,6 @@ function renderShellClasses() {
   if (!shell || !sidebar) return;
   shell.classList.toggle("sidebar-open", state.sidebarOpen);
   sidebar.classList.toggle("hidden", !state.sidebarOpen);
-}
-
-function renderLiveIndicator() {
-  const dot = document.getElementById("live-dot");
-  const label = document.getElementById("live-label");
-  const pill = document.getElementById("live-pill");
-  if (dot) dot.classList.toggle("online", state.live);
-  if (label) label.textContent = state.live ? t("live") : t("reconnecting");
-  if (pill) pill.title = state.live ? t("liveTooltip") : t("reconnectingTooltip");
 }
 
 function renderFilterTabs() {
@@ -2300,41 +2638,6 @@ function renderChatList() {
 
   nav.querySelectorAll(".chat-item").forEach((btn) => {
     btn.addEventListener("click", () => void selectConversation(btn.dataset.conv));
-    btn.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      const conv = getAllConversations().find((c) => c.key === btn.dataset.conv);
-      if (!conv) return;
-      state.contextMenu = {
-        x: Math.min(e.clientX, window.innerWidth - 150),
-        y: Math.min(e.clientY, window.innerHeight - 60),
-        convKey: conv.key,
-        unread: conv.unread,
-      };
-      renderContextMenu();
-    });
-  });
-}
-
-function renderContextMenu() {
-  const mount = document.getElementById("context-menu-root");
-  if (!mount) return;
-  if (!state.contextMenu) {
-    mount.innerHTML = "";
-    return;
-  }
-  const { x, y, convKey, unread } = state.contextMenu;
-  mount.innerHTML = `
-    <div class="context-menu" style="left:${x}px;top:${y}px;">
-      <button id="ctx-toggle-read" class="context-menu-item" type="button">
-        ${escapeHtml(unread ? t("markRead") : t("markUnread"))}
-      </button>
-    </div>
-  `;
-  document.getElementById("ctx-toggle-read").addEventListener("click", () => {
-    const conv = getAllConversations().find((c) => c.key === convKey);
-    state.contextMenu = null;
-    renderContextMenu();
-    if (conv) void setConversationReadState(conv, !unread);
   });
 }
 
@@ -2480,7 +2783,6 @@ function renderMainHeader() {
     <div class="conv-header-right">
       <button id="btn-chat-search" class="icon-btn ${state.chatSearchOpen ? "active" : ""}" type="button" title="${escapeHtml(t("searchChat"))}" aria-label="${escapeHtml(t("searchChat"))}">${ICONS.search}</button>
       <button id="btn-chat-media" class="icon-btn ${state.drawerOpen ? "active" : ""}" type="button" title="${escapeHtml(t("mediaFilesLinks"))}" aria-label="${escapeHtml(t("mediaFilesLinks"))}">${ICONS.media}</button>
-      <button id="btn-mark-unread" class="icon-btn" type="button" title="${escapeHtml(t("markUnread"))}" aria-label="${escapeHtml(t("markUnread"))}">${ICONS.markUnread}</button>
     </div>
   `;
 
@@ -2515,10 +2817,6 @@ function renderMainHeader() {
     } else {
       renderDrawer();
     }
-  });
-  document.getElementById("btn-mark-unread").addEventListener("click", () => {
-    void setConversationReadState(conv, true);
-    addToast(t("markedUnreadToast"));
   });
 }
 
@@ -2842,8 +3140,18 @@ function renderMessages() {
       lastDividerTs = ts;
     }
 
+    if (msg._standaloneReaction) {
+      html += `<div class="system-pill reaction-standalone" data-guid="${escapeHtml(msg.guid)}">${escapeHtml(msg._standaloneReaction)}</div>`;
+      return;
+    }
+
     if (isSystemMessage(msg)) {
-      html += `<div class="system-pill" data-guid="${escapeHtml(msg.guid)}">${escapeHtml(systemMessageLabel(msg))}</div>`;
+      const baseLabel = systemMessageLabel(msg);
+      const label =
+        msg._mergedSystemCount > 1
+          ? t("sysMergedMore", { label: baseLabel, n: msg._mergedSystemCount - 1 })
+          : baseLabel;
+      html += `<div class="system-pill" data-guid="${escapeHtml(msg.guid)}">${escapeHtml(label)}</div>`;
       return;
     }
 
@@ -2901,7 +3209,7 @@ function renderMessages() {
       : "";
 
     const effectLabel =
-      !msg.isRetracted && msg.expressiveSendStyleId
+      prefs.showEffectHints && !msg.isRetracted && msg.expressiveSendStyleId
         ? effectLabelFor(msg.expressiveSendStyleId)
         : "";
 
@@ -3119,7 +3427,13 @@ function renderComposer() {
   });
 
   textarea.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    if (e.key !== "Enter" || e.isComposing) return;
+    if (prefs.sendKey === "mod-enter") {
+      if (e.metaKey || e.ctrlKey) {
+        e.preventDefault();
+        void sendCurrentMessage();
+      }
+    } else if (!e.shiftKey) {
       e.preventDefault();
       void sendCurrentMessage();
     }
@@ -3235,14 +3549,338 @@ function renderToasts() {
     .join("");
 }
 
-// ==================== GLOBAL LISTENERS ====================
-window.addEventListener("click", () => {
-  if (state.contextMenu) {
-    state.contextMenu = null;
-    renderContextMenu();
-  }
-});
+const HIDDEN_CHATS_PAGE_SIZE = 10;
 
+function renderSettingsModal() {
+  const mount = document.getElementById("settings-root");
+  if (!mount) return;
+  if (!state.settingsOpen) {
+    mount.innerHTML = "";
+    return;
+  }
+
+  const prevScroll = mount.querySelector(".modal-body")?.scrollTop || 0;
+  const notifSupported = typeof Notification !== "undefined";
+  const notifPermission = notifSupported ? Notification.permission : "unsupported";
+  const notifEffectiveOn = prefs.notifications && notifPermission === "granted";
+  const hiddenEntries = getHiddenChatEntries();
+  const hiddenTotalPages = Math.max(1, Math.ceil(hiddenEntries.length / HIDDEN_CHATS_PAGE_SIZE));
+  state.hiddenChatsPage = Math.min(Math.max(1, state.hiddenChatsPage || 1), hiddenTotalPages);
+  const hiddenPageStart = (state.hiddenChatsPage - 1) * HIDDEN_CHATS_PAGE_SIZE;
+  const hiddenPageItems = hiddenEntries.slice(hiddenPageStart, hiddenPageStart + HIDDEN_CHATS_PAGE_SIZE);
+  const verClean = (state.serverVersion || "").replace(/^v/i, "");
+  const verDisplay = verClean
+    ? state.serverBuild > 0
+      ? `${verClean} (${state.serverBuild})`
+      : verClean
+    : "";
+  const versionLine = [state.serverCodename, verDisplay].filter(Boolean).join(" · ");
+
+  mount.innerHTML = `
+    <div id="settings-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-card settings-modal" id="settings-card">
+        <div class="modal-header">
+          <h2 id="settings-modal-title" class="modal-title">${escapeHtml(t("settingsTitle"))}</h2>
+          <button id="btn-close-settings" class="icon-btn" type="button" title="${escapeHtml(t("close"))}" aria-label="${escapeHtml(t("close"))}">${ICONS.closeLg}</button>
+        </div>
+        <div class="modal-body">
+          <div class="settings-section">
+            <div class="settings-section-title">${escapeHtml(t("settingsAppearance"))}</div>
+            <div class="settings-card">
+              <div class="settings-row">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsTheme"))}</div>
+                </div>
+                <div class="segmented" role="group" aria-label="${escapeHtml(t("settingsTheme"))}">
+                  <button type="button" class="seg-btn ${themeMode === "system" ? "active" : ""}" data-set-theme="system">${escapeHtml(t("themeSystem"))}</button>
+                  <button type="button" class="seg-btn ${themeMode === "light" ? "active" : ""}" data-set-theme="light">${escapeHtml(t("themeLightShort"))}</button>
+                  <button type="button" class="seg-btn ${themeMode === "dark" ? "active" : ""}" data-set-theme="dark">${escapeHtml(t("themeDarkShort"))}</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsLanguage"))}</div>
+                </div>
+                <select id="settings-lang-select" class="settings-select" aria-label="${escapeHtml(t("settingsLanguage"))}">
+                  <option value="auto" ${langMode === "auto" ? "selected" : ""}>${escapeHtml(t("langAuto"))}</option>
+                  <option value="en" ${langMode === "en" ? "selected" : ""}>English</option>
+                  <option value="zh-Hans" ${langMode === "zh-Hans" ? "selected" : ""}>简体中文</option>
+                  <option value="zh-Hant" ${langMode === "zh-Hant" ? "selected" : ""}>繁體中文</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">${escapeHtml(t("settingsMessaging"))}</div>
+            <div class="settings-card">
+              <div class="settings-row">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsSendKey"))}</div>
+                  <div class="settings-row-sub">${escapeHtml(prefs.sendKey === "mod-enter" ? t("sendKeyHintMod", { mod: MOD_KEY_LABEL }) : t("sendKeyHintEnter"))}</div>
+                </div>
+                <div class="segmented" role="group" aria-label="${escapeHtml(t("settingsSendKey"))}">
+                  <button type="button" class="seg-btn ${prefs.sendKey === "enter" ? "active" : ""}" data-set-sendkey="enter">${escapeHtml(t("sendKeyEnter"))}</button>
+                  <button type="button" class="seg-btn ${prefs.sendKey === "mod-enter" ? "active" : ""}" data-set-sendkey="mod-enter">${escapeHtml(t("sendKeyModEnter", { mod: MOD_KEY_LABEL }))}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">${escapeHtml(t("settingsNotifications"))}</div>
+            <div class="settings-card">
+              <label class="settings-row clickable ${!notifSupported || notifPermission === "denied" ? "disabled" : ""}">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsBrowserNotify"))}</div>
+                  <div class="settings-row-sub">${escapeHtml(
+                    !notifSupported
+                      ? t("notifyUnsupported")
+                      : notifPermission === "denied"
+                        ? t("notifyDenied")
+                        : t("settingsBrowserNotifyBody"),
+                  )}</div>
+                </div>
+                <input id="toggle-browser-notify" class="toggle-switch" type="checkbox" ${notifEffectiveOn ? "checked" : ""} ${!notifSupported || notifPermission === "denied" ? "disabled" : ""} />
+              </label>
+              <label class="settings-row clickable ${!notifEffectiveOn ? "disabled" : ""}">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsNotifyPreview"))}</div>
+                  <div class="settings-row-sub">${escapeHtml(t("settingsNotifyPreviewBody"))}</div>
+                </div>
+                <input id="toggle-notify-preview" class="toggle-switch" type="checkbox" ${prefs.notificationPreview ? "checked" : ""} ${!notifEffectiveOn ? "disabled" : ""} />
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">${escapeHtml(t("settingsMessageDisplay"))}</div>
+            <div class="settings-card">
+              <label class="settings-row clickable">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsMergeSystem"))}</div>
+                  <div class="settings-row-sub">${escapeHtml(t("settingsMergeSystemBody"))}</div>
+                </div>
+                <input id="toggle-merge-system" class="toggle-switch" type="checkbox" ${prefs.mergeConsecutiveSystem ? "checked" : ""} />
+              </label>
+              <label class="settings-row clickable">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsMergeTapbacks"))}</div>
+                  <div class="settings-row-sub">${escapeHtml(t("settingsMergeTapbacksBody"))}</div>
+                </div>
+                <input id="toggle-merge-tapbacks" class="toggle-switch" type="checkbox" ${prefs.mergeTapbacks ? "checked" : ""} />
+              </label>
+              <label class="settings-row clickable">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("settingsEffectHints"))}</div>
+                  <div class="settings-row-sub">${escapeHtml(t("settingsEffectHintsBody"))}</div>
+                </div>
+                <input id="toggle-effect-hints" class="toggle-switch" type="checkbox" ${prefs.showEffectHints ? "checked" : ""} />
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-header-row">
+              <div class="settings-section-title">${escapeHtml(t("settingsHiddenChats"))}${hiddenEntries.length > 0 ? ` (${hiddenEntries.length})` : ""}</div>
+              ${
+                hiddenEntries.length > 1
+                  ? `<button id="btn-restore-all-hidden" class="settings-link-btn" type="button" ${state.restoringHidden ? "disabled" : ""}>${escapeHtml(t("restoreAll"))}</button>`
+                  : ""
+              }
+            </div>
+            <div class="settings-card">
+              ${
+                hiddenEntries.length === 0
+                  ? `<div class="settings-empty">${escapeHtml(t("noHiddenChats"))}</div>`
+                  : hiddenPageItems
+                      .map(
+                        (item) => `
+                          <div class="settings-row">
+                            <div class="settings-row-text">
+                              <div class="settings-row-title">${escapeHtml(item.title)}</div>
+                              ${item.subtitle && item.subtitle !== item.title ? `<div class="settings-row-sub">${escapeHtml(item.subtitle)}</div>` : ""}
+                            </div>
+                            <button type="button" class="settings-pill-btn" data-restore-chat="${escapeHtml(item.guid)}" ${state.restoringHidden ? "disabled" : ""}>${escapeHtml(t("restore"))}</button>
+                          </div>
+                        `,
+                      )
+                      .join("") +
+                    (hiddenTotalPages > 1
+                      ? `
+                        <div class="settings-pager">
+                          <button id="btn-hidden-prev" class="settings-pill-btn" type="button" ${state.hiddenChatsPage <= 1 ? "disabled" : ""}>${escapeHtml(t("prevPage"))}</button>
+                          <span class="settings-pager-info">${escapeHtml(t("pageIndicator", { page: state.hiddenChatsPage, total: hiddenTotalPages }))}</span>
+                          <button id="btn-hidden-next" class="settings-pill-btn" type="button" ${state.hiddenChatsPage >= hiddenTotalPages ? "disabled" : ""}>${escapeHtml(t("nextPage"))}</button>
+                        </div>
+                      `
+                      : "")
+              }
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">${escapeHtml(t("settingsAbout"))}</div>
+            <div class="settings-card">
+              <div class="settings-about-head">
+                <img class="settings-about-logo" src="/assets/logo.png" alt="micaGO" />
+                <div class="settings-about-meta">
+                  <div class="settings-about-name">micaGO</div>
+                  ${versionLine ? `<div class="settings-about-version">${escapeHtml(versionLine)}</div>` : ""}
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${escapeHtml(t("viewOnGitHub"))}</div>
+                </div>
+                <a class="settings-ext-link" href="https://github.com/cinmou/micaGO" target="_blank" rel="noopener noreferrer">
+                  <span>github.com/cinmou/micaGO</span>
+                  ${ICONS.external}
+                </a>
+              </div>
+            </div>
+            <div class="settings-love-footer">Made with ❤️ for everyone.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("settings-backdrop")?.addEventListener("click", (e) => {
+    if (e.target.id === "settings-backdrop") {
+      state.settingsOpen = false;
+      renderSettingsModal();
+    }
+  });
+  document.getElementById("btn-close-settings")?.addEventListener("click", () => {
+    state.settingsOpen = false;
+    renderSettingsModal();
+  });
+  mount.querySelectorAll("[data-set-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyThemeMode(btn.dataset.setTheme);
+      renderSettingsModal();
+    });
+  });
+  document.getElementById("settings-lang-select")?.addEventListener("change", (e) => {
+    setLangMode(e.target.value);
+  });
+  mount.querySelectorAll("[data-set-sendkey]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      prefs.sendKey = btn.dataset.setSendkey === "mod-enter" ? "mod-enter" : "enter";
+      savePrefs();
+      renderSettingsModal();
+    });
+  });
+  document.getElementById("toggle-browser-notify")?.addEventListener("change", async (e) => {
+    const wantOn = e.target.checked;
+    if (!wantOn) {
+      prefs.notifications = false;
+      savePrefs();
+      renderSettingsModal();
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      prefs.notifications = false;
+      savePrefs();
+      renderSettingsModal();
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === "default") {
+      try {
+        perm = await Notification.requestPermission();
+      } catch {
+        perm = "denied";
+      }
+    }
+    prefs.notifications = perm === "granted";
+    savePrefs();
+    renderSettingsModal();
+  });
+  document.getElementById("toggle-notify-preview")?.addEventListener("change", (e) => {
+    prefs.notificationPreview = Boolean(e.target.checked);
+    savePrefs();
+  });
+  document.getElementById("toggle-merge-system")?.addEventListener("change", (e) => {
+    prefs.mergeConsecutiveSystem = Boolean(e.target.checked);
+    savePrefs();
+    renderMessages();
+  });
+  document.getElementById("toggle-merge-tapbacks")?.addEventListener("change", (e) => {
+    prefs.mergeTapbacks = Boolean(e.target.checked);
+    savePrefs();
+    renderMessages();
+  });
+  document.getElementById("toggle-effect-hints")?.addEventListener("change", (e) => {
+    prefs.showEffectHints = Boolean(e.target.checked);
+    savePrefs();
+    renderMessages();
+  });
+  document.getElementById("btn-restore-all-hidden")?.addEventListener("click", () => {
+    void restoreHiddenChats(hiddenEntries.map((item) => item.guid));
+  });
+  mount.querySelectorAll("[data-restore-chat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void restoreHiddenChats([btn.dataset.restoreChat]);
+    });
+  });
+  document.getElementById("btn-hidden-prev")?.addEventListener("click", () => {
+    if (state.hiddenChatsPage > 1) {
+      state.hiddenChatsPage -= 1;
+      renderSettingsModal();
+    }
+  });
+  document.getElementById("btn-hidden-next")?.addEventListener("click", () => {
+    if (state.hiddenChatsPage < hiddenTotalPages) {
+      state.hiddenChatsPage += 1;
+      renderSettingsModal();
+    }
+  });
+
+  const nextBody = mount.querySelector(".modal-body");
+  if (nextBody && prevScroll > 0) nextBody.scrollTop = prevScroll;
+}
+
+function renderLogoutConfirm() {
+  const mount = document.getElementById("confirm-root");
+  if (!mount) return;
+  if (!state.logoutConfirmOpen) {
+    mount.innerHTML = "";
+    return;
+  }
+  mount.innerHTML = `
+    <div id="confirm-backdrop" class="modal-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="modal-card confirm-modal">
+        <div class="confirm-body">
+          <h3 id="confirm-title" class="confirm-title">${escapeHtml(t("logoutConfirmTitle"))}</h3>
+          <p class="confirm-text">${escapeHtml(t("logoutConfirmBody"))}</p>
+        </div>
+        <div class="confirm-actions">
+          <button id="btn-cancel-logout" class="confirm-btn" type="button">${escapeHtml(t("cancel"))}</button>
+          <button id="btn-confirm-logout" class="confirm-btn danger" type="button">${escapeHtml(t("logout"))}</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById("confirm-backdrop")?.addEventListener("click", (e) => {
+    if (e.target.id === "confirm-backdrop") {
+      state.logoutConfirmOpen = false;
+      renderLogoutConfirm();
+    }
+  });
+  document.getElementById("btn-cancel-logout")?.addEventListener("click", () => {
+    state.logoutConfirmOpen = false;
+    renderLogoutConfirm();
+  });
+  document.getElementById("btn-confirm-logout")?.addEventListener("click", () => {
+    state.logoutConfirmOpen = false;
+    renderLogoutConfirm();
+    void doLogout();
+  });
+}
+
+// ==================== GLOBAL LISTENERS ====================
 window.addEventListener("resize", () => {
   if (isDesktop() && !state.sidebarOpen && !state.selectedConvKey) {
     state.sidebarOpen = true;
@@ -3265,9 +3903,15 @@ window.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (e.key === "Escape" && state.contextMenu) {
-    state.contextMenu = null;
-    renderContextMenu();
+  if (e.key === "Escape" && state.logoutConfirmOpen) {
+    state.logoutConfirmOpen = false;
+    renderLogoutConfirm();
+    return;
+  }
+  if (e.key === "Escape" && state.settingsOpen) {
+    state.settingsOpen = false;
+    renderSettingsModal();
+    return;
   }
 });
 
@@ -3275,7 +3919,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.authenticated) {
     if (!state.live) connectWS();
     const conv = getSelectedConversation();
-    if (conv && conv.unread) void setConversationReadState(conv, false);
+    if (conv && conv.unread) void markConversationRead(conv);
   }
 });
 

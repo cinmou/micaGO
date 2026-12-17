@@ -178,8 +178,9 @@ public sealed partial class SettingsPage : Page
     {
         AboutHeader.Text = l["about"];
         var version = typeof(SettingsPage).Assembly.GetName().Version;
-        AboutVersionText.Text = version is null ? "?" : version.Revision > 0
+        var versionNum = version is null ? "?" : version.Revision > 0
             ? $"{version.ToString(3)} ({version.Revision})" : version.ToString(3);
+        AboutVersionText.Text = string.Format(l["version"], versionNum);
         AboutGitHubLabel.Text = l["viewOnGitHub"];
         AboutUpdateLabel.Text = l["checkUpdates"];
         AboutAutoUpdateLabel.Text = l["autoCheckUpdates"];

@@ -3073,7 +3073,7 @@ class _AboutBodyState extends State<_AboutBody> {
               _AboutInfoTile(
                 leading: _leadingIcon(Icons.auto_awesome_rounded),
                 title: strings.t('settings.version'),
-                value: 'Muscovite v$kAppVersionDisplay',
+                value: 'Phlogopite v$kAppVersionDisplay',
                 onTap: _handleVersionTap,
               ),
               const Divider(height: 1),

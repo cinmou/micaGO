@@ -351,6 +351,8 @@ func (a *DeviceAuth) WebSession(w http.ResponseWriter, r *http.Request) {
 		"authenticated": true,
 		"deviceId":      deviceIdentity(authed),
 		"version":       version.Version,
+		"build":         version.BuildNumber,
+		"codename":      version.Codename,
 	})
 }
 
@@ -416,6 +418,9 @@ func (a *DeviceAuth) WebLogin(w http.ResponseWriter, r *http.Request) {
 		"ok":       true,
 		"deviceId": id,
 		"name":     sessionName,
+		"version":  version.Version,
+		"build":    version.BuildNumber,
+		"codename": version.Codename,
 	})
 }
 

@@ -311,7 +311,7 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* \
               --draft \
               --generate-notes \
-              --title "micaGO $GITHUB_REF_NAME Muscovite" \
+              --title "micaGO $GITHUB_REF_NAME Phlogopite" \
               --verify-tag \
               --repo "$GITHUB_REPOSITORY"
           fi

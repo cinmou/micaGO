@@ -30,6 +30,7 @@ project = "MicaGoServer/micago-mac-companion/MicaGoCompanion.xcodeproj/project.p
 if values(project, r"CURRENT_PROJECT_VERSION = ([^;]+);") != {build}:
     raise SystemExit(f"{project}: build number must match {build}")
 build_sources = {
+    "MicaGoServer/micago-server/internal/version/version.go": r"var BuildNumber = (\d+)",
     "MicaGoFlutterClient/lib/core/network/device_identity.dart": r"kAppBuildNumber = (\d+);",
     "MicaGoWindowsClient/Directory.Build.props": r"<MicaGoBuildNumber>(\d+)</MicaGoBuildNumber>",
 }
@@ -37,4 +38,19 @@ for path, pattern in build_sources.items():
     actual = values(path, pattern)
     if actual != {build}:
         raise SystemExit(f"{path}: expected build {build}, got {sorted(actual)}")
-print(f"Versions agree: {version}+{build}")
+codename = values(
+    "MicaGoServer/micago-server/internal/version/version.go",
+    r'var Codename = "([^"]+)"',
+).pop()
+codename_sources = {
+    ".github/workflows/release.yml": r'--title "micaGO \$GITHUB_REF_NAME ([A-Za-z0-9_-]+)"',
+    "MicaGoFlutterClient/lib/core/l10n/app_localizations.dart": r"settings\.versionFooter': '[^·]+· ([A-Za-z0-9_-]+)'",
+    "MicaGoFlutterClient/lib/features/settings/settings_screen.dart": r"value: '([A-Za-z0-9_-]+) v\$kAppVersionDisplay'",
+    "MicaGoServer/micago-mac-companion/MicaGoCompanion/ContentView.swift": r'return "([A-Za-z0-9_-]+) v\\\(cleanVersion\)',
+    "MicaGoWindowsClient/src/micaGO.App/Services/LocalizationService.cs": r'\{0\} · ([A-Za-z0-9_-]+)"',
+}
+for path, pattern in codename_sources.items():
+    actual = values(path, pattern)
+    if actual != {codename}:
+        raise SystemExit(f"{path}: expected codename {codename}, got {sorted(actual)}")
+print(f"Versions agree: {version}+{build} ({codename})")
