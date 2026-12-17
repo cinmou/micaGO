@@ -62,6 +62,27 @@ class ThreadController extends ChangeNotifier {
   Set<String> get threadGuids => {chatGuid, ...mergedGuids};
 
   static const int _pageSize = 50;
+  static const int defaultAutoHistoryLimit = 200;
+
+  /// Auto-scroll pagination stops once the thread reaches the Mac server's
+  /// configured sync window (default 200), switching to an explicit top
+  /// "Load more" button for deeper history backfills.
+  int get autoHistoryLimit {
+    final raw = app.syncSettings?['recentMessagesPerChat'];
+    if (raw is int && raw >= _pageSize) return raw;
+    if (raw is num && raw.toInt() >= _pageSize) return raw.toInt();
+    return defaultAutoHistoryLimit;
+  }
+
+  bool get reachedAutoHistoryLimit => _col.ordered.length >= autoHistoryLimit;
+
+  bool get showLoadMoreButton =>
+      hasMore && !loadingOlder && reachedAutoHistoryLimit;
+
+  /// True when the loaded slice is an older disjoint historical window
+  /// (for example from a saved reading position or search jump) that does not
+  /// connect to the live bottom tail.
+  bool viewingHistoricalWindow = false;
 
   ThreadState state = ThreadState.loading;
   String? error;
@@ -309,8 +330,9 @@ class ThreadController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> loadOlder() async {
+  Future<void> loadOlder({bool manual = false}) async {
     if (_disposed || loadingOlder || !hasMore) return;
+    if (!manual && reachedAutoHistoryLimit) return;
     final api = app.api;
     loadingOlder = true;
     _notify();
@@ -419,11 +441,13 @@ class ThreadController extends ChangeNotifier {
           );
           if (overlaps || baseline.isEmpty) {
             _col.mergeServerPage(page.messages, baseline: baseline);
+            if (baseline.isEmpty) viewingHistoricalWindow = true;
           } else {
             // Avoid stitching a disjoint historical window directly onto the
             // live tail with an invisible gap; keep cursor consistent with the
             // window now displayed.
             _col.replaceServerRows(page.messages, baseline: baseline);
+            viewingHistoricalWindow = true;
           }
           _historyCursor = page.nextCursor;
           hasMore = page.hasMore;
@@ -453,6 +477,55 @@ class ThreadController extends ChangeNotifier {
       }
     }
     return false;
+  }
+
+  /// Restores a saved reading anchor without forcing a disjoint jump when the
+  /// target message is already inside the local SQLite sync window.
+  Future<bool> restoreAroundMessage(String messageGuid) async {
+    final trimmed = messageGuid.trim();
+    if (trimmed.isEmpty || _disposed) return false;
+    final cleanGuid = trimmed.contains('\u001f')
+        ? trimmed.split('\u001f').last
+        : trimmed;
+    if (_col.ordered.any((m) => m.guid == cleanGuid || m.serverKey == trimmed)) {
+      return true;
+    }
+    final localLimit = autoHistoryLimit + _pageSize;
+    final combined = <MessageModel>[];
+    for (final route in threadGuids) {
+      combined.addAll(await app.cache.listMessages(route, limit: localLimit));
+    }
+    if (_disposed) return false;
+    if (combined.isNotEmpty) {
+      combined.sort(
+        (a, b) => (a.dateCreated ?? 0).compareTo(b.dateCreated ?? 0),
+      );
+      final hitIndex = combined.indexWhere(
+        (m) => m.guid == cleanGuid || m.serverKey == trimmed,
+      );
+      if (hitIndex >= 0) {
+        // Include everything from 25 messages older than the anchor through
+        // the latest cached message so the user can smoothly scroll down to
+        // the bottom without hitting a gap.
+        final start = (hitIndex - 25).clamp(0, combined.length);
+        _col.mergeServerPage(combined.sublist(start));
+        hasMore = start > 0 || combined.length >= localLimit;
+        state = ThreadState.loaded;
+        _notify();
+        return true;
+      }
+    }
+    return loadAroundMessage(messageGuid);
+  }
+
+  /// Returns to the live tail after viewing a disjoint historical window.
+  Future<void> jumpToLatest() async {
+    if (_disposed) return;
+    if (!viewingHistoricalWindow) return;
+    viewingHistoricalWindow = false;
+    _historyLoaded = false;
+    _historyCursor = null;
+    await load(showSpinner: false);
   }
 
   Future<void> send(String text) async {

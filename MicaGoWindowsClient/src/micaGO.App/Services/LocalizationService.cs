@@ -86,6 +86,7 @@ public sealed class LocalizationService
         values["recordVoice"] = traditional ? "錄製語音訊息" : chinese ? "录制语音消息" : "Record voice message";
         values["emoji"] = traditional ? "表情符號" : chinese ? "表情符号" : "Emoji";
         values["jumpToBottom"] = traditional ? "跳到最新訊息" : chinese ? "跳到最新消息" : "Jump to latest";
+        values["loadMore"] = traditional ? "載入更多" : chinese ? "加载更多" : "Load more";
         values["testing"] = traditional ? "測試" : chinese ? "测试" : "Testing";
         values["developerMode"] = traditional ? "開發者模式" : chinese ? "开发者模式" : "Developer mode";
         values["testContact"] = traditional ? "離線測試聯絡人" : chinese ? "离线测试联系人" : "Offline test contact";

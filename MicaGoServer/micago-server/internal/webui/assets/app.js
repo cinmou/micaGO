@@ -658,6 +658,9 @@ const ICONS = {
 
 const THEME_STORAGE_KEY = "micago_web_theme";
 const PREFS_STORAGE_KEY = "micago_web_prefs";
+const SCROLL_ANCHORS_STORAGE_KEY = "micago_web_scroll_anchors";
+const MAX_SCROLL_ANCHORS = 100;
+const DEFAULT_RECENT_MESSAGES_PER_CHAT = 200;
 const IS_APPLE_PLATFORM = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
 const MOD_KEY_LABEL = IS_APPLE_PLATFORM ? "⌘" : "Ctrl";
 
@@ -766,6 +769,7 @@ const state = {
   serverVersion: "",
   serverBuild: 0,
   serverCodename: "",
+  recentMessagesPerChat: DEFAULT_RECENT_MESSAGES_PER_CHAT,
   loginError: "",
   loginShake: false,
   loginBusy: false,
@@ -797,6 +801,8 @@ const state = {
   dragDepth: 0,
   sending: false,
   showScrollBottom: false,
+  unreadBelow: 0,
+  restoringScroll: false,
   // In-chat search
   chatSearchOpen: false,
   chatSearchQuery: "",
@@ -819,8 +825,137 @@ let wsRetryDelay = 1000;
 let wsReconnectTimer = null;
 let highlightTimer = null;
 let searchDebounceTimer = null;
+let scrollSaveTimer = null;
 let toastSeq = 0;
 let draftSeq = 0;
+
+// ==================== READING POSITION MEMORY ====================
+let scrollAnchorsCache = null;
+
+function loadScrollAnchors() {
+  if (scrollAnchorsCache) return scrollAnchorsCache;
+  scrollAnchorsCache = new Map();
+  try {
+    const raw = localStorage.getItem(SCROLL_ANCHORS_STORAGE_KEY);
+    if (!raw) return scrollAnchorsCache;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const [key, val] of Object.entries(parsed)) {
+        if (val && typeof val.guid === "string" && val.guid) {
+          scrollAnchorsCache.set(key, {
+            guid: val.guid,
+            offset: Number.isFinite(Number(val.offset)) ? Number(val.offset) : 0,
+            updatedAt: Number(val.updatedAt) || 0,
+          });
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return scrollAnchorsCache;
+}
+
+function persistScrollAnchors() {
+  const map = loadScrollAnchors();
+  if (map.size > MAX_SCROLL_ANCHORS) {
+    const entries = Array.from(map.entries()).sort((a, b) => (a[1].updatedAt || 0) - (b[1].updatedAt || 0));
+    for (let i = 0; i < entries.length - MAX_SCROLL_ANCHORS; i++) {
+      map.delete(entries[i][0]);
+    }
+  }
+  try {
+    localStorage.setItem(SCROLL_ANCHORS_STORAGE_KEY, JSON.stringify(Object.fromEntries(map)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getSavedScrollAnchor(convKey) {
+  if (!convKey) return null;
+  return loadScrollAnchors().get(convKey) || null;
+}
+
+function setSavedScrollAnchor(convKey, anchor) {
+  if (!convKey) return;
+  const map = loadScrollAnchors();
+  if (!anchor || !anchor.guid) {
+    if (!map.has(convKey)) return;
+    map.delete(convKey);
+  } else {
+    map.set(convKey, {
+      guid: anchor.guid,
+      offset: Math.max(-200, Math.min(200, Number(anchor.offset) || 0)),
+      updatedAt: Date.now(),
+    });
+  }
+  persistScrollAnchors();
+}
+
+function getAutoHistoryLimit() {
+  const n = Number(state.recentMessagesPerChat);
+  return Number.isFinite(n) && n >= 50 ? Math.floor(n) : DEFAULT_RECENT_MESSAGES_PER_CHAT;
+}
+
+function hasReachedAutoHistoryLimit(convKey) {
+  return (state.messagesByConv.get(convKey) || []).length >= getAutoHistoryLimit();
+}
+
+function captureViewportAnchor(container) {
+  if (!container) return null;
+  const cRect = container.getBoundingClientRect();
+  const rows = container.querySelectorAll("[data-guid]");
+  for (const row of rows) {
+    const r = row.getBoundingClientRect();
+    if (r.bottom > cRect.top + 4 && r.top < cRect.bottom - 4) {
+      return { guid: row.dataset.guid || "", topDelta: r.top - cRect.top };
+    }
+  }
+  return null;
+}
+
+function restoreViewportAnchor(container, anchor) {
+  if (!container || !anchor?.guid) return false;
+  const el = container.querySelector(`[data-guid="${CSS.escape(anchor.guid)}"]`);
+  if (!el) return false;
+  const cRect = container.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  container.scrollTop += r.top - cRect.top - anchor.topDelta;
+  return true;
+}
+
+function saveCurrentScrollAnchor(convKey = state.selectedConvKey) {
+  if (!convKey || state.restoringScroll) return;
+  const container = document.getElementById("messages-scroll");
+  if (!container) return;
+  const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+  if (distFromBottom < 80) {
+    setSavedScrollAnchor(convKey, null);
+    return;
+  }
+  const cRect = container.getBoundingClientRect();
+  const rows = container.querySelectorAll("[data-guid]");
+  let best = null;
+  let bestBottom = -Infinity;
+  for (const row of rows) {
+    const r = row.getBoundingClientRect();
+    if (r.bottom <= cRect.top || r.top >= cRect.bottom) continue;
+    if (r.bottom > bestBottom) {
+      bestBottom = r.bottom;
+      best = row;
+    }
+  }
+  if (!best || !best.dataset.guid) return;
+  setSavedScrollAnchor(convKey, {
+    guid: best.dataset.guid,
+    offset: cRect.bottom - bestBottom,
+  });
+}
+
+window.addEventListener("beforeunload", () => saveCurrentScrollAnchor());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") saveCurrentScrollAnchor();
+});
 
 const root = document.getElementById("app");
 
@@ -1106,6 +1241,9 @@ async function checkSessionAndStart() {
         state.serverVersion = body?.version || "";
         state.serverBuild = Number(body?.build) || 0;
         state.serverCodename = body?.codename || "";
+        if (Number(body?.recentMessagesPerChat) >= 50) {
+          state.recentMessagesPerChat = Number(body.recentMessagesPerChat);
+        }
       } catch {
         // ignore JSON parse issues
       }
@@ -1379,6 +1517,9 @@ async function loadChats() {
 
 async function selectConversation(convKey) {
   const prevKey = state.selectedConvKey;
+  if (prevKey && prevKey !== convKey) {
+    saveCurrentScrollAnchor(prevKey);
+  }
   state.selectedConvKey = convKey;
   if (prevKey !== convKey) {
     clearDraftFiles();
@@ -1389,6 +1530,7 @@ async function selectConversation(convKey) {
     state.drawerItems = [];
   }
   state.showScrollBottom = false;
+  state.unreadBelow = 0;
   if (!isDesktop()) state.sidebarOpen = false;
   renderShellClasses();
   renderChatList();
@@ -1398,6 +1540,54 @@ async function selectConversation(convKey) {
   if (!conv) return;
   if (conv.unread) void markConversationRead(conv);
 
+  const savedAnchor = getSavedScrollAnchor(conv.key);
+  if (savedAnchor) {
+    state.restoringScroll = true;
+    try {
+      if (!state.messagesByConv.has(conv.key)) {
+        await loadHistory(conv, "", { autoScrollBottom: false });
+      }
+      if (state.selectedConvKey !== conv.key) return;
+      const loaded = (state.messagesByConv.get(conv.key) || []).some((m) => m.guid === savedAnchor.guid);
+      if (!loaded) {
+        try {
+          const params = new URLSearchParams();
+          for (const r of conv.routes) params.append("chatGuid", r.guid);
+          params.set("around", savedAnchor.guid);
+          params.set("limit", "50");
+          const res = await apiFetch(`/api/messages/history?${params.toString()}`);
+          if (res.ok && state.selectedConvKey === conv.key) {
+            const body = await res.json();
+            const rows = body.data || [];
+            const existing = state.messagesByConv.get(conv.key) || [];
+            const map = new Map(existing.map((m) => [m.guid, m]));
+            for (const m of rows) map.set(m.guid, m);
+            state.messagesByConv.set(conv.key, sortMessages(Array.from(map.values())));
+            if (body.hasMore && body.nextCursor) {
+              state.cursors.set(conv.key, {
+                nextCursor: body.nextCursor,
+                hasMore: true,
+                loading: false,
+              });
+            }
+            renderMessages();
+          }
+        } catch {
+          // fall through to check if element exists
+        }
+      }
+      if (state.selectedConvKey !== conv.key) return;
+      const applied = applySavedScrollAnchor(savedAnchor);
+      if (!applied) {
+        setSavedScrollAnchor(conv.key, null);
+        scrollMessagesToBottom();
+      }
+    } finally {
+      state.restoringScroll = false;
+    }
+    return;
+  }
+
   if (!state.messagesByConv.has(conv.key)) {
     await loadHistory(conv);
   } else {
@@ -1405,17 +1595,44 @@ async function selectConversation(convKey) {
   }
 }
 
-async function loadHistory(conv, beforeCursor = "") {
+function applySavedScrollAnchor(anchor) {
+  const container = document.getElementById("messages-scroll");
+  if (!container || !anchor?.guid) return false;
+  const el = container.querySelector(`[data-guid="${CSS.escape(anchor.guid)}"]`);
+  if (!el) return false;
+  const cRect = container.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  container.scrollTop += r.bottom - (cRect.bottom - (anchor.offset || 0));
+  const dist = container.scrollHeight - container.scrollTop - container.clientHeight;
+  state.showScrollBottom = dist > 260;
+  syncScrollBottomBtn();
+  return true;
+}
+
+async function loadHistory(conv, beforeCursor = "", options = {}) {
   if (!conv) return;
+  const manual = Boolean(options.manual);
+  const autoScrollBottom = options.autoScrollBottom !== false;
+  if (beforeCursor && !manual && hasReachedAutoHistoryLimit(conv.key)) return;
   const cur = state.cursors.get(conv.key) || { nextCursor: "", hasMore: false, loading: false };
   if (cur.loading) return;
   cur.loading = true;
   state.cursors.set(conv.key, cur);
-  renderMessages();
 
   const container = document.getElementById("messages-scroll");
+  const anchorBeforeRender = beforeCursor ? captureViewportAnchor(container) : null;
   const prevHeight = container ? container.scrollHeight : 0;
   const prevTop = container ? container.scrollTop : 0;
+  renderMessages();
+  if (beforeCursor && container) {
+    if (!restoreViewportAnchor(container, anchorBeforeRender)) {
+      container.scrollTop = prevTop + (container.scrollHeight - prevHeight);
+    }
+  }
+
+  const anchorBeforeFetch = beforeCursor ? captureViewportAnchor(document.getElementById("messages-scroll")) : null;
+  const preFetchHeight = container ? container.scrollHeight : 0;
+  const preFetchTop = container ? container.scrollTop : 0;
 
   try {
     const params = new URLSearchParams();
@@ -1426,19 +1643,20 @@ async function loadHistory(conv, beforeCursor = "") {
     const res = await apiFetch(`/api/messages/history?${params.toString()}`);
     if (!res.ok) {
       if (res.status !== 401) addToast(await apiError(res, t("loadHistoryError")), "error");
-      return;
+      state.cursors.set(conv.key, { ...cur, loading: false });
+    } else {
+      const body = await res.json();
+      const rows = body.data || [];
+      const existing = state.messagesByConv.get(conv.key) || [];
+      const map = new Map(existing.map((m) => [m.guid, m]));
+      for (const m of rows) map.set(m.guid, m);
+      state.messagesByConv.set(conv.key, sortMessages(Array.from(map.values())));
+      state.cursors.set(conv.key, {
+        nextCursor: body.nextCursor || "",
+        hasMore: Boolean(body.hasMore && body.nextCursor),
+        loading: false,
+      });
     }
-    const body = await res.json();
-    const rows = body.data || [];
-    const existing = state.messagesByConv.get(conv.key) || [];
-    const map = new Map(existing.map((m) => [m.guid, m]));
-    for (const m of rows) map.set(m.guid, m);
-    state.messagesByConv.set(conv.key, sortMessages(Array.from(map.values())));
-    state.cursors.set(conv.key, {
-      nextCursor: body.nextCursor || "",
-      hasMore: Boolean(body.hasMore && body.nextCursor),
-      loading: false,
-    });
   } catch {
     addToast(t("loadHistoryError"), "error");
     state.cursors.set(conv.key, { ...cur, loading: false });
@@ -1449,8 +1667,10 @@ async function loadHistory(conv, beforeCursor = "") {
     const nextContainer = document.getElementById("messages-scroll");
     if (nextContainer) {
       if (beforeCursor) {
-        nextContainer.scrollTop = prevTop + (nextContainer.scrollHeight - prevHeight);
-      } else {
+        if (!restoreViewportAnchor(nextContainer, anchorBeforeFetch)) {
+          nextContainer.scrollTop = preFetchTop + (nextContainer.scrollHeight - preFetchHeight);
+        }
+      } else if (autoScrollBottom) {
         scrollMessagesToBottom();
       }
     }
@@ -1760,6 +1980,9 @@ async function doLogin(password) {
         state.serverVersion = body?.version || state.serverVersion;
         state.serverBuild = Number(body?.build) || state.serverBuild;
         state.serverCodename = body?.codename || state.serverCodename;
+        if (Number(body?.recentMessagesPerChat) >= 50) {
+          state.recentMessagesPerChat = Number(body.recentMessagesPerChat);
+        }
       } catch {
         // ignore
       }
@@ -2172,10 +2395,16 @@ function handleIncomingMessage(msg, isUpdate = false) {
   if (!chatGuid) return;
 
   const container = document.getElementById("messages-scroll");
-  const nearBottom =
-    !container || container.scrollHeight - container.scrollTop - container.clientHeight < 140;
-
+  const distFromBottom = container
+    ? container.scrollHeight - container.scrollTop - container.clientHeight
+    : 0;
+  const nearBottom = !container || distFromBottom < 120;
   const convKey = findConvKeyByChatGuid(chatGuid);
+  const anchorBeforeIncoming =
+    convKey && state.selectedConvKey === convKey && !nearBottom
+      ? captureViewportAnchor(container)
+      : null;
+  const prevScrollTop = container ? container.scrollTop : 0;
   if (convKey && state.messagesByConv.has(convKey)) {
     // Reconcile matching optimistic placeholder when WS echoes our outgoing message first
     if (msg.isFromMe && !isUpdate) {
@@ -2226,7 +2455,28 @@ function handleIncomingMessage(msg, isUpdate = false) {
 
   if (convKey && state.selectedConvKey === convKey) {
     renderMessages();
-    if (!isUpdate && nearBottom) scrollMessagesToBottom();
+    if (!isUpdate) {
+      if (msg.isFromMe || nearBottom) {
+        setSavedScrollAnchor(convKey, null);
+        state.unreadBelow = 0;
+        scrollMessagesToBottom();
+      } else {
+        const nextContainer = document.getElementById("messages-scroll");
+        if (nextContainer && !restoreViewportAnchor(nextContainer, anchorBeforeIncoming)) {
+          nextContainer.scrollTop = prevScrollTop;
+        }
+        if (!isReactionMsg(msg) && !msg.isDebugOnly) {
+          state.unreadBelow += 1;
+        }
+        state.showScrollBottom = true;
+        syncScrollBottomBtn();
+      }
+    } else if (!nearBottom) {
+      const nextContainer = document.getElementById("messages-scroll");
+      if (nextContainer && !restoreViewportAnchor(nextContainer, anchorBeforeIncoming)) {
+        nextContainer.scrollTop = prevScrollTop;
+      }
+    }
   }
 }
 
@@ -2392,6 +2642,10 @@ function bindAvatarImageFallbacks(container) {
 }
 
 function scrollMessagesToBottom(smooth = false) {
+  if (state.selectedConvKey) {
+    setSavedScrollAnchor(state.selectedConvKey, null);
+  }
+  state.unreadBelow = 0;
   requestAnimationFrame(() => {
     const el = document.getElementById("messages-scroll");
     if (!el) return;
@@ -2404,7 +2658,15 @@ function scrollMessagesToBottom(smooth = false) {
 
 function syncScrollBottomBtn() {
   const btn = document.getElementById("btn-scroll-bottom");
-  if (btn) btn.classList.toggle("hidden", !state.showScrollBottom);
+  if (!btn) return;
+  const badge = document.getElementById("scroll-bottom-badge");
+  const show = state.showScrollBottom || state.unreadBelow > 0;
+  btn.classList.toggle("hidden", !show);
+  if (badge) {
+    const count = state.unreadBelow;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    badge.classList.toggle("hidden", count <= 0);
+  }
 }
 
 async function copyTextToClipboard(text) {
@@ -2675,7 +2937,7 @@ function renderMain() {
       <div class="conv-column">
         <div class="messages-wrap">
           <div id="messages-scroll" class="messages"></div>
-          <button id="btn-scroll-bottom" class="scroll-bottom-btn hidden" type="button" title="${escapeHtml(t("scrollToBottom"))}" aria-label="${escapeHtml(t("scrollToBottom"))}">${ICONS.arrowDown}</button>
+          <button id="btn-scroll-bottom" class="scroll-bottom-btn hidden" type="button" title="${escapeHtml(t("scrollToBottom"))}" aria-label="${escapeHtml(t("scrollToBottom"))}">${ICONS.arrowDown}<span id="scroll-bottom-badge" class="scroll-bottom-badge hidden"></span></button>
         </div>
         <div id="composer-mount"></div>
       </div>
@@ -2687,10 +2949,26 @@ function renderMain() {
   const scrollEl = document.getElementById("messages-scroll");
   scrollEl.addEventListener("scroll", () => {
     const dist = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
-    const shouldShow = dist > 260;
-    if (shouldShow !== state.showScrollBottom) {
-      state.showScrollBottom = shouldShow;
+    if (dist < 80 && state.unreadBelow > 0) {
+      state.unreadBelow = 0;
+    }
+    const shouldShow = dist > 260 || state.unreadBelow > 0;
+    if (shouldShow !== state.showScrollBottom || state.unreadBelow === 0) {
+      state.showScrollBottom = dist > 260;
       syncScrollBottomBtn();
+    }
+    if (!state.restoringScroll) {
+      if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+      scrollSaveTimer = setTimeout(() => saveCurrentScrollAnchor(), 180);
+      if (scrollEl.scrollTop <= 180) {
+        const conv = getSelectedConversation();
+        if (conv) {
+          const cur = state.cursors.get(conv.key);
+          if (cur?.hasMore && !cur.loading && !hasReachedAutoHistoryLimit(conv.key)) {
+            void loadHistory(conv, cur.nextCursor, { manual: false });
+          }
+        }
+      }
     }
   });
   document.getElementById("btn-scroll-bottom").addEventListener("click", () => scrollMessagesToBottom(true));
@@ -3112,9 +3390,11 @@ function renderMessages() {
 
   let html = "";
   if (cur.hasMore) {
-    html += `<button id="btn-load-older" class="load-older" type="button" ${cur.loading ? "disabled" : ""}>${
-      escapeHtml(cur.loading ? t("loadingOlder") : t("loadOlder"))
-    }</button>`;
+    if (cur.loading) {
+      html += `<div class="load-older-status">${escapeHtml(t("loadingOlder"))}</div>`;
+    } else if (hasReachedAutoHistoryLimit(conv.key)) {
+      html += `<button id="btn-load-older" class="load-older" type="button">${escapeHtml(t("loadMore"))}</button>`;
+    }
   }
 
   let lastDividerTs = 0;
@@ -3311,7 +3591,7 @@ function renderMessages() {
   });
 
   document.getElementById("btn-load-older")?.addEventListener("click", () => {
-    void loadHistory(conv, cur.nextCursor);
+    void loadHistory(conv, cur.nextCursor, { manual: true });
   });
 
   box.querySelectorAll(".quote-btn").forEach((btn) => {

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using Microsoft.UI.Dispatching;
 using MicaGo.App.Services;
 using MicaGo.Core.Models;
@@ -27,6 +28,10 @@ public sealed class ShellViewModel : IAsyncDisposable
     private string? _historyCursor;
     private string _activeFilter=string.Empty;
     private const int MessagePageSize = 50;
+    public const int DefaultAutoHistoryLimit = 200;
+    private const string ScrollPositionsSettingKey = "thread.scroll.positions.v1";
+    private const int MaxSavedScrollPositions = 100;
+    private Dictionary<string, SavedScrollPosition>? _scrollPositions;
 
     public ShellViewModel(DispatcherQueue dispatcher, IMicaGoApi api, AppServices services)
     {
@@ -59,6 +64,9 @@ public sealed class ShellViewModel : IAsyncDisposable
     public bool IsLoadingOlder { get; private set; }
     public bool HasMoreMessages { get; private set; }
     public bool IsViewingHistoricalWindow { get; private set; }
+    public int AutoHistoryLimit { get; private set; } = DefaultAutoHistoryLimit;
+    public bool ReachedAutoHistoryLimit => _rawMessages.Count(row => !row.IsSeparator) >= AutoHistoryLimit;
+    public bool ShowLoadMoreButton => HasMoreMessages && !IsLoadingOlder && ReachedAutoHistoryLimit;
     public int HiddenChatCount => HiddenChats.Count;
     public int HiddenMessageCount => _hiddenMessageKeys.Count;
     public IReadOnlyList<ChatSummary> HiddenChats => _allChats.Where(IsChatHidden).Concat(
@@ -143,6 +151,15 @@ public sealed class ShellViewModel : IAsyncDisposable
         }
         catch when (cached.Count > 0) { SyncStatus = "Offline cache"; }
         try{ActionCapabilities=await _api.GetMessageActionCapabilitiesAsync(cancellationToken);}catch{ActionCapabilities=new(false,false,false);}
+        try
+        {
+            var syncSettings = await _api.GetSyncSettingsAsync(cancellationToken);
+            if (syncSettings.RecentMessagesPerChat >= MessagePageSize)
+            {
+                AutoHistoryLimit = syncSettings.RecentMessagesPerChat;
+            }
+        }
+        catch { }
 
         if (_services.Connection.TokenRejected) return;
         _realtime = new RealtimeSyncService(_api, _services.Cache, _services.ChatPreferences, _services.Connection.ReselectRouteAsync, _services.MessagePreferences, _services.ReadState, _services.Connection.RefreshEndpointsAsync, () => _services.Connection.TokenRejected);
@@ -404,9 +421,12 @@ public sealed class ShellViewModel : IAsyncDisposable
         return MarkSelectedChatReadAsync(selected, cancellationToken, notificationRoute, notificationThrough);
     }
 
-    public async Task LoadOlderMessagesAsync(CancellationToken cancellationToken=default)
+    public async Task LoadOlderMessagesAsync(CancellationToken cancellationToken = default, bool manual = false)
     {
-        if(SelectedChat is not{} chat||IsLoadingOlder||!HasMoreMessages)return;IsLoadingOlder=true;StateChanged?.Invoke(this,EventArgs.Empty);
+        if (SelectedChat is not { } chat || IsLoadingOlder || !HasMoreMessages) return;
+        if (!manual && ReachedAutoHistoryLimit) return;
+        IsLoadingOlder = true;
+        StateChanged?.Invoke(this, EventArgs.Empty);
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,_selectionCts?.Token??CancellationToken.None);var token=linked.Token;
         try
         {
@@ -496,6 +516,104 @@ public sealed class ShellViewModel : IAsyncDisposable
         }
         catch{}
         return false;
+    }
+
+    public async Task<bool> RestoreAroundMessageAsync(string messageKey, CancellationToken cancellationToken = default)
+    {
+        if (SelectedChat is not { } chat || string.IsNullOrWhiteSpace(messageKey)) return false;
+        var cleanGuid = messageKey.Contains('\u001f') ? messageKey.Split('\u001f')[^1] : messageKey;
+        if (_rawMessages.Any(m =>
+                string.Equals(m.ServerKey, messageKey, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m.Id, cleanGuid, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _selectionCts?.Token ?? CancellationToken.None);
+        var token = linked.Token;
+        var routes = chat.RouteIds is { Count: > 0 } ? chat.RouteIds : [chat.Id];
+        var localLimit = AutoHistoryLimit + MessagePageSize;
+        try
+        {
+            var local = OrderTimeline((await Task.WhenAll(routes.Select(r => _services.Cache.GetMessagesAsync(r, localLimit, 0, token)))).SelectMany(p => p)).ToArray();
+            token.ThrowIfCancellationRequested();
+            if (SelectedChat?.ListKey != chat.ListKey) return false;
+            var hit = local.FirstOrDefault(m =>
+                string.Equals(m.ServerKey, messageKey, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m.Id, cleanGuid, StringComparison.OrdinalIgnoreCase));
+            if (hit is not null)
+            {
+                var idx = Array.IndexOf(local, hit);
+                var start = Math.Max(0, idx - 25);
+                var slice = await DecorateMessageSendersAsync(local.Skip(start), chat.IsGroup, token);
+                MergeSnapshotMessages(slice.Concat(_rawMessages));
+                StateChanged?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+        }
+        catch (OperationCanceledException) { return false; }
+        catch { }
+
+        return await LoadAroundMessageAsync(cleanGuid, token);
+    }
+
+    private async Task<Dictionary<string, SavedScrollPosition>> EnsureScrollPositionsLoadedAsync(CancellationToken cancellationToken = default)
+    {
+        if (_scrollPositions is not null) return _scrollPositions;
+        var map = new Dictionary<string, SavedScrollPosition>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var raw = await _services.Cache.GetSettingAsync(ScrollPositionsSettingKey, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, SavedScrollPosition>>(raw);
+                if (parsed is not null)
+                {
+                    foreach (var (key, value) in parsed)
+                    {
+                        if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value.MessageKey))
+                        {
+                            map[key] = value;
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+        _scrollPositions = map;
+        return map;
+    }
+
+    public async Task<SavedScrollPosition?> GetSavedScrollPositionAsync(string conversationKey, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(conversationKey)) return null;
+        var map = await EnsureScrollPositionsLoadedAsync(cancellationToken);
+        return map.TryGetValue(conversationKey, out var value) ? value : null;
+    }
+
+    public async Task SaveScrollPositionAsync(string conversationKey, SavedScrollPosition? position, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(conversationKey)) return;
+        var map = await EnsureScrollPositionsLoadedAsync(cancellationToken);
+        if (position is null || string.IsNullOrWhiteSpace(position.MessageKey))
+        {
+            if (!map.Remove(conversationKey)) return;
+        }
+        else
+        {
+            map[conversationKey] = position;
+            if (map.Count > MaxSavedScrollPositions)
+            {
+                foreach (var oldest in map.OrderBy(pair => pair.Value.UpdatedAt).Take(map.Count - MaxSavedScrollPositions).Select(pair => pair.Key).ToArray())
+                {
+                    map.Remove(oldest);
+                }
+            }
+        }
+        try
+        {
+            await _services.Cache.SetSettingAsync(ScrollPositionsSettingKey, JsonSerializer.Serialize(map), cancellationToken);
+        }
+        catch { }
     }
 
     public async Task<IReadOnlyList<Message>> SearchConversationMessagesAsync(string query, CancellationToken cancellationToken = default)
@@ -1157,3 +1275,5 @@ public sealed class ShellViewModel : IAsyncDisposable
     private void Dispatch(Action action) { if (_services.Connection.TokenRejected) return; if (_dispatcher.HasThreadAccess) action(); else _dispatcher.TryEnqueue(() => { if (!_services.Connection.TokenRejected) action(); }); }
     public async ValueTask DisposeAsync() { _services.ReadState.Changed-=OnReadStateChanged;_services.ChatPreferences.Changed-=OnChatPreferencesChanged;_services.MessagePreferences.Changed-=OnMessagePreferencesChanged;_services.Appearance.DisplayOptionsChanged-=OnDisplayOptionsChanged; _outgoing.Dispose();_selectionCts?.Cancel();_selectionCts?.Dispose();if (_realtime is not null) await _realtime.DisposeAsync(); }
 }
+
+public sealed record SavedScrollPosition(string MessageKey, double OffsetFromTop, long UpdatedAt);

@@ -337,6 +337,17 @@ func (a *DeviceAuth) clearWebSessionCookie(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+func (a *DeviceAuth) recentMessagesPerChat(ctx context.Context) int {
+	if s, ok := a.store.(interface {
+		GetSyncSettings(context.Context) (relaydb.SyncSettings, error)
+	}); ok {
+		if cfg, err := s.GetSyncSettings(ctx); err == nil && cfg.RecentMessagesPerChat > 0 {
+			return cfg.RecentMessagesPerChat
+		}
+	}
+	return relaydb.DefaultSyncSettings().RecentMessagesPerChat
+}
+
 func (a *DeviceAuth) WebSession(w http.ResponseWriter, r *http.Request) {
 	if !a.WebUIEnabled(r.Context()) {
 		writeNotFound(w, "web UI is disabled")
@@ -348,11 +359,12 @@ func (a *DeviceAuth) WebSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated": true,
-		"deviceId":      deviceIdentity(authed),
-		"version":       version.Version,
-		"build":         version.BuildNumber,
-		"codename":      version.Codename,
+		"authenticated":         true,
+		"deviceId":              deviceIdentity(authed),
+		"version":               version.Version,
+		"build":                 version.BuildNumber,
+		"codename":              version.Codename,
+		"recentMessagesPerChat": a.recentMessagesPerChat(r.Context()),
 	})
 }
 
@@ -415,12 +427,13 @@ func (a *DeviceAuth) WebLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.setWebSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"deviceId": id,
-		"name":     sessionName,
-		"version":  version.Version,
-		"build":    version.BuildNumber,
-		"codename": version.Codename,
+		"ok":                    true,
+		"deviceId":              id,
+		"name":                  sessionName,
+		"version":               version.Version,
+		"build":                 version.BuildNumber,
+		"codename":              version.Codename,
+		"recentMessagesPerChat": a.recentMessagesPerChat(r.Context()),
 	})
 }
 

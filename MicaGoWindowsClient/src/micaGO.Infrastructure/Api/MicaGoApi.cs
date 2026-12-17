@@ -575,7 +575,7 @@ public sealed class MicaGoApi : IMicaGoApi
 
     private static ServerSyncSettings MapSyncSettings(JsonElement json) => new(
         GetString(json, "backfillMode") ?? "hybrid",
-        GetInt(json, "recentMessagesPerChat") ?? 100,
+        GetInt(json, "recentMessagesPerChat") ?? 200,
         GetBoolean(json, "includeIMessage") ?? true,
         GetBoolean(json, "includeSMS") ?? true,
         GetBoolean(json, "includeRCS") ?? true,

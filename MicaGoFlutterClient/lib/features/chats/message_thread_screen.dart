@@ -26,6 +26,7 @@ import '../../core/platform/android_emoji_font.dart';
 import '../../core/platform/scroll_capture_service.dart';
 import 'realtime_event_helpers.dart' as rt;
 import '../../core/theme_controller.dart';
+import '../../core/storage/local_cache_store.dart';
 import '../../core/storage/media_cache.dart';
 import '../../core/ui/glass_theme_widgets.dart';
 import '../../core/ui/miuix_theme_widgets.dart';
@@ -59,6 +60,7 @@ import 'route_label.dart';
 import 'store/thread_presentation.dart';
 import 'url_preview.dart';
 import 'thread_controller.dart';
+import 'thread_scroll_memory.dart';
 
 /// Real message thread (C2): history, attachments, optimistic text send, and
 /// realtime updates. Clean Material chat UI — not an iMessage clone.
@@ -101,9 +103,17 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   Object? _presentationSignature;
   List<ThreadViewItem> _presentationItems = const [];
   List<AttachmentModel> _threadImages = const [];
-  Map<String, int> _rowIndices = const {};
   final _scroll = ScrollController();
   late final ScrollCaptureRegistration _scrollCapture;
+  late final LocalCacheStore _cache;
+  final Key _centerKey = const ValueKey('thread-center-sliver');
+  final GlobalKey _scrollViewportKey = GlobalKey();
+  String? _anchorItemKey;
+  int _unreadWhileScrolledUp = 0;
+  bool _restoringScrollPosition = false;
+  final Set<String> _knownMessageKeys = {};
+  int _latestKnownTimestamp = 0;
+  String? _lastTailItemKey;
   final _composer = TextEditingController();
   final _composerHasText = ValueNotifier<bool>(false);
   final Map<String, GlobalKey> _messageKeys = {};
@@ -183,11 +193,15 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     _active = _resolveInitialRoute(widget.merged, widget.initialRouteGuid);
     _routeGuids = widget.merged.routes.map((r) => r.guid).toSet();
     final app = context.read<AppController>();
+    _cache = app.cache;
     // C64: warm the action-capabilities cache so the first long-press menu is
     // complete and instant.
     final api = app.api;
     if (api != null) prefetchMessageActionCapabilities(api, force: true);
-    _controller = _createController(app, _active)..start();
+    _controller = _createController(app, _active)
+      ..addListener(_onControllerChanged)
+      ..start();
+    unawaited(_restoreSavedReadingPosition());
     app.setActiveChatGuids(_controller.threadGuids, owner: this);
     WidgetsBinding.instance.addObserver(this);
     // C43/C47: opening a thread is the authoritative read event — advance the
@@ -287,6 +301,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
 
   @override
   void didPushNext() {
+    _captureAndSaveReadingPosition();
     _coveredByPageRoute = true;
     _controller.app.clearActiveChatGuids(owner: this);
   }
@@ -334,6 +349,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      _captureAndSaveReadingPosition();
       // C50: close the keyboard before backgrounding. Otherwise a retained focus
       // can leave a stale MediaQuery.viewInsets.bottom on resume — a blank gap
       // above the composer that never collapses until the field is tapped again.
@@ -366,14 +382,20 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   // real GUID. Staged attachments carry over; the composer text is preserved.
   void _switchRoute(ChatSummary route) {
     if (route.guid == _active.guid) return;
+    _captureAndSaveReadingPosition();
+    _controller.removeListener(_onControllerChanged);
     _controller.dispose();
     final app = context.read<AppController>();
     setState(() {
       _active = route;
-      _controller = _createController(app, route)..start();
+      _resetScrollTrackingState();
+      _controller = _createController(app, route)
+        ..addListener(_onControllerChanged)
+        ..start();
       app.setActiveChatGuids(_controller.threadGuids, owner: this);
       unawaited(app.markChatsViewed(_controller.threadGuids));
     });
+    unawaited(_restoreSavedReadingPosition());
   }
 
   /// C68 (beta): when merged view is on for this contact, the thread displays
@@ -396,17 +418,35 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
 
   /// Rebuilds the controller in place after the merged-view toggle changes.
   void _rebuildActiveController() {
+    _captureAndSaveReadingPosition();
+    _controller.removeListener(_onControllerChanged);
     _controller.dispose();
     final app = context.read<AppController>();
     setState(() {
-      _controller = _createController(app, _active)..start();
+      _resetScrollTrackingState();
+      _controller = _createController(app, _active)
+        ..addListener(_onControllerChanged)
+        ..start();
       app.setActiveChatGuids(_controller.threadGuids, owner: this);
       unawaited(app.markChatsViewed(_controller.threadGuids));
     });
+    unawaited(_restoreSavedReadingPosition());
+  }
+
+  void _resetScrollTrackingState() {
+    _anchorItemKey = null;
+    _unreadWhileScrolledUp = 0;
+    _showJumpToBottom = false;
+    _knownMessageKeys.clear();
+    _latestKnownTimestamp = 0;
+    _lastTailItemKey = null;
+    _entranceBaselineTaken = false;
+    _entranceSeenKeys.clear();
   }
 
   @override
   void dispose() {
+    _captureAndSaveReadingPosition();
     if (_subscribedRoute != null) {
       appRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
@@ -415,6 +455,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     _seenWsSub?.cancel();
     _seenDeltaSub?.cancel();
     _scroll.removeListener(_onScroll);
+    _controller.removeListener(_onControllerChanged);
     _scrollCapture.dispose();
     _controller.dispose();
     _scroll.dispose();
@@ -433,16 +474,267 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     _composerHasText.value = _composer.text.trim().isNotEmpty;
   }
 
+  String get _threadMemoryKey {
+    final key = widget.merged.localCustomizationKey;
+    return key.isNotEmpty ? key : _active.guid;
+  }
+
+  double get _distanceFromBottom {
+    if (!_scroll.hasClients) return 0;
+    return (_scroll.position.pixels - _scroll.position.minScrollExtent).clamp(
+      0.0,
+      double.infinity,
+    );
+  }
+
+  bool get _isScrolledUp =>
+      _controller.viewingHistoricalWindow || _distanceFromBottom > 120;
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    final msgs = _controller.messages;
+    if (msgs.isEmpty) return;
+
+    if (_knownMessageKeys.isEmpty) {
+      for (final m in msgs) {
+        _knownMessageKeys.add(_controller.presentationKeyFor(m));
+        final ts = m.dateCreated ?? 0;
+        if (ts > _latestKnownTimestamp) _latestKnownTimestamp = ts;
+      }
+      return;
+    }
+
+    var newIncomingCount = 0;
+    var hasNewTailMessage = false;
+    var hasNewOutgoing = false;
+    var maxTs = _latestKnownTimestamp;
+
+    for (final m in msgs) {
+      final key = _controller.presentationKeyFor(m);
+      if (_knownMessageKeys.add(key)) {
+        final ts = m.dateCreated ?? 0;
+        if (ts >= _latestKnownTimestamp) {
+          hasNewTailMessage = true;
+          if (m.isFromMe) {
+            hasNewOutgoing = true;
+          } else {
+            newIncomingCount++;
+          }
+        }
+        if (ts > maxTs) maxTs = ts;
+      }
+    }
+    _latestKnownTimestamp = maxTs;
+
+    if (!hasNewTailMessage) return;
+
+    if (hasNewOutgoing) {
+      // Sending a message always brings the user back to the live bottom.
+      if (_anchorItemKey != null || _unreadWhileScrolledUp > 0) {
+        setState(() {
+          _anchorItemKey = null;
+          _unreadWhileScrolledUp = 0;
+          _showJumpToBottom = false;
+        });
+      }
+      ThreadScrollMemory.save(_cache, _threadMemoryKey, null);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          unawaited(
+            _scroll.animateTo(
+              _scroll.position.minScrollExtent,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            ),
+          );
+        }
+      });
+      return;
+    }
+
+    if (_isScrolledUp) {
+      // Latch the anchor to the previous bottom item on the first incoming
+      // message while scrolled up so newly arrived messages grow downward in
+      // the negative sliver without shifting the user's current viewport.
+      final needsLatch = _anchorItemKey == null && _lastTailItemKey != null;
+      final shift = needsLatch ? _bottomInset(context) : 0.0;
+      setState(() {
+        if (needsLatch) _anchorItemKey = _lastTailItemKey;
+        if (newIncomingCount > 0) _unreadWhileScrolledUp += newIncomingCount;
+        _showJumpToBottom = true;
+      });
+      if (needsLatch && _scroll.hasClients) {
+        // Transferring bottomInset from the center sliver to the negative
+        // sliver shifts center coordinates by -bottomInset; compensate once so
+        // the viewport stays pixel-locked.
+        _scroll.position.correctPixels(_scroll.position.pixels - shift);
+      }
+    } else if (_anchorItemKey != null) {
+      // User was near the bottom of a restored anchor — gently follow the new
+      // tail message.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          unawaited(
+            _scroll.animateTo(
+              _scroll.position.minScrollExtent,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            ),
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _restoreSavedReadingPosition() async {
+    final memoryKey = _threadMemoryKey;
+    final controller = _controller;
+    _restoringScrollPosition = true;
+    try {
+      await ThreadScrollMemory.ensureHydrated(_cache);
+      if (!mounted || !identical(_controller, controller)) return;
+      final saved = ThreadScrollMemory.read(memoryKey);
+      if (saved == null) return;
+
+      final restored = await controller.restoreAroundMessage(saved.messageKey);
+      if (!mounted || !identical(_controller, controller) || !restored) return;
+
+      final cleanGuid = saved.messageKey.contains('\u001f')
+          ? saved.messageKey.split('\u001f').last
+          : saved.messageKey;
+      final match = controller.messages
+          .where((m) => m.serverKey == saved.messageKey || m.guid == cleanGuid)
+          .firstOrNull;
+      if (match == null) return;
+
+      // If the saved message is already the newest message and we are on the
+      // live tail, staying in standard bottom mode is identical and cleaner.
+      final newest = controller.messages.lastOrNull;
+      if (!controller.viewingHistoricalWindow &&
+          newest != null &&
+          newest.serverKey == match.serverKey) {
+        ThreadScrollMemory.save(_cache, memoryKey, null);
+        return;
+      }
+
+      final anchorKey = 'msg:${controller.presentationKeyFor(match)}';
+      setState(() {
+        _anchorItemKey = anchorKey;
+        _showJumpToBottom = true;
+      });
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !identical(_controller, controller) || !_scroll.hasClients) {
+        return;
+      }
+      final pos = _scroll.position;
+      final target = (-_bottomInset(context) - saved.offsetFromBottom).clamp(
+        pos.minScrollExtent,
+        pos.maxScrollExtent,
+      );
+      _scroll.jumpTo(target);
+    } finally {
+      _restoringScrollPosition = false;
+    }
+  }
+
+  void _captureAndSaveReadingPosition() {
+    if (_restoringScrollPosition || !_scroll.hasClients) return;
+    if (_presentationItems.isEmpty) return;
+    final distanceFromBottom = _distanceFromBottom;
+    if (distanceFromBottom < 80 && !_controller.viewingHistoricalWindow) {
+      ThreadScrollMemory.save(_cache, _threadMemoryKey, null);
+      return;
+    }
+
+    final viewportBox =
+        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewportBox == null || !viewportBox.attached || !viewportBox.hasSize) {
+      return;
+    }
+    final viewportTopLeft = viewportBox.localToGlobal(Offset.zero);
+    final viewportTop = viewportTopLeft.dy;
+    final composerTop =
+        viewportTop + viewportBox.size.height - _bottomInset(context);
+
+    MessageViewItem? best;
+    double bestBottom = double.negativeInfinity;
+
+    for (var i = _presentationItems.length - 1; i >= 0; i--) {
+      final item = _presentationItems[i];
+      if (item is! MessageViewItem) continue;
+      final key =
+          _messageKeys[item.message.serverKey] ??
+          _messageKeys[item.presentationKey];
+      final ctx = key?.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      final bottom = top + box.size.height;
+      // Ignore items completely above the viewport or completely below the
+      // composer edge.
+      if (bottom <= viewportTop || top >= composerTop) continue;
+      if (bottom > bestBottom) {
+        bestBottom = bottom;
+        best = item;
+      }
+    }
+
+    if (best == null || best.message.serverKey.isEmpty) return;
+    final offset = (composerTop - bestBottom).clamp(-160.0, 160.0);
+    ThreadScrollMemory.save(
+      _cache,
+      _threadMemoryKey,
+      ThreadScrollAnchor(
+        messageKey: best.message.serverKey,
+        offsetFromBottom: offset,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  void _maybeCollapseAnchorAtBottom() {
+    if (_restoringScrollPosition ||
+        _anchorItemKey == null ||
+        _controller.viewingHistoricalWindow ||
+        !_scroll.hasClients) {
+      return;
+    }
+    if (_distanceFromBottom < 12) {
+      setState(() {
+        _anchorItemKey = null;
+        _unreadWhileScrolledUp = 0;
+        _showJumpToBottom = false;
+      });
+      _scroll.position.correctPixels(0);
+      ThreadScrollMemory.save(_cache, _threadMemoryKey, null);
+    }
+  }
+
   // The list is reversed (newest at the bottom), so the *top* of the history is
-  // near maxScrollExtent. Load older pages as the user approaches it.
+  // near maxScrollExtent. Auto-load older pages up to the Mac sync window;
+  // beyond that, the user taps the top "Load more" button.
   void _onScroll() {
     if (!_scroll.hasClients) return;
-    final showJump = _scroll.position.pixels > 420;
-    if (showJump != _showJumpToBottom && mounted) {
-      setState(() => _showJumpToBottom = showJump);
+    final distFromBottom = _distanceFromBottom;
+    final clearUnread =
+        distFromBottom < 80 &&
+        !_controller.viewingHistoricalWindow &&
+        _unreadWhileScrolledUp > 0;
+    final nextUnread = clearUnread ? 0 : _unreadWhileScrolledUp;
+    final showJump =
+        distFromBottom > 420 ||
+        _controller.viewingHistoricalWindow ||
+        nextUnread > 0;
+    if ((showJump != _showJumpToBottom || clearUnread) && mounted) {
+      setState(() {
+        _showJumpToBottom = showJump;
+        _unreadWhileScrolledUp = nextUnread;
+      });
     }
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 320) {
-      _controller.loadOlder();
+    final distFromTop = _scroll.position.maxScrollExtent - _scroll.position.pixels;
+    if (distFromTop <= 360) {
+      _controller.loadOlder(manual: false);
     }
   }
 
@@ -471,12 +763,30 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   }
 
   Future<void> _scrollToBottom() async {
+    ThreadScrollMemory.save(_cache, _threadMemoryKey, null);
+    if (_unreadWhileScrolledUp > 0 && mounted) {
+      setState(() => _unreadWhileScrolledUp = 0);
+    }
+    if (_controller.viewingHistoricalWindow) {
+      await _controller.jumpToLatest();
+      if (!mounted) return;
+      setState(() {
+        _anchorItemKey = null;
+        _showJumpToBottom = false;
+      });
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.minScrollExtent);
+      }
+      return;
+    }
     if (!_scroll.hasClients) return;
     await _scroll.animateTo(
-      0,
+      _scroll.position.minScrollExtent,
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
     );
+    if (mounted) _maybeCollapseAnchorAtBottom();
   }
 
   Future<void> _jumpToMessage(String? guid) async {
@@ -509,22 +819,33 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
 
     final identity = match.serverKey;
     final presentationKey = _controller.presentationKeyFor(match);
+    final itemKey = 'msg:$presentationKey';
     BuildContext? targetContext = _messageKeys[identity]?.currentContext;
 
     if (targetContext == null && _scroll.hasClients) {
-      final revIndex = _rowIndices[presentationKey];
-      final total = _presentationItems.length;
-      if (revIndex != null && total > 1) {
-        final fraction = (revIndex / (total - 1)).clamp(0.0, 1.0);
-        final estimated = _scroll.position.maxScrollExtent * fraction;
-        _scroll.jumpTo(estimated.clamp(0.0, _scroll.position.maxScrollExtent));
-        await WidgetsBinding.instance.endOfFrame;
-        if (!mounted) return;
-        targetContext = _messageKeys[identity]?.currentContext;
-        // One coarse refinement pass in case tall media shifted the estimate.
-        if (targetContext == null && _scroll.hasClients) {
-          final refined = _scroll.position.maxScrollExtent * fraction;
-          _scroll.jumpTo(refined.clamp(0.0, _scroll.position.maxScrollExtent));
+      // Anchor the center sliver directly on the target message so even a
+      // 500-message thread mounts the exact row on the next frame.
+      final idx = _presentationItems.indexWhere((it) => it.key == itemKey);
+      if (idx >= 0) {
+        if (idx < _presentationItems.length - 1) {
+          setState(() {
+            _anchorItemKey = itemKey;
+            _showJumpToBottom = true;
+          });
+          await WidgetsBinding.instance.endOfFrame;
+          if (!mounted || !_scroll.hasClients) return;
+          final pos = _scroll.position;
+          _scroll.jumpTo(
+            (-_bottomInset(context) * 0.5).clamp(
+              pos.minScrollExtent,
+              pos.maxScrollExtent,
+            ),
+          );
+          await WidgetsBinding.instance.endOfFrame;
+          if (!mounted) return;
+          targetContext = _messageKeys[identity]?.currentContext;
+        } else {
+          _scroll.jumpTo(_scroll.position.minScrollExtent);
           await WidgetsBinding.instance.endOfFrame;
           if (!mounted) return;
           targetContext = _messageKeys[identity]?.currentContext;
@@ -918,6 +1239,13 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     final text = _composer.text.trim();
     final staged = List<StagedAttachment>.from(_staged);
     final controller = _controller;
+    if ((text.isNotEmpty && _canSendText) ||
+        (staged.isNotEmpty && _canSendAttachments)) {
+      if (controller.viewingHistoricalWindow) {
+        await controller.jumpToLatest();
+      }
+      ThreadScrollMemory.save(_cache, _threadMemoryKey, null);
+    }
     if (text.isNotEmpty && _canSendText) {
       _composer.clear();
       unawaited(controller.send(text));
@@ -1001,6 +1329,11 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     final result = _pendingVoice;
     if (result == null || _voiceBusy) return;
     setState(() => _voiceBusy = true);
+    ThreadScrollMemory.save(_cache, _threadMemoryKey, null);
+    if (_controller.viewingHistoricalWindow) {
+      await _controller.jumpToLatest();
+      if (!mounted) return;
+    }
     await _controller.sendAttachments([
       StagedAttachment(
         bytes: result.bytes,
@@ -1206,7 +1539,10 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                   : AnimatedSwitcher(
                       duration: const Duration(milliseconds: 180),
                       child: _showJumpToBottom
-                          ? _JumpToBottomButton(onTap: _scrollToBottom)
+                          ? _JumpToBottomButton(
+                              onTap: _scrollToBottom,
+                              unreadCount: _unreadWhileScrolledUp,
+                            )
                           : const SizedBox.shrink(),
                     ),
             ),
@@ -1623,8 +1959,6 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
           messages: _controller.messages,
           resolveName: contacts.displayNameFor,
           api: context.read<AppController>().api,
-          onRefresh: () => _controller.load(),
-          onLoadOlder: () => _controller.loadOlder(),
           onSwitchRoute: _switchRoute,
           onMergedDisplayChanged: _rebuildActiveController,
           onJumpToMessage: (guid) {
@@ -1743,7 +2077,6 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
           prefs,
           contacts.index,
           _active.isGroup,
-          _controller.loadingOlder,
           use24HourFormat,
           localeTag,
           now.year,
@@ -1757,7 +2090,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
             prefs: prefs,
             isGroup: _active.isGroup,
             resolveName: contacts.displayNameFor,
-            loadingOlder: _controller.loadingOlder,
+            loadingOlder: false,
             use24HourFormat: use24HourFormat,
             localeTag: localeTag,
             resolvePresentationKey: _controller.presentationKeyFor,
@@ -1770,13 +2103,12 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                   item.message.dateRetracted == null)
                 ...item.message.attachments.where((a) => a.canRenderInlineImage),
           ];
-          _rowIndices = {
-            for (var i = 0; i < _presentationItems.length; i++)
-              _presentationItems[i].key: _presentationItems.length - 1 - i,
-          };
         }
         final items = _presentationItems;
         final threadImages = _threadImages;
+        if (_anchorItemKey == null) {
+          _lastTailItemKey = items.isNotEmpty ? items.last.key : null;
+        }
         // C63: the first loaded render seeds the entrance baseline — history
         // must never animate in, only rows that appear after this.
         if (!_entranceBaselineTaken) {
@@ -1785,8 +2117,29 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
             _entranceSeenKeys.add(_controller.presentationKeyFor(m));
           }
         }
-        // Reversed list: newest at the bottom; prepending older history (top)
-        // does not shift the viewport, so scroll position is preserved.
+        final anchorIdx = _anchorItemKey == null
+            ? -1
+            : items.indexWhere((it) => it.key == _anchorItemKey);
+        final anchorActive = anchorIdx >= 0;
+        final olderAndAnchor = anchorActive
+            ? items.sublist(0, anchorIdx + 1)
+            : items;
+        final newerItems = anchorActive && anchorIdx < items.length - 1
+            ? items.sublist(anchorIdx + 1)
+            : const <ThreadViewItem>[];
+        final olderRowIndices = <String, int>{
+          for (var i = 0; i < olderAndAnchor.length; i++)
+            olderAndAnchor[i].key: olderAndAnchor.length - 1 - i,
+        };
+        final newerRowIndices = <String, int>{
+          for (var i = 0; i < newerItems.length; i++) newerItems[i].key: i,
+        };
+
+        // Dual-sliver reversed CustomScrollView anchored on `_centerKey`:
+        // prepending older history grows upward beyond the center sliver, and
+        // incoming messages while scrolled up grow downward in the negative
+        // sliver before `_centerKey`, keeping the viewport jump-free in both
+        // directions.
         final listView = LayoutBuilder(
           builder: (context, constraints) {
             final paneWidth = constraints.maxWidth;
@@ -1798,26 +2151,113 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                 : 8.0;
             final floatingGlassTop =
                 !widget.embedded && _isLiquidGlassTheme(context);
-            return ListView.builder(
-              controller: _scroll,
-              reverse: true,
-              cacheExtent: 720,
-              padding: EdgeInsets.fromLTRB(
-                horizontalPad,
-                floatingGlassTop ? micaGlassTopClearance(context, extra: 8) : 8,
-                horizontalPad,
-                _bottomInset(context),
-              ),
-              itemCount: items.length,
-              findChildIndexCallback: (key) =>
-                  key is ValueKey<String> ? _rowIndices[key.value] : null,
-              itemBuilder: (context, i) {
-                final item = items[items.length - 1 - i];
-                return KeyedSubtree(
-                  key: ValueKey(item.key),
-                  child: _buildRow(context, item, api, threadImages),
-                );
+            final topPad = floatingGlassTop
+                ? micaGlassTopClearance(context, extra: 8)
+                : 8.0;
+            final bottomInset = _bottomInset(context);
+            return NotificationListener<ScrollEndNotification>(
+              onNotification: (notification) {
+                if (notification.depth == 0) {
+                  _maybeCollapseAnchorAtBottom();
+                  _captureAndSaveReadingPosition();
+                }
+                return false;
               },
+              child: CustomScrollView(
+                key: _scrollViewportKey,
+                controller: _scroll,
+                reverse: true,
+                center: _centerKey,
+                cacheExtent: 720,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  if (anchorActive)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        horizontalPad,
+                        0,
+                        horizontalPad,
+                        bottomInset,
+                      ),
+                      sliver: newerItems.isEmpty
+                          ? const SliverToBoxAdapter(child: SizedBox.shrink())
+                          : SliverList.builder(
+                              itemCount: newerItems.length,
+                              findChildIndexCallback: (key) =>
+                                  key is ValueKey<String>
+                                  ? newerRowIndices[key.value]
+                                  : null,
+                              itemBuilder: (context, i) {
+                                final item = newerItems[i];
+                                return KeyedSubtree(
+                                  key: ValueKey(item.key),
+                                  child: _buildRow(
+                                    context,
+                                    item,
+                                    api,
+                                    threadImages,
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  SliverPadding(
+                    key: _centerKey,
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPad,
+                      0,
+                      horizontalPad,
+                      anchorActive ? 0 : bottomInset,
+                    ),
+                    sliver: SliverList.builder(
+                      itemCount: olderAndAnchor.length,
+                      findChildIndexCallback: (key) => key is ValueKey<String>
+                          ? olderRowIndices[key.value]
+                          : null,
+                      itemBuilder: (context, i) {
+                        final item =
+                            olderAndAnchor[olderAndAnchor.length - 1 - i];
+                        return KeyedSubtree(
+                          key: ValueKey(item.key),
+                          child: _buildRow(context, item, api, threadImages),
+                        );
+                      },
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                      child: _controller.loadingOlder
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : _controller.showLoadMoreButton
+                          ? Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Center(
+                                child: _LoadMoreHistoryButton(
+                                  onTap: () => unawaited(
+                                    _controller.loadOlder(manual: true),
+                                  ),
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                  SliverToBoxAdapter(child: SizedBox(height: topPad)),
+                ],
+              ),
             );
           },
         );
@@ -2794,8 +3234,29 @@ class _MeasuredHeightState extends State<_MeasuredHeight> {
 
 class _JumpToBottomButton extends StatelessWidget {
   final VoidCallback onTap;
+  final int unreadCount;
 
-  const _JumpToBottomButton({required this.onTap});
+  const _JumpToBottomButton({required this.onTap, this.unreadCount = 0});
+
+  Widget _badge(BuildContext context, Color bg, Color fg) {
+    final text = unreadCount > 99 ? '99+' : '$unreadCount';
+    return Container(
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: fg,
+          fontWeight: FontWeight.w700,
+          height: 1.0,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2823,6 +3284,8 @@ class _JumpToBottomButton extends StatelessWidget {
                 height: 1.0,
               ),
             ),
+            if (unreadCount > 0)
+              _badge(context, colors.primary, colors.onPrimary),
           ],
         ),
       );
@@ -2850,6 +3313,8 @@ class _JumpToBottomButton extends StatelessWidget {
                 height: 1.0,
               ),
             ),
+            if (unreadCount > 0)
+              _badge(context, scheme.primary, scheme.onPrimary),
           ],
         ),
       );
@@ -2881,10 +3346,66 @@ class _JumpToBottomButton extends StatelessWidget {
                   height: 1.0,
                 ),
               ),
+              if (unreadCount > 0)
+                _badge(context, scheme.primary, scheme.onPrimary),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _LoadMoreHistoryButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _LoadMoreHistoryButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final label = MicaLocalizations.of(context).t('chat.loadMore');
+    final scheme = Theme.of(context).colorScheme;
+    if (maybeIsMiuixTheme(context, listen: true)) {
+      final colors = MiuixTheme.of(context).colors;
+      return MiuixCard(
+        cornerRadius: 18,
+        onPressed: onTap,
+        insideMargin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: colors.primary,
+            fontWeight: FontWeight.w600,
+            height: 1.0,
+          ),
+        ),
+      );
+    }
+    if (_isLiquidGlassTheme(context)) {
+      return MicaGlassPill(
+        onTap: onTap,
+        minHeight: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: scheme.primary,
+            fontWeight: FontWeight.w600,
+            height: 1.0,
+          ),
+        ),
+      );
+    }
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        minimumSize: const Size(0, 34),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        backgroundColor: scheme.surfaceContainerHighest.withValues(alpha: 0.65),
+        foregroundColor: scheme.primary,
+      ),
+      child: Text(label),
     );
   }
 }
@@ -6984,7 +7505,7 @@ class _CategoryTab extends StatelessWidget {
 
 /// C21u: chat details + in-thread search, opened from the thread's top-right
 /// action. Shows the contact's routes (server-authoritative service per route),
-/// a search box that filters this thread's messages, and a manual refresh.
+/// shared media/files/links, and an in-thread search box.
 class _ThreadDetailsSheet extends StatefulWidget {
   final String title;
   final MergedChat merged;
@@ -6992,8 +7513,6 @@ class _ThreadDetailsSheet extends StatefulWidget {
   final List<MessageModel> messages;
   final String? Function(String? handle) resolveName;
   final ApiClient? api;
-  final VoidCallback onRefresh;
-  final VoidCallback onLoadOlder;
   final ValueChanged<ChatSummary> onSwitchRoute;
   final VoidCallback onMergedDisplayChanged;
   final ValueChanged<String> onJumpToMessage;
@@ -7005,8 +7524,6 @@ class _ThreadDetailsSheet extends StatefulWidget {
     required this.messages,
     required this.resolveName,
     required this.api,
-    required this.onRefresh,
-    required this.onLoadOlder,
     required this.onSwitchRoute,
     required this.onMergedDisplayChanged,
     required this.onJumpToMessage,
@@ -7188,17 +7705,6 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                           ],
                         ),
                       ),
-                      IconButton(
-                        tooltip: strings.t('details.refresh'),
-                        icon: const Icon(Icons.refresh),
-                        onPressed: () {
-                          widget.onRefresh();
-                          TopBanner.show(
-                            context,
-                            strings.t('details.refreshing'),
-                          );
-                        },
-                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -7242,37 +7748,6 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                         }
                       }
                     },
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            widget.onRefresh();
-                            TopBanner.show(
-                              context,
-                              strings.t('details.refreshing'),
-                            );
-                          },
-                          icon: const Icon(Icons.refresh),
-                          label: Text(strings.t('details.refresh')),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            widget.onLoadOlder();
-                            TopBanner.show(
-                              context,
-                              strings.t('details.fetching'),
-                            );
-                          },
-                          icon: const Icon(Icons.history),
-                          label: Text(strings.t('details.fetchMore')),
-                        ),
-                      ),
-                    ],
                   ),
                   const Divider(height: 24),
                   Text(
@@ -7587,28 +8062,6 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                     },
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: MicaMiuixQuickTile(
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: strings.t('details.refresh'),
-                    onPressed: () {
-                      widget.onRefresh();
-                      TopBanner.show(context, strings.t('details.refreshing'));
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: MicaMiuixQuickTile(
-                    icon: const Icon(Icons.history_rounded),
-                    label: strings.t('details.fetchMore'),
-                    onPressed: () {
-                      widget.onLoadOlder();
-                      TopBanner.show(context, strings.t('details.fetching'));
-                    },
-                  ),
-                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -7863,28 +8316,6 @@ class _ThreadDetailsSheetState extends State<_ThreadDetailsSheet> {
                             TopBanner.show(context, error.friendly);
                           }
                         }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: MicaGlassQuickTile(
-                      icon: const Icon(CupertinoIcons.arrow_clockwise),
-                      label: strings.t('details.refresh'),
-                      onPressed: () {
-                        widget.onRefresh();
-                        TopBanner.show(context, strings.t('details.refreshing'));
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: MicaGlassQuickTile(
-                      icon: const Icon(CupertinoIcons.clock),
-                      label: strings.t('details.fetchMore'),
-                      onPressed: () {
-                        widget.onLoadOlder();
-                        TopBanner.show(context, strings.t('details.fetching'));
                       },
                     ),
                   ),

@@ -428,6 +428,7 @@ const _strings = {
     'details.mergedDisplayBody':
         'Combine this contact’s iMessage routes in one conversation',
     'chat.backToBottom': 'Bottom',
+    'chat.loadMore': 'Load more',
     'common.retry': 'Retry',
     'common.dismiss': 'Dismiss',
     'common.failedToLoadChats': 'Failed to load chats.',
@@ -941,6 +942,7 @@ const _strings = {
     'details.mergedDisplay': '合并显示（测试版）',
     'details.mergedDisplayBody': '将此联系人的所有 iMessage 线路消息合并为一个会话',
     'chat.backToBottom': '回到底部',
+    'chat.loadMore': '加载更多',
     'common.retry': '重试',
     'common.dismiss': '关闭',
     'common.failedToLoadChats': '无法加载聊天。',
@@ -1448,6 +1450,7 @@ const _strings = {
     'details.mergedDisplay': '合併顯示（測試版）',
     'details.mergedDisplayBody': '將此聯絡人的所有 iMessage 線路訊息合併為同一個對話',
     'chat.backToBottom': '回到底部',
+    'chat.loadMore': '載入更多',
     'common.retry': '重試',
     'common.dismiss': '關閉',
     'common.failedToLoadChats': '無法載入聊天。',

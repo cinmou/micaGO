@@ -18,6 +18,10 @@ struct MessageInspectorPage: View {
 
             DebugSyncOptionsCard(store: model.syncControl, model: model)
 
+            DatabaseMaintenanceCard(onRebuilt: {
+                Task { await vm.reload() }
+            })
+
             BackendIdentityCard()
 
             FilesAndPathsCard()
@@ -825,5 +829,99 @@ private struct DebugSyncOptionsCard: View {
         .task {
             await store.loadSettingsForDebug(model: model)
         }
+    }
+}
+
+// MARK: - Database Maintenance (Developer Tools)
+
+private struct DatabaseMaintenanceCard: View {
+    @EnvironmentObject var model: AppModel
+    var onRebuilt: () -> Void
+    @State private var confirmRebuild = false
+    @State private var rebuilding = false
+    @State private var resultMessage: String?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        SectionCard(title: "") {
+            HStack(spacing: 8) {
+                Text(L10n.tr("debug.database.title"))
+                    .font(.title3).fontWeight(.semibold)
+                Spacer()
+                if rebuilding {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            Text(L10n.tr("debug.database.body"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button(role: .destructive) {
+                    confirmRebuild = true
+                } label: {
+                    Label(
+                        rebuilding
+                            ? L10n.tr("debug.database.rebuilding")
+                            : L10n.tr("debug.database.rebuildButton"),
+                        systemImage: "arrow.triangle.2.circlepath.circle"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .disabled(rebuilding || !model.reachable)
+                Spacer()
+            }
+
+            if let resultMessage, !resultMessage.isEmpty {
+                Text(resultMessage)
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let errorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .alert(L10n.tr("debug.database.confirmTitle"), isPresented: $confirmRebuild) {
+            Button(L10n.tr("debug.database.cancel"), role: .cancel) {}
+            Button(L10n.tr("debug.database.confirmAction"), role: .destructive) {
+                Task { await performRebuild() }
+            }
+        } message: {
+            Text(L10n.tr("debug.database.confirmBody"))
+        }
+    }
+
+    @MainActor
+    private func performRebuild() async {
+        guard let base = model.baseURL, !rebuilding else { return }
+        let client = APIClient(baseURL: base, token: model.token)
+        rebuilding = true
+        resultMessage = nil
+        errorMessage = nil
+        do {
+            let res = try await client.rebuildDatabase()
+            let seconds = Double(res.durationMs) / 1000.0
+            resultMessage = String(
+                format: L10n.tr("debug.database.doneSummary"),
+                res.chatsSynced,
+                res.messagesWritten,
+                res.attachmentsWritten,
+                res.mediaCacheCleared,
+                seconds
+            )
+            await model.refresh()
+            await model.refreshStats(force: true)
+            onRebuilt()
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        }
+        rebuilding = false
     }
 }

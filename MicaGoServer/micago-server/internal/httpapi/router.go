@@ -52,6 +52,7 @@ func NewRouter(h *Handlers, hub *realtime.Hub, auth *DeviceAuth) http.Handler {
 	mux.Handle("GET /api/sync/settings", auth.Wrap(http.HandlerFunc(h.GetSyncSettings)))
 	mux.Handle("PUT /api/sync/settings", auth.Wrap(http.HandlerFunc(h.PutSyncSettings)))
 	mux.Handle("POST /api/sync/now", auth.Wrap(http.HandlerFunc(h.SyncNow)))
+	mux.Handle("POST /api/server/database/rebuild", auth.Wrap(http.HandlerFunc(h.RebuildDatabase)))
 	mux.Handle("GET /api/test-contact", auth.Wrap(http.HandlerFunc(h.GetTestContact)))
 	mux.Handle("PUT /api/test-contact", auth.Wrap(http.HandlerFunc(h.PutTestContact)))
 	mux.Handle("POST /api/test-contact/inbound", auth.Wrap(http.HandlerFunc(h.PostTestContactInbound)))

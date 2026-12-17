@@ -83,6 +83,9 @@ public sealed partial class ShellPage : Page
     private bool _messageEntranceDrainScheduled;
     private int _chatSelectionGeneration;
     private string _currentSettingsSection = "general";
+    private int _unreadWhileScrolledUp;
+    private bool _restoringScrollPosition;
+    private readonly DispatcherTimer _scrollSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
 
     public ShellPage()
     {
@@ -92,6 +95,7 @@ public sealed partial class ShellPage : Page
         _settingsSelectionAnimation = new(SettingsNavigationList, SettingsSelectionRegion, SettingsSelectionIndicator);
         _hideUndoTimer.Tick += (_, _) => { _hideUndoTimer.Stop(); _undoAction = null; HideUndoFlyout.Hide(); };
         HideUndoFlyout.Closed += (_, _) => { _hideUndoTimer.Stop(); _undoAction = null; };
+        _scrollSaveTimer.Tick += (_, _) => { _scrollSaveTimer.Stop(); SaveCurrentScrollPosition(); };
         NavigationCacheMode=Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += ShellPage_Loaded;
         ShellRoot.SizeChanged += ShellRoot_SizeChanged;
@@ -250,6 +254,7 @@ public sealed partial class ShellPage : Page
         AttachFilesItem.Text=l["attachFiles"];
         RecordVoiceItem.Text=l["recordVoice"];
         ToolTipService.SetToolTip(JumpToBottomButton,l["jumpToBottom"]);
+        LoadOlderButton.Content=l["loadMore"];
         ReturnToLatestText.Text=l["returnToLatest"];
         ClearStagedButton.Content=l["clearStaged"];
         VoiceCancelButton.Content=l["cancel"];
@@ -318,6 +323,7 @@ public sealed partial class ShellPage : Page
         ConnectionStatusText.Text = $"{StatusLabel(_viewModel.SyncStatus)} · {AppServices.Current.Connection.Api?.BaseUrl}";
         OlderMessagesProgress.IsActive=_viewModel.IsLoadingOlder;
         OlderMessagesProgress.Visibility=_viewModel.IsLoadingOlder?Visibility.Visible:Visibility.Collapsed;
+        LoadOlderButton.Visibility=_viewModel.ShowLoadMoreButton?Visibility.Visible:Visibility.Collapsed;
         ReturnToLatestButton.Visibility=_viewModel.IsViewingHistoricalWindow?Visibility.Visible:Visibility.Collapsed;
         UpdateThreadSubtitle();
         UpdateComposerActions();
@@ -346,19 +352,139 @@ public sealed partial class ShellPage : Page
         if(_messageScroller is not null)_messageScroller.ViewChanged+=MessageScroller_ViewChanged;
     }
 
+    private void UpdateJumpToBottomVisual(double fromBottom)
+    {
+        var showBadge = _unreadWhileScrolledUp > 0;
+        JumpToBottomButton.Visibility = (fromBottom > 420 || showBadge) ? Visibility.Visible : Visibility.Collapsed;
+        JumpToBottomBadge.Visibility = showBadge ? Visibility.Visible : Visibility.Collapsed;
+        if (showBadge)
+        {
+            JumpToBottomBadgeText.Text = _unreadWhileScrolledUp > 99
+                ? "99+"
+                : _unreadWhileScrolledUp.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private void SaveCurrentScrollPosition()
+    {
+        if (_shutDown || _restoringScrollPosition || _keepingMessageBottom || _viewModel?.SelectedChat is not { } chat || _messageScroller is null)
+        {
+            return;
+        }
+        var key = ShellViewModel.ConversationPreferenceKey(chat);
+        var fromBottom = _messageScroller.ScrollableHeight - _messageScroller.VerticalOffset;
+        if (fromBottom < 80 && !_viewModel.IsViewingHistoricalWindow)
+        {
+            _ = _viewModel.SaveScrollPositionAsync(key, null);
+            return;
+        }
+        if (MessageList.ItemsPanelRoot is not ItemsStackPanel panel || _viewModel.Messages.Count == 0 || panel.FirstVisibleIndex < 0 || panel.LastVisibleIndex < 0) return;
+        var firstIdx = Math.Clamp(panel.FirstVisibleIndex, 0, _viewModel.Messages.Count - 1);
+        var lastIdx = Math.Clamp(panel.LastVisibleIndex, firstIdx, _viewModel.Messages.Count - 1);
+        MessageRow? anchor = null;
+        for (var i = firstIdx; i <= lastIdx; i++)
+        {
+            if (!_viewModel.Messages[i].Value.IsSeparator)
+            {
+                anchor = _viewModel.Messages[i];
+                break;
+            }
+        }
+        if (anchor is null || string.IsNullOrWhiteSpace(anchor.Value.ServerKey)) return;
+        double offsetFromTop = 0;
+        if (MessageList.ContainerFromItem(anchor) is FrameworkElement container)
+        {
+            offsetFromTop = Math.Clamp(container.TransformToVisual(MessageList).TransformPoint(new Windows.Foundation.Point()).Y, -200, 200);
+        }
+        _ = _viewModel.SaveScrollPositionAsync(
+            key,
+            new SavedScrollPosition(anchor.Value.ServerKey, offsetFromTop, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+    }
+
+    private async Task<bool> RestoreSavedScrollPositionAsync(ChatSummary chat, SavedScrollPosition saved, int selection)
+    {
+        if (_viewModel is null) return false;
+        _restoringScrollPosition = true;
+        try
+        {
+            var restored = await _viewModel.RestoreAroundMessageAsync(saved.MessageKey);
+            if (!restored || selection != _chatSelectionGeneration || _shutDown || _viewModel.SelectedChat?.ListKey != chat.ListKey)
+            {
+                return false;
+            }
+            var cleanGuid = saved.MessageKey.Contains('\u001f') ? saved.MessageKey.Split('\u001f')[^1] : saved.MessageKey;
+            var target = _viewModel.Messages.FirstOrDefault(row =>
+                !row.Value.IsSeparator &&
+                (string.Equals(row.Value.ServerKey, saved.MessageKey, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(row.Value.Id, cleanGuid, StringComparison.OrdinalIgnoreCase)));
+            if (target is null) return false;
+
+            if (MessageList.ItemsPanelRoot is ItemsStackPanel panel)
+            {
+                panel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepItemsInView;
+            }
+            await Task.Yield();
+            if (selection != _chatSelectionGeneration || _shutDown) return false;
+            MessageList.ScrollIntoView(target, ScrollIntoViewAlignment.Leading);
+            await Task.Yield();
+            if (selection != _chatSelectionGeneration || _shutDown) return false;
+            MessageList.UpdateLayout();
+            if (_messageScroller is { } scroller && MessageList.ContainerFromItem(target) is FrameworkElement container)
+            {
+                var currentY = container.TransformToVisual(MessageList).TransformPoint(new Windows.Foundation.Point()).Y;
+                var adjusted = Math.Clamp(scroller.VerticalOffset + (currentY - saved.OffsetFromTop), 0, scroller.ScrollableHeight);
+                scroller.ChangeView(null, adjusted, null, true);
+                UpdateJumpToBottomVisual(scroller.ScrollableHeight - adjusted);
+            }
+            return true;
+        }
+        finally
+        {
+            _restoringScrollPosition = false;
+        }
+    }
+
     private async void MessageScroller_ViewChanged(object? sender,ScrollViewerViewChangedEventArgs e)
     {
         if (_messageScroller is not null)
         {
             var fromBottom = _messageScroller.ScrollableHeight - _messageScroller.VerticalOffset;
-            JumpToBottomButton.Visibility = fromBottom > 420 ? Visibility.Visible : Visibility.Collapsed;
+            if (MessageList.ItemsPanelRoot is ItemsStackPanel panel)
+            {
+                panel.ItemsUpdatingScrollMode = fromBottom <= 120 && _viewModel?.IsViewingHistoricalWindow != true
+                    ? ItemsUpdatingScrollMode.KeepLastItemInView
+                    : ItemsUpdatingScrollMode.KeepItemsInView;
+            }
+            if (fromBottom < 80 && _viewModel?.IsViewingHistoricalWindow != true && _unreadWhileScrolledUp > 0)
+            {
+                _unreadWhileScrolledUp = 0;
+            }
+            UpdateJumpToBottomVisual(fromBottom);
         }
-        if(_keepingMessageBottom||_messageScroller is null||_messageScroller.VerticalOffset>160)return;
-        await LoadOlderAutomaticallyAsync();
+        if (!_keepingMessageBottom && !_restoringScrollPosition)
+        {
+            _scrollSaveTimer.Stop();
+            _scrollSaveTimer.Start();
+        }
+        if(_keepingMessageBottom||_restoringScrollPosition||_messageScroller is null||_messageScroller.VerticalOffset>160)return;
+        await LoadOlderMessagesWithAnchorAsync(manual: false);
     }
+
+    private async void LoadOlderButton_Click(object sender, RoutedEventArgs e) =>
+        await LoadOlderMessagesWithAnchorAsync(manual: true);
 
     private async void JumpToBottomButton_Click(object sender, RoutedEventArgs e)
     {
+        _unreadWhileScrolledUp = 0;
+        if (_viewModel?.SelectedChat is { } chat)
+        {
+            _ = _viewModel.SaveScrollPositionAsync(ShellViewModel.ConversationPreferenceKey(chat), null);
+        }
+        if (MessageList.ItemsPanelRoot is ItemsStackPanel panel)
+        {
+            panel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
+        }
+        UpdateJumpToBottomVisual(0);
         if (_viewModel?.IsViewingHistoricalWindow == true)
         {
             await ReturnToLatestAsync();
@@ -373,6 +499,16 @@ public sealed partial class ShellPage : Page
     private async Task ReturnToLatestAsync()
     {
         if (_viewModel is null) return;
+        _unreadWhileScrolledUp = 0;
+        if (_viewModel.SelectedChat is { } chat)
+        {
+            _ = _viewModel.SaveScrollPositionAsync(ShellViewModel.ConversationPreferenceKey(chat), null);
+        }
+        if (MessageList.ItemsPanelRoot is ItemsStackPanel panel)
+        {
+            panel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
+        }
+        UpdateJumpToBottomVisual(0);
         await _viewModel.ReturnToLatestAsync();
         await ScrollToLastMessageAsync(_chatSelectionGeneration);
     }
@@ -400,9 +536,10 @@ public sealed partial class ShellPage : Page
         finally { _keepingMessageBottom = keepingBottom; }
     }
 
-    private async Task LoadOlderAutomaticallyAsync()
+    private async Task LoadOlderMessagesWithAnchorAsync(bool manual)
     {
         if(_autoLoadingOlder||_viewModel is null||!_viewModel.HasMoreMessages||_viewModel.IsLoadingOlder)return;
+        if(!manual&&_viewModel.ReachedAutoHistoryLimit)return;
         _autoLoadingOlder=true;
         try
         {
@@ -410,7 +547,7 @@ public sealed partial class ShellPage : Page
             var anchorKey=anchor?.PresentationKey;
             var oldY=anchor is not null&&MessageList.ContainerFromItem(anchor) is FrameworkElement oldContainer
                 ? oldContainer.TransformToVisual(MessageList).TransformPoint(new Windows.Foundation.Point()).Y : double.NaN;
-            await _viewModel.LoadOlderMessagesAsync();
+            await _viewModel.LoadOlderMessagesAsync(manual: manual);
             if(anchorKey is null)return;
             var restored=_viewModel.Messages.FirstOrDefault(item=>item.PresentationKey==anchorKey);
             if(restored is null)return;
@@ -655,6 +792,10 @@ public sealed partial class ShellPage : Page
             await _viewModel.MarkCurrentChatReadAsync(notificationRoute, notificationThrough);
             return;
         }
+        SaveCurrentScrollPosition();
+        _scrollSaveTimer.Stop();
+        _unreadWhileScrolledUp = 0;
+        UpdateJumpToBottomVisual(0);
         var selection = ++_chatSelectionGeneration;
         ClearStagedAttachments();
         StopVoicePreview();
@@ -672,7 +813,27 @@ public sealed partial class ShellPage : Page
                 || ConversationPane.Visibility != Visibility.Visible
                 || _viewModel.SelectedChat?.ListKey != chat.ListKey) return;
             UpdateThreadSubtitle();
-            await ScrollToLastMessageAsync(selection);
+            var restoredSaved = false;
+            if (notificationRoute is null)
+            {
+                var saved = await _viewModel.GetSavedScrollPositionAsync(ShellViewModel.ConversationPreferenceKey(chat));
+                if (saved is not null)
+                {
+                    restoredSaved = await RestoreSavedScrollPositionAsync(chat, saved, selection);
+                    if (!restoredSaved)
+                    {
+                        _ = _viewModel.SaveScrollPositionAsync(ShellViewModel.ConversationPreferenceKey(chat), null);
+                    }
+                }
+            }
+            if (!restoredSaved)
+            {
+                if (MessageList.ItemsPanelRoot is ItemsStackPanel panel)
+                {
+                    panel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
+                }
+                await ScrollToLastMessageAsync(selection);
+            }
         }
         finally { if (selection == _chatSelectionGeneration) _keepingMessageBottom = false; }
     }
@@ -962,7 +1123,22 @@ public sealed partial class ShellPage : Page
     private void Messages_CollectionChanged(object? sender,NotifyCollectionChangedEventArgs e)
     {
         if(e.Action!=NotifyCollectionChangedAction.Add||e.NewItems is null)return;
-        foreach(var row in e.NewItems.OfType<MessageRow>())
+        var addedRows = e.NewItems.OfType<MessageRow>().ToArray();
+        if (!_keepingMessageBottom && !_autoLoadingOlder && !_restoringScrollPosition && _messageScroller is { } scroller && _viewModel is not null)
+        {
+            var fromBottom = scroller.ScrollableHeight - scroller.VerticalOffset;
+            var appendedAtTail = e.NewStartingIndex >= _viewModel.Messages.Count - addedRows.Length;
+            if (fromBottom > 120 && appendedAtTail)
+            {
+                var incoming = addedRows.Count(row => !row.Value.IsSeparator && !row.Value.IsOutgoing && !row.Value.IsPending);
+                if (incoming > 0)
+                {
+                    _unreadWhileScrolledUp += incoming;
+                    UpdateJumpToBottomVisual(fromBottom);
+                }
+            }
+        }
+        foreach(var row in addedRows)
         {
             if(row.TryConsumeEntrance(out var kind))_pendingMessageEntrances.Add((row,kind));
         }
@@ -1188,6 +1364,8 @@ public sealed partial class ShellPage : Page
     /// <summary>Stops the realtime loop and timers when the chat window closes.</summary>
     public async Task ShutdownAsync()
     {
+        SaveCurrentScrollPosition();
+        _scrollSaveTimer.Stop();
         if (_shutDown) return; _shutDown = true;
         AppUpdateService.StateChanged -= AppUpdateService_StateChanged;
         AppServices.Current.Localization.LanguageChanged -= Localization_LanguageChanged;
@@ -1828,9 +2006,23 @@ public sealed partial class ShellPage : Page
         if (!string.IsNullOrEmpty(text)) Composer.Text = string.Empty;
         if (staged.Length > 0) ClearStagedAttachments(keepTempFiles: true);
         UpdateComposerActions();
+        _unreadWhileScrolledUp = 0;
+        if (_viewModel.SelectedChat is { } sendingChat)
+        {
+            _ = _viewModel.SaveScrollPositionAsync(ShellViewModel.ConversationPreferenceKey(sendingChat), null);
+        }
+        if (MessageList.ItemsPanelRoot is ItemsStackPanel sendPanel)
+        {
+            sendPanel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
+        }
+        UpdateJumpToBottomVisual(0);
         _keepingMessageBottom = true;
         try
         {
+            if (_viewModel.IsViewingHistoricalWindow)
+            {
+                await _viewModel.ReturnToLatestAsync();
+            }
             if (staged.Length > 0)
             {
                 await SendComposerAttachmentsAsync(staged);
@@ -2095,9 +2287,23 @@ public sealed partial class ShellPage : Page
         VoiceBar.Visibility = Visibility.Collapsed;
         ComposerBorder.Visibility = Visibility.Visible;
         if (path is null || _viewModel is null) return;
+        _unreadWhileScrolledUp = 0;
+        if (_viewModel.SelectedChat is { } voiceChat)
+        {
+            _ = _viewModel.SaveScrollPositionAsync(ShellViewModel.ConversationPreferenceKey(voiceChat), null);
+        }
+        if (MessageList.ItemsPanelRoot is ItemsStackPanel voicePanel)
+        {
+            voicePanel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
+        }
+        UpdateJumpToBottomVisual(0);
         _keepingMessageBottom = true;
         try
         {
+            if (_viewModel.IsViewingHistoricalWindow)
+            {
+                await _viewModel.ReturnToLatestAsync();
+            }
             await _viewModel.SendAttachmentsAsync([path], isAudioMessage: true);
         }
         catch(Exception error){await ShowSendErrorAsync(error.Message);}

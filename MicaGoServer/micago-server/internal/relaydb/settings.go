@@ -25,7 +25,7 @@ type SyncSettings struct {
 func DefaultSyncSettings() SyncSettings {
 	return SyncSettings{
 		BackfillMode:          "hybrid",
-		RecentMessagesPerChat: 100,
+		RecentMessagesPerChat: 200,
 		IncludeIMessage:       true,
 		IncludeSMS:            true,
 		IncludeRCS:            true,
@@ -104,7 +104,7 @@ func NormalizeSyncSettings(s SyncSettings) SyncSettings {
 	switch s.RecentMessagesPerChat {
 	case 50, 100, 200, 500:
 	default:
-		s.RecentMessagesPerChat = 100
+		s.RecentMessagesPerChat = 200
 	}
 	if !s.IncludeIMessage && !s.IncludeSMS && !s.IncludeRCS && !s.IncludeUnknown {
 		s.IncludeIMessage = true

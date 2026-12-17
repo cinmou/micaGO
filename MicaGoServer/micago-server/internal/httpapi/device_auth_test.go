@@ -312,7 +312,7 @@ func TestPairedDevicePutSyncSettingsOnlyTogglesAllowSMSSend(t *testing.T) {
 	if !got.AllowSMSSend {
 		t.Fatal("expected AllowSMSSend to be true")
 	}
-	if !got.IncludeSMS || got.RecentMessagesPerChat != 100 || got.IncludeDebugInNormal {
+	if !got.IncludeSMS || got.RecentMessagesPerChat != 200 || got.IncludeDebugInNormal {
 		t.Fatalf("paired device altered admin sync settings: %+v", got)
 	}
 

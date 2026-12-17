@@ -148,6 +148,15 @@ struct APIClient {
         return try await decode(request("api/sync/now", method: "POST"), as: SyncNowResponse.self).diagnostics
     }
 
+    /// Clears synced message/chat/attachment tables and server media caches,
+    /// then silently rebuilds relay.db from chat.db (preserving paired devices
+    /// and settings).
+    func rebuildDatabase() async throws -> DatabaseRebuildResult {
+        var req = request("api/server/database/rebuild", method: "POST")
+        req.timeoutInterval = 120
+        return try await decode(req, as: DatabaseRebuildResult.self)
+    }
+
     func syncSettings() async throws -> SyncSettings {
         return try await decode(request("api/sync/settings"), as: SyncSettings.self)
     }
@@ -402,6 +411,16 @@ struct APIClient {
         let req = request(segments: ["api", "chats", guid, "messages"], query: [URLQueryItem(name: "limit", value: "\(limit)")])
         return try await decode(req, as: RecentMessagesResponse.self).data
     }
+}
+
+struct DatabaseRebuildResult: Codable {
+    var ok: Bool
+    var chatsSynced: Int
+    var messagesWritten: Int
+    var attachmentsWritten: Int
+    var mediaCacheCleared: Int
+    var durationMs: Int64
+    var diagnostics: SyncDiagnostics?
 }
 
 struct TestContactInfo: Codable {

@@ -242,9 +242,7 @@ func Run(options Options) error {
 	}
 	var syncMu sync.Mutex
 	lookbackScan := newLookbackGate(lookbackScanEvery)
-	runSync := func(ctx context.Context) (relaydb.SyncResult, error) {
-		syncMu.Lock()
-		defer syncMu.Unlock()
+	runSyncLocked := func(ctx context.Context) (relaydb.SyncResult, error) {
 		start := time.Now()
 		syncLookback := time.Duration(0)
 		if lookbackScan.take(start) {
@@ -270,6 +268,11 @@ func Run(options Options) error {
 		}
 		diagnostics.recordRun(start, result)
 		return result, nil
+	}
+	runSync := func(ctx context.Context) (relaydb.SyncResult, error) {
+		syncMu.Lock()
+		defer syncMu.Unlock()
+		return runSyncLocked(ctx)
 	}
 	syncAndBroadcast := func(ctx context.Context, reason string) (relaydb.SyncResult, error) {
 		diagnostics.recordTrigger(reason)
@@ -445,6 +448,41 @@ func Run(options Options) error {
 			return store.ServerSyncDiagnostics{}, err
 		}
 		return diagnostics.snapshot(pendingSends.PendingCount(), engine.PendingCount()), nil
+	})
+	handlers.SetDatabaseRebuilder(func(ctx context.Context) (httpapi.DatabaseRebuildResult, error) {
+		start := time.Now()
+		syncMu.Lock()
+		defer syncMu.Unlock()
+		diagnostics.recordTrigger("database_rebuild")
+		if err := relay.ResetSyncedMessageData(ctx); err != nil {
+			diagnostics.recordError(err)
+			return httpapi.DatabaseRebuildResult{}, err
+		}
+		cleared := httpapi.ClearDerivedMediaCaches()
+		// Silent initial resync: rebuilds chats/messages/attachments from chat.db
+		// without dispatching push notifications or flooding WebSocket clients.
+		res, err := runSyncLocked(ctx)
+		if err != nil {
+			diagnostics.recordError(err)
+			return httpapi.DatabaseRebuildResult{}, err
+		}
+		if enabled, terr := relay.TestContactEnabled(ctx); terr == nil && enabled {
+			if rerr := relay.SetTestContactEnabled(ctx, true); rerr != nil {
+				log.Printf("re-seed test contact after rebuild: %v", rerr)
+			}
+		}
+		elapsed := time.Since(start).Milliseconds()
+		log.Printf("database rebuild completed: chats=%d messages=%d attachments=%d mediaCacheCleared=%d durationMs=%d",
+			res.ChatsSynced, res.MessagesWritten, res.AttachmentsWritten, cleared, elapsed)
+		return httpapi.DatabaseRebuildResult{
+			OK:                 true,
+			ChatsSynced:        res.ChatsSynced,
+			MessagesWritten:    res.MessagesWritten,
+			AttachmentsWritten: res.AttachmentsWritten,
+			MediaCacheCleared:  cleared,
+			DurationMs:         elapsed,
+			Diagnostics:        diagnostics.snapshot(pendingSends.PendingCount(), engine.PendingCount()),
+		}, nil
 	})
 
 	// Message inspector (debug): always backed by the live chat.db so it can

@@ -31,7 +31,7 @@ struct SyncSettings: Codable, Equatable {
     var allowSmsSend: Bool
 
     static let defaults = SyncSettings(backfillMode: "hybrid",
-                                       recentMessagesPerChat: 100,
+                                       recentMessagesPerChat: 200,
                                        includeIMessage: true,
                                        includeSMS: true,
                                        includeRCS: true,

@@ -228,6 +228,7 @@ type Handlers struct {
 	lastOutgoingCleanup     time.Time
 	debugColumns            map[string]bool
 	syncNow                 func(context.Context) (store.ServerSyncDiagnostics, error)
+	rebuildDatabase         func(context.Context) (DatabaseRebuildResult, error)
 	syncSettings            syncSettingsService
 	actions                 imessage.Performer
 	testContact             testContactStore
@@ -251,6 +252,20 @@ func (h *Handlers) SetMacContactsService(store macContactsStore, events eventBro
 
 func (h *Handlers) SetSyncNow(fn func(context.Context) (store.ServerSyncDiagnostics, error)) {
 	h.syncNow = fn
+}
+
+type DatabaseRebuildResult struct {
+	OK                 bool                        `json:"ok"`
+	ChatsSynced        int                         `json:"chatsSynced"`
+	MessagesWritten    int                         `json:"messagesWritten"`
+	AttachmentsWritten int                         `json:"attachmentsWritten"`
+	MediaCacheCleared  int                         `json:"mediaCacheCleared"`
+	DurationMs         int64                       `json:"durationMs"`
+	Diagnostics        store.ServerSyncDiagnostics `json:"diagnostics"`
+}
+
+func (h *Handlers) SetDatabaseRebuilder(fn func(context.Context) (DatabaseRebuildResult, error)) {
+	h.rebuildDatabase = fn
 }
 
 func (h *Handlers) SetSyncSettingsService(svc syncSettingsService) {
@@ -390,6 +405,27 @@ func (h *Handlers) SyncNow(w http.ResponseWriter, r *http.Request) {
 		"ok":          true,
 		"diagnostics": diagnostics,
 	})
+}
+
+func (h *Handlers) RebuildDatabase(w http.ResponseWriter, r *http.Request) {
+	// Strictly local Mac admin only — paired devices and Web UI sessions may
+	// never trigger a full relay database reset/rebuild.
+	if deviceIdentity(r) != "" {
+		writeUnauthorized(w)
+		return
+	}
+	if h.rebuildDatabase == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "rebuild_unavailable", "database rebuild is not available")
+		return
+	}
+	result, err := h.rebuildDatabase(r.Context())
+	if err != nil {
+		h.logInternal("rebuild database", err)
+		writeInternalError(w)
+		return
+	}
+	result.OK = true
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (h *Handlers) GetSyncSettings(w http.ResponseWriter, r *http.Request) {

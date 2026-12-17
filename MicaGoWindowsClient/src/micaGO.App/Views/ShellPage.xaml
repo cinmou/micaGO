@@ -496,10 +496,20 @@
                             </ItemsPanelTemplate>
                         </ListView.ItemsPanel>
                         <ListView.Header>
-                            <ProgressRing x:Name="OlderMessagesProgress"
-                                          Width="20" Height="20" Margin="0,0,0,10"
-                                          HorizontalAlignment="Center"
-                                          IsActive="False" Visibility="Collapsed" />
+                            <StackPanel HorizontalAlignment="Center" Spacing="6">
+                                <ProgressRing x:Name="OlderMessagesProgress"
+                                              Width="20" Height="20" Margin="0,4,0,8"
+                                              HorizontalAlignment="Center"
+                                              IsActive="False" Visibility="Collapsed" />
+                                <Button x:Name="LoadOlderButton"
+                                        Content="Load more"
+                                        Margin="0,4,0,12"
+                                        Padding="14,6"
+                                        HorizontalAlignment="Center"
+                                        CornerRadius="16"
+                                        Visibility="Collapsed"
+                                        Click="LoadOlderButton_Click" />
+                            </StackPanel>
                         </ListView.Header>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:MessageRow">
@@ -530,20 +540,33 @@
                     </Button>
 
                     <Button x:Name="JumpToBottomButton"
-                            Width="40"
+                            MinWidth="40"
                             Height="40"
                             Margin="0,0,16,16"
-                            Padding="0"
+                            Padding="10,0"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Bottom"
                             Background="{ThemeResource MicaGoChatCardBrush}"
                             BorderBrush="{ThemeResource MicaGoSubtleStrokeBrush}"
                             BorderThickness="1"
                             Canvas.ZIndex="2"
-                            CornerRadius="4"
+                            CornerRadius="20"
                             Visibility="Collapsed"
                             Click="JumpToBottomButton_Click">
-                        <FontIcon FontSize="14" Glyph="&#xE74B;" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon FontSize="14" Glyph="&#xE74B;" />
+                            <Border x:Name="JumpToBottomBadge"
+                                    Visibility="Collapsed"
+                                    CornerRadius="9"
+                                    Padding="6,1"
+                                    VerticalAlignment="Center"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                <TextBlock x:Name="JumpToBottomBadgeText"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Border>
+                        </StackPanel>
                     </Button>
 
                     <!-- Full-screen send effects (confetti, hearts, …) play on

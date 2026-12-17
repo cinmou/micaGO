@@ -749,6 +749,7 @@ textarea {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: auto;
   padding: 16px 22px 18px;
   display: flex;
   flex-direction: column;
@@ -766,7 +767,17 @@ textarea {
   font-weight: 500;
   box-shadow: var(--shadow-sm);
   cursor: pointer;
+  overflow-anchor: none;
   transition: background 0.14s ease, color 0.14s ease;
+}
+
+.load-older-status {
+  align-self: center;
+  margin: 4px 0 14px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow-anchor: none;
 }
 
 .load-older:hover:not(:disabled) {
@@ -1188,9 +1199,10 @@ textarea {
   position: absolute;
   right: 20px;
   bottom: 14px;
-  width: 36px;
+  min-width: 36px;
   height: 36px;
-  border-radius: 50%;
+  padding: 0 10px;
+  border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--bg-glass);
   backdrop-filter: saturate(180%) blur(16px);
@@ -1200,9 +1212,30 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   cursor: pointer;
   z-index: 8;
   transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.scroll-bottom-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.scroll-bottom-badge.hidden {
+  display: none;
 }
 
 .scroll-bottom-btn:hover {

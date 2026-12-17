@@ -51,6 +51,33 @@ func lockMediaPath(path string) func() {
 const mediaCacheBytes int64 = 512 << 20 // per derived-media directory
 const mediaCacheAge = 7 * 24 * time.Hour
 
+// ClearDerivedMediaCaches removes server-generated attachment preview/transcode
+// cache files under os.TempDir() during a database rebuild. Open response
+// descriptors remain valid on Unix even after unlink.
+func ClearDerivedMediaCaches() int {
+	dirs := []string{
+		filepath.Join(os.TempDir(), "micago-attachment-previews"),
+		filepath.Join(os.TempDir(), "micago-attachment-audio"),
+		filepath.Join(os.TempDir(), "micago-attachment-video"),
+	}
+	removed := 0
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			if os.Remove(filepath.Join(dir, entry.Name())) == nil {
+				removed++
+			}
+		}
+	}
+	return removed
+}
+
 // cachedMedia opens the result before releasing the slot. Eviction can unlink
 // a cached file without interrupting a response already reading its descriptor.
 func cachedMedia(ctx context.Context, path string, convert func(string) error) (*os.File, error) {
