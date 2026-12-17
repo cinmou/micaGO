@@ -3194,11 +3194,13 @@ function renderDrawer() {
         const isVid = mime.startsWith("video/");
         if (!isImg && !isVid) continue;
         const previewUrl = `/api/attachments/${encodeURIComponent(att.guid)}/preview`;
+        const thumbUrl = `${previewUrl}?thumbnail=1`;
         const downloadUrl = `/api/attachments/${encodeURIComponent(att.guid)}`;
         const fullSrc = att.needsPreviewConversion ? previewUrl : downloadUrl;
         const name = att.transferName || att.filename || "media";
         tiles.push({
           isVid,
+          thumbUrl,
           previewUrl,
           fullSrc,
           downloadUrl,
@@ -3217,7 +3219,7 @@ function renderDrawer() {
             ${
               tItem.isVid
                 ? `<span class="media-tile-badge">${escapeHtml(t("videoBadge"))}</span>`
-                : `<img src="${tItem.previewUrl}" alt="${escapeHtml(tItem.name)}" loading="lazy" />`
+                : `<img src="${tItem.thumbUrl}" alt="${escapeHtml(tItem.name)}" loading="lazy" decoding="async" />`
             }
           </button>
         `,
@@ -3269,19 +3271,35 @@ function renderDrawer() {
     }</button>`;
   }
 
+  const heroSub = conv
+    ? conv.isGroup
+      ? t("groupMembers", { n: conv.primary.participants?.length || 0 })
+      : conv.routes.map(routeShortLabel).join(" · ")
+    : "";
+
   mount.innerHTML = `
     <aside class="media-drawer">
+      ${
+        conv
+          ? `<div class="drawer-hero">
+              <button id="btn-close-drawer" class="icon-btn drawer-close-btn" type="button" title="${escapeHtml(t("close"))}" aria-label="${escapeHtml(t("close"))}">${ICONS.x}</button>
+              ${avatarMarkup(conv, "avatar-drawer")}
+              <div class="drawer-hero-name">${escapeHtml(convDisplayName(conv))}</div>
+              ${heroSub ? `<div class="drawer-hero-sub">${escapeHtml(heroSub)}</div>` : ""}
+            </div>`
+          : `<div class="drawer-header"><button id="btn-close-drawer" class="icon-btn" type="button" title="${escapeHtml(t("close"))}" aria-label="${escapeHtml(t("close"))}">${ICONS.x}</button></div>`
+      }
       <div class="drawer-header">
         <div class="drawer-tabs">
           <button type="button" class="filter-tab ${kind === "media" ? "active" : ""}" data-dkind="media">${escapeHtml(t("tabMedia"))}</button>
           <button type="button" class="filter-tab ${kind === "files" ? "active" : ""}" data-dkind="files">${escapeHtml(t("tabFiles"))}</button>
           <button type="button" class="filter-tab ${kind === "links" ? "active" : ""}" data-dkind="links">${escapeHtml(t("tabLinks"))}</button>
         </div>
-        <button id="btn-close-drawer" class="icon-btn" type="button" title="${escapeHtml(t("close"))}" aria-label="${escapeHtml(t("close"))}">${ICONS.x}</button>
       </div>
       <div class="drawer-content">${contentHtml}</div>
     </aside>
   `;
+  bindAvatarImageFallbacks(mount);
 
   mount.querySelectorAll("[data-dkind]").forEach((btn) => {
     btn.addEventListener("click", () => void loadDrawerMedia(btn.dataset.dkind, false));

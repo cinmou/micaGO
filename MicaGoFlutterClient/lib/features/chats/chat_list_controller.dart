@@ -18,8 +18,13 @@ class ChatListController extends ChangeNotifier {
 
   ChatListController(this.app) {
     app.tokenRejected.addListener(_onAuthChanged);
+    app.pinnedChatsVersion.addListener(_onPinnedChanged);
   }
   bool _disposed = false;
+  void _onPinnedChanged() {
+    if (_disposed) return;
+    unawaited(_reloadFromCache());
+  }
   void _onAuthChanged() {
     if (!app.tokenRejected.value) return;
     _reloadDebounce?.cancel();
@@ -156,10 +161,7 @@ class ChatListController extends ChangeNotifier {
 
   /// C42: pin/unpin every route of a contact so the merged card sorts to the top.
   Future<void> setPinned(Iterable<String> guids, bool pinned) async {
-    for (final guid in guids) {
-      await app.cache.setChatPinned(guid, pinned);
-    }
-    await _reloadFromCache();
+    await app.setChatsPinned(guids, pinned);
   }
 
   void _onWsEvent(WsEvent e) {
@@ -319,6 +321,7 @@ class ChatListController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     app.tokenRejected.removeListener(_onAuthChanged);
+    app.pinnedChatsVersion.removeListener(_onPinnedChanged);
     _reloadDebounce?.cancel();
     _wsSub?.cancel();
     _deltaSub?.cancel();

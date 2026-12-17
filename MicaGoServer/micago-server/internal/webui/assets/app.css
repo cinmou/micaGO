@@ -1622,8 +1622,49 @@ textarea {
   z-index: 7;
 }
 
+.drawer-hero {
+  position: relative;
+  padding: 18px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.drawer-close-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.avatar.avatar-drawer {
+  width: 60px;
+  height: 60px;
+  font-size: 22px;
+}
+
+.drawer-hero-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-hero-sub {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .drawer-header {
-  padding: 10px 12px;
+  padding: 8px 12px 10px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;

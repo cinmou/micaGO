@@ -666,6 +666,23 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Incremented whenever local pin flags change (e.g. from the chat list or
+  /// thread details screen) so open chat lists reload smoothly from SQLite.
+  final ValueNotifier<int> pinnedChatsVersion = ValueNotifier<int>(0);
+
+  Future<void> setChatsPinned(Iterable<String> chatGuids, bool pinned) async {
+    final guids = chatGuids
+        .map((guid) => guid.trim())
+        .where((guid) => guid.isNotEmpty)
+        .toSet();
+    if (guids.isEmpty) return;
+    for (final guid in guids) {
+      await cache.setChatPinned(guid, pinned);
+    }
+    pinnedChatsVersion.value++;
+    notifyListeners();
+  }
+
   /// Called by the app shell on foreground resume (lightweight refresh).
   Future<bool> _checkRetainedConnection() async {
     final client = api;
