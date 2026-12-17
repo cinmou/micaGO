@@ -17,7 +17,8 @@
                  nested contact header uses a lighter translucent overlay to avoid double-stacking. -->
             <StaticResource x:Key="MicaGoChatSurfaceBrush"
                             ResourceKey="LayerFillColorDefaultBrush" />
-            <SolidColorBrush x:Key="MicaGoContactBarBrush" Color="#40FFFFFF" />
+            <SolidColorBrush x:Key="MicaGoContactBarBrush" Color="#4DFFFFFF" />
+            <AcrylicBrush x:Key="MicaGoContactBarAcrylicBrush" TintColor="#FFFFFF" TintOpacity="0.33" TintLuminosityOpacity="0.76" FallbackColor="#F8F8F8" />
             <StaticResource x:Key="MicaGoSecondaryPageBrush" ResourceKey="LayerFillColorDefaultBrush" />
             <SolidColorBrush x:Key="MicaGoPageHeaderBackgroundBrush" Color="#40FFFFFF" />
             <SolidColorBrush x:Key="MicaGoPageHeaderForegroundBrush" Color="#FF000000" />
@@ -45,7 +46,8 @@
             <!-- WinUI 3 Fluent 2 two-layer Mica Base standard: LayerFillColorDefaultBrush (~30% Dark). -->
             <StaticResource x:Key="MicaGoChatSurfaceBrush"
                             ResourceKey="LayerFillColorDefaultBrush" />
-            <SolidColorBrush x:Key="MicaGoContactBarBrush" Color="#263A3A3A" />
+            <SolidColorBrush x:Key="MicaGoContactBarBrush" Color="#264B4B4B" />
+            <AcrylicBrush x:Key="MicaGoContactBarAcrylicBrush" TintColor="#2C2C2C" TintOpacity="0.36" TintLuminosityOpacity="0.70" FallbackColor="#353535" />
             <StaticResource x:Key="MicaGoSecondaryPageBrush" ResourceKey="LayerFillColorDefaultBrush" />
             <SolidColorBrush x:Key="MicaGoPageHeaderBackgroundBrush" Color="#263A3A3A" />
             <SolidColorBrush x:Key="MicaGoPageHeaderForegroundBrush" Color="#FFFFFFFF" />
@@ -69,6 +71,7 @@
             <SolidColorBrush x:Key="MicaGoUnreadBadgeTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
             <SolidColorBrush x:Key="MicaGoChatSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="MicaGoContactBarBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="MicaGoContactBarAcrylicBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="MicaGoSecondaryPageBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="MicaGoPageHeaderBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="MicaGoPageHeaderForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />

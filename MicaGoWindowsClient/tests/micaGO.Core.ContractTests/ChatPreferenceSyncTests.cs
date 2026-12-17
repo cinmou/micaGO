@@ -68,6 +68,15 @@ internal static class ChatPreferenceSyncTests
             await a.SyncAsync();True(!a.Pending&&!server.Rows.ContainsKey("private-route"),"outbox crossed server identity");
             server.ServerId=new('a',32);await a.SyncAsync();True(server.Rows["private-route"].Hidden,"archived outbox lost");
             await cacheA.ClearContentCacheAsync();True(await cacheA.GetSettingAsync("chat.preferences.v1") is not null,"cache clear erased preferences");
+            EventHandler brokenView = (_, _) => throw new InvalidOperationException("View unavailable");
+            a.Changed += brokenView;
+            await a.SetHiddenAsync(["route-a"], false);
+            a.Changed -= brokenView;
+            True(a.ErrorKey is null && !a.Pending && !server.Rows["route-a"].Hidden, "View failure changed restore result");
+            server.Offline = true;
+            await a.SyncAsync();
+            True(a.ErrorKey == "prefsSyncFailed", "API failure incorrectly reported as disconnected");
+            server.Offline = false;
             server.ExtraReplyRow=new ChatPreference("extra-server-row",true,server.Revision+10);
             await a.SetHiddenAsync(["extra-trigger"],true);
             True(a.ErrorKey is null&&a.Hidden.Contains("extra-trigger")&&a.Hidden.Contains("extra-server-row"),"extra response row broke chat preference sync");

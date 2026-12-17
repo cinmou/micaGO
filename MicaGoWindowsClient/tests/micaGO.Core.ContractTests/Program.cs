@@ -615,6 +615,7 @@ static void LocalCachePaginationDetailsAndSearch()
         var details = store.GetThreadDetailCandidatesAsync(["chat-1"], limit: 10).GetAwaiter().GetResult();
         Equal(1, details.Count);
         Equal("m3", details[0].Id);
+        Equal(0, store.GetThreadDetailCandidatesAsync(["chat-1"], limit: 1, offset: 1).GetAwaiter().GetResult().Count);
 
         var hits = store.SearchMessagesLocalAsync("burst", ["chat-1"], limit: 10).GetAwaiter().GetResult();
         Equal(2, hits.Count);

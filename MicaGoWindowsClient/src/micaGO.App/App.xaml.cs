@@ -128,6 +128,7 @@ public partial class App : Application
             {
                 if (MainWindow is MainWindow main) await main.StopRejectedSessionAsync();
                 MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();
+                MicaGo.App.Services.MediaGalleryCache.Clear();
                 await AppServices.Current.Notifications.DismissAllAsync();
                 await AppServices.Current.ClearRejectedContentAsync(rejected: true);
             }

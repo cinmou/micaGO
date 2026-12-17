@@ -6,7 +6,7 @@ using MicaGo.Infrastructure.Storage;
 
 namespace MicaGo.Infrastructure.Connection;
 
-public sealed class ChatPreferenceSync(LocalCacheStore cache, Func<IMicaGoApi?> api)
+public sealed class ChatPreferenceSync(LocalCacheStore cache, Func<IMicaGoApi?> api) : IHiddenPreferences
 {
     private const string Key = "chat.preferences.v1";
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -56,7 +56,14 @@ public sealed class ChatPreferenceSync(LocalCacheStore cache, Func<IMicaGoApi?> 
             _savedState = encoded;
         }
         _publishedError = ErrorKey;
-        if(changed) Changed?.Invoke(this, EventArgs.Empty);
+        if (changed && Changed is { } subscribers)
+        {
+            foreach (EventHandler observer in subscribers.GetInvocationList())
+            {
+                try { observer(this, EventArgs.Empty); }
+                catch (Exception error) { System.Diagnostics.Debug.WriteLine($"[Chat preferences] observer failed: {error.GetType().Name}"); }
+            }
+        }
     }
 
     public async Task SyncAsync(CancellationToken ct = default)
@@ -116,7 +123,7 @@ public sealed class ChatPreferenceSync(LocalCacheStore cache, Func<IMicaGoApi?> 
             ErrorKey = HasConflicts ? "prefsConflict" : null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { ErrorKey = "prefsOffline"; }
+        catch { ErrorKey = "prefsSyncFailed"; }
         await PublishAsync(ct);
     }
 

@@ -381,10 +381,18 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <!-- The header is separate; the floating editor overlays the canvas. -->
-                    <Border Grid.Row="0" MinHeight="64"
-                            Background="{ThemeResource MicaGoContactBarBrush}"
-                            BackgroundSizing="InnerBorderEdge"
+                    <!-- With wallpaper the message canvas scrolls behind the Acrylic header. -->
+                    <Image x:Name="ChatBackgroundImage" Grid.RowSpan="2"
+                           Stretch="UniformToFill" IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Border x:Name="ChatBackgroundScrim" Grid.RowSpan="2"
+                            Background="{ThemeResource MicaGoChatBackgroundScrimBrush}"
+                            IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Border x:Name="ContactBarMicaLayer" IsHitTestVisible="False"
+                            Background="{ThemeResource MicaGoContactBarBrush}" />
+                    <Border x:Name="ContactBarAcrylicLayer" Canvas.ZIndex="1" IsHitTestVisible="False" Visibility="Collapsed"
+                            Background="{ThemeResource MicaGoContactBarAcrylicBrush}" />
+                    <Border x:Name="ContactBar" Grid.Row="0" MinHeight="64" Canvas.ZIndex="2"
+                            Background="Transparent" SizeChanged="ContactBar_SizeChanged"
                             BorderBrush="{ThemeResource NavigationViewContentGridBorderBrush}"
                             BorderThickness="0,0,0,1">
                     <Grid Padding="16,8,10,8" ColumnSpacing="10">
@@ -441,16 +449,7 @@
                     </Grid>
                     </Border>
 
-                    <Grid Grid.Row="1">
-                    <Image x:Name="ChatBackgroundImage"
-                           Stretch="UniformToFill"
-                           IsHitTestVisible="False"
-                           Visibility="Collapsed" />
-                    <!-- W-UI8: Flutter's wash over a custom background keeps text readable. -->
-                    <Border x:Name="ChatBackgroundScrim"
-                            Background="{ThemeResource MicaGoChatBackgroundScrimBrush}"
-                            IsHitTestVisible="False"
-                            Visibility="Collapsed" />
+                    <Grid x:Name="MessageCanvas" Grid.Row="1">
                     <StackPanel x:Name="EmptyState"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
@@ -496,7 +495,8 @@
                             </ItemsPanelTemplate>
                         </ListView.ItemsPanel>
                         <ListView.Header>
-                            <StackPanel HorizontalAlignment="Center" Spacing="6">
+                            <StackPanel>
+                                <Border x:Name="ContactBarSpacer" Height="0" />
                                 <ProgressRing x:Name="OlderMessagesProgress"
                                               Width="20" Height="20" Margin="0,4,0,8"
                                               HorizontalAlignment="Center"

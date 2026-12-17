@@ -331,12 +331,20 @@ public sealed class MicaGoApi : IMicaGoApi
         return new AttachmentUploadResult(GetString(document.RootElement, "filename"));
     }
 
-    public async Task CopyAttachmentAsync(string attachmentId, Stream destination, bool preview = false, bool playable = false, CancellationToken cancellationToken = default)
+    public Task CopyAttachmentAsync(string attachmentId, Stream destination, bool preview = false, bool playable = false, CancellationToken cancellationToken = default)
     {
         var suffix = playable ? "/playable" : preview ? "/preview" : string.Empty;
         var timeout = preview ? PreviewDownloadTimeout : AttachmentDownloadTimeout;
+        return CopyAttachmentCoreAsync($"api/attachments/{Uri.EscapeDataString(attachmentId)}{suffix}", destination, timeout, cancellationToken);
+    }
+
+    public Task CopyAttachmentThumbnailAsync(string attachmentId, Stream destination, CancellationToken cancellationToken = default) =>
+        CopyAttachmentCoreAsync($"api/attachments/{Uri.EscapeDataString(attachmentId)}/preview?thumbnail=1", destination, PreviewDownloadTimeout, cancellationToken);
+
+    private async Task CopyAttachmentCoreAsync(string relativeUrl, Stream destination, TimeSpan timeout, CancellationToken cancellationToken)
+    {
         using var cts = WithTimeout(cancellationToken, timeout);
-        using var response = await Client.GetAsync($"api/attachments/{Uri.EscapeDataString(attachmentId)}{suffix}", HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var response = await Client.GetAsync(relativeUrl, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         if (!response.IsSuccessStatusCode)
         {
             _credential.EnsureAllowed();

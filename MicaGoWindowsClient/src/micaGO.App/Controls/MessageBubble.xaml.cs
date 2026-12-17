@@ -558,15 +558,16 @@ public sealed partial class MessageBubble : UserControl
         try
         {
             var api = AppServices.Current.Connection.Api;
-            var path = AppServices.Current.Media.TryGetPath(attachment.Id, preview: true);
+            var path = AppServices.Current.Media.TryGetThumbnailPath(attachment.Id, includeGrid: false);
             if (path is null)
             {
                 if (api is null)
                 {
                     return;
                 }
-                path = await AppServices.Current.Media.GetAsync(api, attachment.Id, preview: true);
+                path = await AppServices.Current.Media.GetThumbnailAsync(api, attachment.Id, includeGrid: false);
             }
+            MediaGalleryCache.EnsureGridThumbnailInBackground(attachment.Id, path);
             if (_message?.PresentationKey != message.PresentationKey)
             {
                 return;
@@ -602,10 +603,6 @@ public sealed partial class MessageBubble : UserControl
 
     private async Task OpenInViewerAsync(Message message, Attachment attachment)
     {
-        if (AppServices.Current.Connection.Api is null)
-        {
-            return;
-        }
         if (MediaViewerRequested is { } handler)
         {
             handler.Invoke(this, (message, attachment));

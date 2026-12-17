@@ -14,17 +14,23 @@ public sealed class AppServices : IDisposable
         Connection = new ConnectionManager(
             new ConnectionStore(secrets),
             new EndpointSelector());
+#if MICAGO_VISUAL_CHECK
+        var scratch = Directory.CreateTempSubdirectory("micaGO-visual-").FullName;
+        Cache = new LocalCacheStore(Path.Combine(scratch, "cache.db"));
+        Media = new MediaCache(Path.Combine(scratch, "media"));
+#else
         Cache = new LocalCacheStore();
+        Media = new MediaCache();
+        secrets.Delete("google-contacts-refresh-token");
+#endif
         ChatPreferences = new ChatPreferenceSync(Cache, () => Connection.Api);
         MessagePreferences = new MessagePreferenceSync(Cache, () => Connection.Api);
         ReadState = new ReadStateSync(Cache, () => Connection.Api);
         DevicePresence = new DevicePresenceService(Connection, Cache);
-        Media = new MediaCache();
         Connection.ConnectionChanged += (_, _) => Media.AccessAllowed = Connection.IsConnected && !Connection.TokenRejected;
         Localization = new LocalizationService();
         Notifications = new NotificationService();
         Appearance = new AppearanceService(Cache);
-        secrets.Delete("google-contacts-refresh-token");
         VcfContacts = new VcfContactImporter(Cache);
         ServerContacts = new ServerContactsSyncService(Cache, () => Connection.Api);
     }

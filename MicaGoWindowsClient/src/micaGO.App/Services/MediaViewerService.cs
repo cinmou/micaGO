@@ -1,5 +1,6 @@
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -13,12 +14,17 @@ using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using Windows.System;
+using Windows.UI;
 using Windows.UI.Core;
 
 namespace MicaGo.App.Services;
 
 public static class MediaViewerService
 {
+#if MICAGO_VISUAL_CHECK
+    internal static Action<Window, Image, Button>? CheckViewer;
+#endif
+
     private static void EnsureAccess()
     {
         if (AppServices.Current.Connection.TokenRejected || !AppServices.Current.Media.AccessAllowed)
@@ -32,6 +38,22 @@ public static class MediaViewerService
         IReadOnlyList<string>? routeIds = null,
         IReadOnlyList<Attachment>? preloadedMedia = null)
     {
+        try { await ShowCoreAsync(root, message, selected, routeIds, preloadedMedia); }
+        catch
+        {
+            var l = AppServices.Current.Localization;
+            await new ContentDialog
+            {
+                XamlRoot = root,
+                Title = l[AppServices.Current.Connection.TokenRejected ? "pairAgain" : "viewerFailed"],
+                CloseButtonText = l["close"]
+            }.ShowAsync();
+        }
+    }
+
+    private static async Task ShowCoreAsync(XamlRoot root, Message message, Attachment selected,
+        IReadOnlyList<string>? routeIds, IReadOnlyList<Attachment>? preloadedMedia)
+    {
         EnsureAccess();
         List<Attachment> media;
         if (preloadedMedia is { Count: > 0 })
@@ -44,7 +66,9 @@ public static class MediaViewerService
         else
         {
             var routes = routeIds is { Count: > 0 } ? routeIds : [message.ChatId];
-            var messages = await AppServices.Current.Cache.GetThreadDetailCandidatesAsync(routes, 400);
+            IReadOnlyList<Message> messages;
+            try { messages = await AppServices.Current.Cache.GetThreadDetailCandidatesAsync(routes, 400); }
+            catch { messages = []; } // Navigation is optional for the selected attachment.
             EnsureAccess();
             media = messages
                 .OrderBy(row => row.DateCreated)
@@ -63,13 +87,28 @@ public static class MediaViewerService
         var l = AppServices.Current.Localization;
         var outer = new Grid();
         if (root.Content is FrameworkElement ownerContent)
-            outer.RequestedTheme = ownerContent.ActualTheme;
+            outer.RequestedTheme = ownerContent.RequestedTheme;
         l.ApplyTypography(outer);
+        var customTitleBar = AppWindowTitleBar.IsCustomizationSupported();
+        outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(customTitleBar ? 32 : 0) });
         outer.RowDefinitions.Add(new RowDefinition());
         outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var titleLabel = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(16, 0, 148, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var appTitleBar = new Grid { Background = null };
+        appTitleBar.Children.Add(titleLabel);
+        if (customTitleBar) outer.Children.Add(appTitleBar);
+
         var canvas = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         var viewerSurface = new Grid();
         canvas.Children.Add(viewerSurface);
+        Grid.SetRow(canvas, 1);
         outer.Children.Add(canvas);
 
         Button IconButton(Symbol symbol, string label)
@@ -108,7 +147,7 @@ public static class MediaViewerService
         Grid.SetColumn(statusBadge, 1);
         footer.Children.Add(position);
         footer.Children.Add(statusBadge);
-        Grid.SetRow(footer, 1);
+        Grid.SetRow(footer, 2);
         outer.Children.Add(footer);
 
         var zoomTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -154,11 +193,66 @@ public static class MediaViewerService
         };
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "micaGO.ico");
         if (File.Exists(iconPath)) window.AppWindow.SetIcon(iconPath);
+        if (customTitleBar)
+        {
+            window.ExtendsContentIntoTitleBar = true;
+            window.SetTitleBar(appTitleBar);
+            window.AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
+        }
+
+        void ApplyTitleBarColors()
+        {
+            if (!customTitleBar) return;
+            var dark = outer.ActualTheme == ElementTheme.Dark;
+            var foreground = dark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0, 0, 0);
+            var bar = window.AppWindow.TitleBar;
+            bar.ButtonForegroundColor = foreground;
+            bar.ButtonInactiveForegroundColor = Color.FromArgb(0x88, foreground.R, foreground.G, foreground.B);
+            var transparent = Color.FromArgb(0, 0, 0, 0);
+            bar.ButtonBackgroundColor = transparent;
+            bar.ButtonInactiveBackgroundColor = transparent;
+            bar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(0x19, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x19, 0, 0, 0);
+            bar.ButtonPressedBackgroundColor = dark ? Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x33, 0, 0, 0);
+        }
+
+        outer.Loaded += (_, _) => ApplyTitleBarColors();
+        outer.ActualThemeChanged += (_, _) => ApplyTitleBarColors();
+        window.Activated += (_, args) =>
+        {
+            titleLabel.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.6 : 1.0;
+        };
+
         var closedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         MediaPlayer? activePlayer = null;
         var closed = false;
         var renderEpoch = 0;
+        CancellationTokenSource? renderCts = null;
+        CancellationTokenSource? preloadCts = null;
+
+        const int viewerCacheLimit = 6;
+        var viewerCache = new Dictionary<string, BitmapImage>(StringComparer.OrdinalIgnoreCase);
+        var viewerLru = new LinkedList<string>();
+
+        BitmapImage? TryGetViewerBitmap(string id)
+        {
+            if (!viewerCache.TryGetValue(id, out var cached)) return null;
+            viewerLru.Remove(id);
+            viewerLru.AddLast(id);
+            return cached;
+        }
+
+        void PutViewerBitmap(string id, BitmapImage bitmap)
+        {
+            viewerCache[id] = bitmap;
+            viewerLru.Remove(id);
+            viewerLru.AddLast(id);
+            while (viewerCache.Count > viewerCacheLimit && viewerLru.First is { } oldest)
+            {
+                viewerLru.RemoveFirst();
+                viewerCache.Remove(oldest.Value);
+            }
+        }
 
         void Reject(object? sender, EventArgs args) => viewerSurface.DispatcherQueue.TryEnqueue(() =>
         {
@@ -209,57 +303,248 @@ public static class MediaViewerService
             catch { }
         };
 
-        async Task RenderAsync()
+        var retry = new Button { Content = l["retry"], Visibility = Visibility.Collapsed };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(retry, 3);
+        footer.Children.Add(retry);
+        var progress = new ProgressRing { Width = 36, Height = 36, IsActive = false };
+        canvas.Children.Add(progress);
+        retry.Click += async (_, _) => await RenderAsync();
+
+        void ReportFailure(int epoch, bool preview = false)
+        {
+            if (closed || epoch != renderEpoch) return;
+            statusBadge.Text = l[preview ? "viewerPreview" : "viewerFailed"];
+            statusBadge.Visibility = Visibility.Visible;
+            retry.Visibility = Visibility.Visible;
+        }
+
+        async Task<StorageFile> OpenAttachmentFileAsync(Attachment target, bool preview = false, bool playable = false, CancellationToken ct = default)
         {
             EnsureAccess();
-            var epoch = ++renderEpoch;
-            activePlayer?.Dispose(); activePlayer = null;
-            viewerSurface.Children.Clear();
-            image.Source = null;
-            zoomTools.Visibility = Visibility.Collapsed;
-            statusBadge.Visibility = Visibility.Collapsed;
-            var current = media[index];
-            copyButton.Visibility = current.IsImage ? Visibility.Visible : Visibility.Collapsed;
-            window.Title = current.FileName;
-            position.Text = media.Count > 1 ? $"{index + 1} / {media.Count}" : string.Empty;
-            var api = AppServices.Current.Connection.Api!;
-            var path = AppServices.Current.Media.TryGetPath(current.Id)
-                ?? await AppServices.Current.Media.GetAsync(api, current.Id);
-            var file = await StorageFile.GetFileFromPathAsync(path);
-            EnsureAccess();
-            if (closed || epoch != renderEpoch) return;
-            if (current.IsImage)
+            var cache = AppServices.Current.Media;
+            var path = cache.TryGetPath(target.Id, preview, playable, allowOriginalFallback: false);
+            if (path == null)
             {
-                using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read);
-                var bitmap = new BitmapImage(); await bitmap.SetSourceAsync(stream);
-                EnsureAccess(); if (closed || epoch != renderEpoch) return;
-                image.Source = bitmap;
-                viewerSurface.Children.Add(scroll);
-                zoomTools.Visibility = Visibility.Visible;
-                scroll.ZoomTo(1, null, instant);
+                var api = AppServices.Current.Connection.Api;
+                if (api == null) throw new IOException();
+                path = await cache.GetAsync(api, target.Id, preview, playable, ct, allowOriginalFallback: false);
             }
-            else
+            return await StorageFile.GetFileFromPathAsync(path);
+        }
+
+        async Task<BitmapImage> DecodeImageAsync(Attachment target, bool preview, CancellationToken ct)
+        {
+            var file = await OpenAttachmentFileAsync(target, preview, playable: false, ct);
+            ct.ThrowIfCancellationRequested();
+            using var stream = await file.OpenAsync(FileAccessMode.Read);
+            ct.ThrowIfCancellationRequested();
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            ct.ThrowIfCancellationRequested();
+            if (bitmap.PixelWidth == 0) throw new InvalidDataException();
+            return bitmap;
+        }
+
+        void StartAdjacentPreload(int currentIndex, int epoch)
+        {
+            if (closed || media.Count <= 1) return;
+            preloadCts?.Cancel();
+            preloadCts?.Dispose();
+            preloadCts = new CancellationTokenSource();
+            var ct = preloadCts.Token;
+            var offsets = media.Count == 2 ? new[] { 1 } : new[] { 1, -1 };
+            _ = Task.Run(async () =>
             {
-                var player = new MediaPlayer { Source = MediaSource.CreateFromStorageFile(file), AutoPlay = true };
-                activePlayer = player;
-                var element = new MediaPlayerElement { AreTransportControlsEnabled = true };
-                element.SetMediaPlayer(player); viewerSurface.Children.Add(element);
-                if (current.IsVideo) player.MediaFailed += async (_, _) =>
+                try
                 {
-                    try
+                    await Task.Delay(120, ct).ConfigureAwait(false);
+                    foreach (var offset in offsets)
                     {
-                        EnsureAccess();
-                        var playable = AppServices.Current.Media.TryGetPath(current.Id, playable: true)
-                            ?? await AppServices.Current.Media.GetAsync(api, current.Id, playable: true);
-                        var playableFile = await StorageFile.GetFileFromPathAsync(playable);
+                        if (ct.IsCancellationRequested || closed || epoch != renderEpoch) return;
+                        var neighbor = media[(currentIndex + offset + media.Count) % media.Count];
+                        if (!neighbor.IsImage) continue;
+                        var alreadyCached = false;
+                        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         viewerSurface.DispatcherQueue.TryEnqueue(() =>
                         {
-                            if (closed || epoch != renderEpoch || !AppServices.Current.Media.AccessAllowed) return;
-                            player.Source = MediaSource.CreateFromStorageFile(playableFile);
+                            alreadyCached = viewerCache.ContainsKey(neighbor.Id);
+                            tcs.TrySetResult();
                         });
+                        await tcs.Task.ConfigureAwait(false);
+                        if (alreadyCached || ct.IsCancellationRequested || closed || epoch != renderEpoch) continue;
+
+                        var cache = AppServices.Current.Media;
+                        if (!cache.AccessAllowed) return;
+                        var path = cache.TryGetPath(neighbor.Id, preview: false, playable: false, allowOriginalFallback: false);
+                        if (path == null)
+                        {
+                            var api = AppServices.Current.Connection.Api;
+                            if (api == null) continue;
+                            try
+                            {
+                                path = await cache.GetAsync(api, neighbor.Id, preview: false, playable: false, ct, allowOriginalFallback: false).ConfigureAwait(false);
+                            }
+                            catch { continue; }
+                        }
+                        if (ct.IsCancellationRequested || closed || epoch != renderEpoch) return;
+
+                        var decodeDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        viewerSurface.DispatcherQueue.TryEnqueue(async () =>
+                        {
+                            try
+                            {
+                                if (!closed && epoch == renderEpoch && !ct.IsCancellationRequested && !viewerCache.ContainsKey(neighbor.Id))
+                                {
+                                    var bmp = await DecodeImageAsync(neighbor, preview: false, ct);
+                                    if (!closed && !ct.IsCancellationRequested)
+                                        PutViewerBitmap(neighbor.Id, bmp);
+                                }
+                            }
+                            catch { }
+                            finally { decodeDone.TrySetResult(); }
+                        });
+                        await decodeDone.Task.ConfigureAwait(false);
                     }
-                    catch { }
-                };
+                }
+                catch { }
+            }, ct);
+        }
+
+        async Task RenderAsync()
+        {
+            if (closed) return;
+            var epoch = ++renderEpoch;
+            renderCts?.Cancel();
+            renderCts?.Dispose();
+            renderCts = new CancellationTokenSource();
+            var ct = renderCts.Token;
+            preloadCts?.Cancel();
+            try
+            {
+                EnsureAccess();
+                activePlayer?.Dispose();
+                activePlayer = null;
+                viewerSurface.Children.Clear();
+                image.Source = null;
+                zoomTools.Visibility = statusBadge.Visibility = retry.Visibility = Visibility.Collapsed;
+                progress.IsActive = true;
+                var current = media[index];
+                copyButton.Visibility = current.IsImage ? Visibility.Visible : Visibility.Collapsed;
+                window.Title = current.FileName;
+                titleLabel.Text = current.FileName;
+                position.Text = media.Count > 1 ? $"{index + 1} / {media.Count}" : string.Empty;
+
+                if (current.IsImage)
+                {
+                    if (TryGetViewerBitmap(current.Id) is { } cachedFull)
+                    {
+                        image.Source = cachedFull;
+                        viewerSurface.Children.Add(scroll);
+                        zoomTools.Visibility = Visibility.Visible;
+                        if (scroll.ZoomFactor != 1) scroll.ZoomTo(1, null, instant);
+                        StartAdjacentPreload(index, epoch);
+                        return;
+                    }
+
+                    // Progressive preview: display an already-decoded memory thumbnail
+                    // immediately (or fast disk thumbnail when original must download).
+                    var hasOriginalOnDisk = AppServices.Current.Media.TryGetPath(current.Id, preview: false, playable: false, allowOriginalFallback: false) is not null;
+                    BitmapImage? placeholder = MediaGalleryCache.TryGetGridBitmap(current.Id);
+                    if (placeholder is null && !hasOriginalOnDisk
+                        && AppServices.Current.Media.TryGetThumbnailPath(current.Id, includeGrid: true) is { } thumbPath)
+                    {
+                        try
+                        {
+                            var thumbFile = await StorageFile.GetFileFromPathAsync(thumbPath);
+                            using var thumbStream = await thumbFile.OpenAsync(FileAccessMode.Read);
+                            var thumbBmp = new BitmapImage { DecodePixelWidth = 600 };
+                            await thumbBmp.SetSourceAsync(thumbStream);
+                            if (thumbBmp.PixelWidth > 0) placeholder = thumbBmp;
+                        }
+                        catch { }
+                    }
+                    if (closed || epoch != renderEpoch || ct.IsCancellationRequested) return;
+                    if (placeholder is not null)
+                    {
+                        image.Source = placeholder;
+                        viewerSurface.Children.Add(scroll);
+                        zoomTools.Visibility = Visibility.Visible;
+                        if (scroll.ZoomFactor != 1) scroll.ZoomTo(1, null, instant);
+                    }
+
+                    BitmapImage bitmap;
+                    var usedPreviewFallback = false;
+                    try
+                    {
+                        bitmap = await DecodeImageAsync(current, preview: false, ct);
+                    }
+                    catch when (!closed && epoch == renderEpoch && !ct.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            bitmap = await DecodeImageAsync(current, preview: true, ct);
+                            usedPreviewFallback = true;
+                        }
+                        catch
+                        {
+                            image.Source = null;
+                            viewerSurface.Children.Clear();
+                            zoomTools.Visibility = Visibility.Collapsed;
+                            throw;
+                        }
+                    }
+                    EnsureAccess();
+                    if (closed || epoch != renderEpoch || ct.IsCancellationRequested) return;
+                    if (!usedPreviewFallback)
+                    {
+                        PutViewerBitmap(current.Id, bitmap);
+                    }
+                    else
+                    {
+                        ReportFailure(epoch, preview: true);
+                    }
+                    image.Source = bitmap;
+                    if (!viewerSurface.Children.Contains(scroll))
+                        viewerSurface.Children.Add(scroll);
+                    zoomTools.Visibility = Visibility.Visible;
+                    if (scroll.ZoomFactor != 1) scroll.ZoomTo(1, null, instant);
+                    StartAdjacentPreload(index, epoch);
+                }
+                else
+                {
+                    var file = await OpenAttachmentFileAsync(current, preview: false, playable: false, ct);
+                    EnsureAccess();
+                    if (closed || epoch != renderEpoch || ct.IsCancellationRequested) return;
+                    var player = new MediaPlayer { AutoPlay = true };
+                    activePlayer = player;
+                    var element = new MediaPlayerElement { AreTransportControlsEnabled = true };
+                    element.SetMediaPlayer(player);
+                    viewerSurface.Children.Add(element);
+                    var triedPlayable = false;
+                    var queue = viewerSurface.DispatcherQueue;
+                    player.MediaFailed += (_, _) => queue.TryEnqueue(async () =>
+                    {
+                        if (closed || epoch != renderEpoch) return;
+                        if (!current.IsVideo || triedPlayable) { ReportFailure(epoch); return; }
+                        triedPlayable = true;
+                        try
+                        {
+                            var playableFile = await OpenAttachmentFileAsync(current, preview: false, playable: true, ct);
+                            EnsureAccess();
+                            if (!closed && epoch == renderEpoch)
+                                player.Source = MediaSource.CreateFromStorageFile(playableFile);
+                        }
+                        catch { ReportFailure(epoch); }
+                    });
+                    player.Source = MediaSource.CreateFromStorageFile(file);
+                }
+            }
+            catch (OperationCanceledException) when (closed || epoch != renderEpoch || ct.IsCancellationRequested) { }
+            catch { ReportFailure(epoch); }
+            finally
+            {
+                if (!closed && epoch == renderEpoch) progress.IsActive = false;
             }
         }
 
@@ -323,6 +608,14 @@ public static class MediaViewerService
         {
             closed = true;
             renderEpoch++;
+            renderCts?.Cancel();
+            renderCts?.Dispose();
+            renderCts = null;
+            preloadCts?.Cancel();
+            preloadCts?.Dispose();
+            preloadCts = null;
+            viewerCache.Clear();
+            viewerLru.Clear();
             AppServices.Current.Connection.CredentialRejected -= Reject;
             activePlayer?.Dispose();
             viewerSurface.Children.Clear();
@@ -330,9 +623,12 @@ public static class MediaViewerService
         };
         try
         {
-            var render = RenderAsync();
             window.Activate();
-            await render;
+            ApplyTitleBarColors();
+            await RenderAsync();
+#if MICAGO_VISUAL_CHECK
+            CheckViewer?.Invoke(window, image, retry);
+#endif
             await closedSignal.Task;
         }
         catch
