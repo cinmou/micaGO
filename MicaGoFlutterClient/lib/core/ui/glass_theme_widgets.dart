@@ -24,7 +24,7 @@ bool maybeIsGlassTheme(BuildContext context, {bool listen = false}) {
   }
 }
 
-/// Safe read of the user's liquid glass opacity (`0.0`–`0.90`).
+/// Safe read of the user's liquid glass background opacity (`0.0`–`1.0`).
 double maybeGlassOpacity(BuildContext context, {bool listen = false}) {
   try {
     return Provider.of<ThemeController>(
@@ -80,13 +80,13 @@ GlassThemeData buildMicaGlassThemeData({
   required double opacity,
   required GlassQuality quality,
 }) {
-  final o = opacity.clamp(0.0, 0.90);
-  final t = (o / 0.90).clamp(0.0, 1.0);
+  final o = opacity.clamp(0.0, 1.0);
+  final t = o;
   const topLightAngle = math.pi / 2;
 
   if (quality == GlassQuality.minimal) {
-    final lightAlpha = (0.06 + o * 0.80).clamp(0.06, 0.86);
-    final darkAlpha = (0.06 + o * 0.76).clamp(0.06, 0.82);
+    final lightAlpha = (0.06 + o * 0.94).clamp(0.06, 1.0);
+    final darkAlpha = (0.06 + o * 0.94).clamp(0.06, 1.0);
     final blurSigma = 8.0 + o * 14.0;
     return GlassThemeData(
       style: GlassStyle.ios27,
@@ -121,8 +121,8 @@ GlassThemeData buildMicaGlassThemeData({
   }
 
   if (quality == GlassQuality.standard) {
-    final lightAlpha = (o * 0.74).clamp(0.0, 0.74);
-    final darkAlpha = (o * 0.66).clamp(0.0, 0.66);
+    final lightAlpha = o;
+    final darkAlpha = o;
     final blurSigma = 0.6 + o * 7.0;
     return GlassThemeData(
       style: GlassStyle.ios27,
@@ -194,8 +194,8 @@ GlassThemeData buildMicaGlassThemeData({
   // blur (`frost: 0`, `frostWeight: 1.0`) instead of 1px interleaved FrostRows
   // + weighted dstIn blending so light-mode tinted buttons never shimmer/flicker
   // during scroll, stretch, or scroll-under app bar transitions.
-  final lightAlpha = (o * 0.72).clamp(0.0, 0.72);
-  final darkAlpha = (o * 0.56).clamp(0.0, 0.56);
+  final lightAlpha = o;
+  final darkAlpha = o;
   final blurSigma = 0.6 + t * 8.4;
   final thickness = 38.0 - t * 6.0;
   final refractiveIndex = 1.28 - t * 0.04;
@@ -291,12 +291,12 @@ BoxDecoration liquidGlassPageDecoration(BuildContext context) =>
 
 Color liquidGlassSurfaceColor(BuildContext context, {double? alpha}) {
   final dark = Theme.of(context).brightness == Brightness.dark;
-  final opacity = maybeGlassOpacity(context, listen: true);
+  final opacity = maybeGlassOpacity(context, listen: true).clamp(0.0, 1.0);
   final effectiveAlpha =
       alpha ??
       (dark
-          ? (0.06 + opacity * 0.72).clamp(0.05, 0.80)
-          : (0.08 + opacity * 0.78).clamp(0.06, 0.86));
+          ? (0.06 + opacity * 0.94).clamp(0.06, 1.0)
+          : (0.08 + opacity * 0.92).clamp(0.08, 1.0));
   return (dark ? const Color(0xFF1C1C1E) : const Color(0xFFF8F8F8)).withValues(
     alpha: effectiveAlpha,
   );
@@ -493,13 +493,13 @@ LiquidGlassSettings _micaGlassButtonSettings(
   Color? glassColor,
 }) {
   final dark = Theme.of(context).brightness == Brightness.dark;
-  final o = maybeGlassOpacity(context, listen: true).clamp(0.0, 0.90);
-  final t = (o / 0.90).clamp(0.0, 1.0);
+  final o = maybeGlassOpacity(context, listen: true).clamp(0.0, 1.0);
+  final t = o;
   return LiquidGlassSettings(
     glassColor:
         glassColor ??
         (dark ? const Color(0xFF1C1C1E) : const Color(0xFFF8F8F8)).withValues(
-          alpha: (o * (dark ? 0.56 : 0.72)).clamp(0.0, 0.72),
+          alpha: o,
         ),
     backerColor: backerColor,
     platformViewFallbackColor: dark
@@ -531,18 +531,16 @@ LiquidGlassSettings _micaGlassButtonSettings(
 }
 
 Color? _neutralGlassButtonBacker(bool dark, double opacity) {
-  final o = opacity.clamp(0.0, 0.90);
+  final o = opacity.clamp(0.0, 1.0);
   if (o <= 0.01) return null;
-  return (dark ? const Color(0xFF2C2C2E) : Colors.white).withValues(
-    alpha: (o * (dark ? 0.56 : 0.74)).clamp(0.0, 0.74),
-  );
+  return (dark ? const Color(0xFF2C2C2E) : Colors.white).withValues(alpha: o);
 }
 
 Color? _neutralGlassButtonTint(bool dark, double opacity) {
-  final o = opacity.clamp(0.0, 0.90);
+  final o = opacity.clamp(0.0, 1.0);
   if (o <= 0.01) return null;
   return (dark ? const Color(0xFF2C2C2E) : Colors.white).withValues(
-    alpha: (o * (dark ? 0.20 : 0.26)).clamp(0.0, 0.26),
+    alpha: (o * (dark ? 0.24 : 0.30)).clamp(0.0, 0.30),
   );
 }
 
@@ -552,10 +550,10 @@ Color _tintedGlassButtonColor(
   required bool prominent,
 }) {
   if (base.a < 1.0) return base;
-  final o = opacity.clamp(0.0, 0.90);
+  final o = opacity.clamp(0.0, 1.0);
   final alpha = prominent
-      ? (0.34 + o * 0.62).clamp(0.34, 0.92)
-      : (0.38 + o * 0.58).clamp(0.38, 0.92);
+      ? (0.34 + o * 0.66).clamp(0.34, 1.0)
+      : (0.38 + o * 0.62).clamp(0.38, 1.0);
   return base.withValues(alpha: alpha);
 }
 
@@ -964,7 +962,8 @@ class MicaGlassButton extends StatelessWidget {
           ? (dark ? const Color(0xFF3A1C1C) : const Color(0xFFFFE5E3))
                 .withValues(alpha: dark ? 0.62 : 0.82)
           : (dark ? const Color(0xFF2C2C2E) : Colors.white).withValues(
-              alpha: ((dark ? 0.46 : 0.76) + opacity * 0.14).clamp(0.46, 0.90),
+              alpha: ((dark ? 0.46 : 0.76) + opacity * (dark ? 0.54 : 0.24))
+                  .clamp(0.46, 1.0),
             );
       final tint = prominent
           ? (destructive ? scheme.error : scheme.primary)
@@ -1063,7 +1062,8 @@ class MicaGlassQuickTile extends StatelessWidget {
       final tileBacker = active
           ? null
           : (dark ? const Color(0xFF2C2C2E) : Colors.white).withValues(
-              alpha: ((dark ? 0.48 : 0.78) + opacity * 0.14).clamp(0.48, 0.92),
+              alpha: ((dark ? 0.48 : 0.78) + opacity * (dark ? 0.52 : 0.22))
+                  .clamp(0.48, 1.0),
             );
       final tileTint = active
           ? scheme.primary

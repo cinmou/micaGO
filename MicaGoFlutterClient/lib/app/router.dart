@@ -45,8 +45,9 @@ GoRouter createRouter(AppController app, {bool settingsOnly = false}) {
     },
     routes: [
       ShellRoute(
-        builder: (context, state, child) =>
-            settingsOnly ? child : ConnectionNoticeHost(child: child),
+        builder: (context, state, child) => _ShellNavigationBackBridge(
+          child: settingsOnly ? child : ConnectionNoticeHost(child: child),
+        ),
         routes: [
           if (settingsOnly)
             GoRoute(
@@ -70,4 +71,39 @@ GoRouter createRouter(AppController app, {bool settingsOnly = false}) {
       ),
     ],
   );
+}
+
+/// Mirrors nested [ShellRoute] navigator pop capability onto the shell's root
+/// route so popping a root-navigator modal (e.g. [showAppDialog]) does not
+/// dispatch `NavigationNotification(canHandlePop: false)` and tell Android's
+/// predictive back gesture to exit the app while sub-pages remain open.
+class _ShellNavigationBackBridge extends StatefulWidget {
+  final Widget child;
+
+  const _ShellNavigationBackBridge({required this.child});
+
+  @override
+  State<_ShellNavigationBackBridge> createState() =>
+      _ShellNavigationBackBridgeState();
+}
+
+class _ShellNavigationBackBridgeState
+    extends State<_ShellNavigationBackBridge> {
+  bool _shellCanHandlePop = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_shellCanHandlePop,
+      child: NotificationListener<NavigationNotification>(
+        onNotification: (notification) {
+          if (notification.canHandlePop != _shellCanHandlePop) {
+            setState(() => _shellCanHandlePop = notification.canHandlePop);
+          }
+          return false;
+        },
+        child: widget.child,
+      ),
+    );
+  }
 }

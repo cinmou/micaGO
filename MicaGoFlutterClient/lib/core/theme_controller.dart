@@ -177,7 +177,7 @@ class ThemeController extends ChangeNotifier {
       await store.readValue(_kLiquidGlassOpacity) ?? '',
     );
     if (rawGlassOpacity != null && rawGlassOpacity.isFinite) {
-      liquidGlassOpacity = rawGlassOpacity.clamp(0.0, 0.90);
+      liquidGlassOpacity = rawGlassOpacity.clamp(0.0, 1.0);
     }
     liquidGlassQuality = _parseGlassQuality(
       await store.readValue(_kLiquidGlassQuality),
@@ -243,7 +243,7 @@ class ThemeController extends ChangeNotifier {
 
   Future<void> setLiquidGlassOpacity(double value, {bool save = true}) async {
     if (!value.isFinite) return;
-    liquidGlassOpacity = value.clamp(0.0, 0.90);
+    liquidGlassOpacity = value.clamp(0.0, 1.0);
     notifyListeners();
     if (!save) return;
     await store.writeValue(

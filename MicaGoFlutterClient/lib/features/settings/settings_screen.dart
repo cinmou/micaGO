@@ -2752,7 +2752,7 @@ class _AppearanceGroups extends StatelessWidget {
                 strings.t('settings.interfaceStyle'),
                 segments(theme.themeStyle, {
                   AppThemeStyle.md3: strings.t('settings.themeMd3'),
-                  AppThemeStyle.liquidGlass: strings.t('settings.liquidGlass'),
+                  AppThemeStyle.liquidGlass: strings.t('settings.themeIos'),
                   AppThemeStyle.miuix: strings.t('settings.themeMiuix'),
                 }, theme.setThemeStyle),
               ),
@@ -2809,11 +2809,8 @@ class _AppearanceGroups extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  GlassSlider(
+                  _GlassBackgroundOpacitySlider(
                     value: theme.liquidGlassOpacity,
-                    min: 0.0,
-                    max: 0.90,
-                    useOwnLayer: true,
                     quality: theme.liquidGlassQuality,
                     activeColor: scheme.primary,
                     onChanged: (value) =>
@@ -3023,6 +3020,160 @@ class _AppearanceGroups extends StatelessWidget {
 /// importing the app theme here.
 class MicaGoThemeSeed {
   static const Color value = Color(0xFF007AFF);
+}
+
+class _GlassBackgroundOpacitySlider extends StatefulWidget {
+  final double value;
+  final GlassQuality quality;
+  final Color activeColor;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  const _GlassBackgroundOpacitySlider({
+    required this.value,
+    required this.quality,
+    required this.activeColor,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  @override
+  State<_GlassBackgroundOpacitySlider> createState() =>
+      _GlassBackgroundOpacitySliderState();
+}
+
+class _GlassBackgroundOpacitySliderState
+    extends State<_GlassBackgroundOpacitySlider> {
+  static const double _midNode = 0.50;
+  static const double _snapThreshold = 0.025;
+  bool _wasAtMidNode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wasAtMidNode = (widget.value - _midNode).abs() < 0.005;
+  }
+
+  @override
+  void didUpdateWidget(covariant _GlassBackgroundOpacitySlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _wasAtMidNode = (widget.value - _midNode).abs() < 0.005;
+  }
+
+  double _snapValue(double raw, {bool haptic = false}) {
+    final clamped = raw.clamp(0.0, 1.0);
+    if ((clamped - _midNode).abs() <= _snapThreshold) {
+      if (haptic && !_wasAtMidNode) {
+        unawaited(HapticFeedback.selectionClick());
+      }
+      _wasAtMidNode = true;
+      return _midNode;
+    }
+    _wasAtMidNode = false;
+    return clamped;
+  }
+
+  void _jumpTo(double target) {
+    unawaited(HapticFeedback.selectionClick());
+    _wasAtMidNode = (target - _midNode).abs() < 0.005;
+    widget.onChanged(target);
+    widget.onChangeEnd(target);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final clamped = widget.value.clamp(0.0, 1.0);
+    final pct = (clamped * 100).round();
+    final tickColor = clamped >= _midNode
+        ? widget.activeColor.withValues(alpha: 0.72)
+        : scheme.onSurfaceVariant.withValues(alpha: 0.35);
+
+    Widget stopLabel(String label, double target, {Key? key}) {
+      final selected = pct == (target * 100).round();
+      return InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => _jumpTo(target),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: selected ? widget.activeColor : scheme.onSurfaceVariant,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            IgnorePointer(
+              child: Container(
+                key: const ValueKey('glass-opacity-mid-node'),
+                width: 3,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: tickColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            GlassSlider(
+              value: clamped,
+              min: 0.0,
+              max: 1.0,
+              useOwnLayer: true,
+              quality: widget.quality,
+              activeColor: widget.activeColor,
+              onChanged: (value) =>
+                  widget.onChanged(_snapValue(value, haptic: true)),
+              onChangeEnd: (value) => widget.onChangeEnd(_snapValue(value)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        SizedBox(
+          height: 22,
+          child: Stack(
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: stopLabel(
+                  '0%',
+                  0.0,
+                  key: const ValueKey('glass-opacity-stop-0'),
+                ),
+              ),
+              Align(
+                alignment: Alignment.center,
+                child: stopLabel(
+                  '50%',
+                  0.50,
+                  key: const ValueKey('glass-opacity-stop-50'),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: stopLabel(
+                  '100%',
+                  1.0,
+                  key: const ValueKey('glass-opacity-stop-100'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _AboutBody extends StatefulWidget {

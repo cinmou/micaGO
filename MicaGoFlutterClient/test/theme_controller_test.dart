@@ -223,4 +223,33 @@ void main() {
     expect(inkWashGlass.primary, const Color(0xFFFFFFFF));
     expect(inkWashGlass.onPrimary, const Color(0xFF111111));
   });
+
+  test('liquidGlassOpacity spans 0% to 100% and persists full range', () async {
+    final store = _MemoryStore();
+    final theme = ThemeController(store: store);
+    addTearDown(theme.dispose);
+
+    await theme.setLiquidGlassOpacity(1.0);
+    expect(theme.liquidGlassOpacity, 1.0);
+
+    await theme.setLiquidGlassOpacity(1.5, save: false);
+    expect(theme.liquidGlassOpacity, 1.0);
+
+    await theme.setLiquidGlassOpacity(-0.2, save: false);
+    expect(theme.liquidGlassOpacity, 0.0);
+
+    await theme.setLiquidGlassOpacity(0.5);
+    expect(theme.liquidGlassOpacity, 0.5);
+
+    final restored = ThemeController(store: store);
+    addTearDown(restored.dispose);
+    await restored.bootstrap();
+    expect(restored.liquidGlassOpacity, 0.5);
+
+    await theme.setLiquidGlassOpacity(1.0);
+    final restoredFull = ThemeController(store: store);
+    addTearDown(restoredFull.dispose);
+    await restoredFull.bootstrap();
+    expect(restoredFull.liquidGlassOpacity, 1.0);
+  });
 }

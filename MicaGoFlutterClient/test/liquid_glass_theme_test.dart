@@ -169,21 +169,35 @@ void main() {
       await tester.tap(find.text('Appearance'));
       await tester.pumpAndSettle();
 
-      final toggle = find.text('Liquid glass');
+      final toggle = find.text('iOS');
       expect(toggle, findsOneWidget);
       expect(find.widgetWithText(ChoiceChip, 'Glass'), findsNothing);
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(theme.useLiquidGlass, isTrue);
-      expect(find.byType(GlassSlider), findsOneWidget);
+      final slider = tester.widget<GlassSlider>(find.byType(GlassSlider));
+      expect(slider.min, 0.0);
+      expect(slider.max, 1.0);
+      expect(find.text('Background opacity'), findsOneWidget);
+      expect(find.text('Liquid glass'), findsOneWidget);
+      expect(find.byKey(const ValueKey('glass-opacity-mid-node')), findsOneWidget);
+      expect(find.byKey(const ValueKey('glass-opacity-stop-50')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('glass-opacity-stop-50')));
+      await tester.pumpAndSettle();
+      expect(theme.liquidGlassOpacity, 0.50);
+
+      await tester.tap(find.byKey(const ValueKey('glass-opacity-stop-100')));
+      await tester.pumpAndSettle();
+      expect(theme.liquidGlassOpacity, 1.0);
 
       // Color section is hidden under Liquid Glass and uses Apple default blue.
       expect(find.widgetWithText(ChoiceChip, 'Bicao'), findsNothing);
       final ctx = tester.element(find.byType(GlassSlider));
       expect(Theme.of(ctx).colorScheme.primary, const Color(0xFF007AFF));
 
-      // Glass material switcher updates quality between Liquid / Balanced / Frosted.
+      // Glass material switcher updates quality between Liquid glass / Balanced / Frosted.
       expect(theme.liquidGlassQuality, GlassQuality.premium);
       await tester.tap(find.text('Frosted'));
       await tester.pumpAndSettle();
@@ -356,8 +370,8 @@ void main() {
       expect(find.byType(SegmentedButton<ThemeMode>), findsOneWidget);
       expect(find.byType(GlassSegmentedControl), findsNothing);
 
-      // Enable Liquid Glass via the 3-way theme segmented control.
-      await tester.tap(find.text('Liquid glass'));
+      // Enable iOS Liquid Glass via the 3-way theme segmented control.
+      await tester.tap(find.text('iOS'));
       await tester.pumpAndSettle();
       expect(find.byType(GlassAppBar), findsOneWidget);
       expect(find.byType(GlassSlider), findsOneWidget);
