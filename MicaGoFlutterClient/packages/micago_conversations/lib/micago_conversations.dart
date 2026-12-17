@@ -10,18 +10,24 @@ class AndroidConversations {
     required String title,
     required String payload,
     String? avatarPath,
+    String? avatarDrawableResource,
     String? personName,
     String? personKey,
     String? personAvatarPath,
+    String? personAvatarDrawableResource,
   }) => channel.invokeMethod<String>('publish', {
     'chatGuid': chatGuid,
     'deviceId': deviceId,
     'title': title,
     'payload': payload,
     'avatarPath': avatarPath,
+    if (avatarDrawableResource != null)
+      'avatarDrawableResource': avatarDrawableResource,
     'personName': personName,
     'personKey': personKey,
     'personAvatarPath': personAvatarPath,
+    if (personAvatarDrawableResource != null)
+      'personAvatarDrawableResource': personAvatarDrawableResource,
   });
 
   static Future<void> cancelThrough(int id, int through) => channel

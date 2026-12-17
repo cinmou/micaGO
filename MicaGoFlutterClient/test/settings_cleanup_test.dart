@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mica_go/core/app_controller.dart';
 import 'package:mica_go/core/l10n/app_localizations.dart';
 import 'package:mica_go/core/storage/secure_store.dart';
+import 'package:mica_go/core/theme_controller.dart';
 import 'package:mica_go/features/debug/debug_log_panel.dart';
 import 'package:mica_go/features/settings/message_display_controller.dart';
 import 'package:mica_go/features/settings/message_display_page.dart';
@@ -27,11 +28,17 @@ class _App extends AppController {
 
 void main() {
   testWidgets('message display note follows the controls', (tester) async {
-    final controller = MessageDisplayController(store: _Store());
+    final store = _Store();
+    final controller = MessageDisplayController(store: store);
+    final theme = ThemeController(store: store);
     addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
     await tester.pumpWidget(
-      ChangeNotifierProvider.value(
-        value: controller,
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: controller),
+          ChangeNotifierProvider.value(value: theme),
+        ],
         child: const MaterialApp(
           localizationsDelegates: [MicaLocalizations.delegate],
           home: Scaffold(body: MessageDisplayPage()),
@@ -40,6 +47,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Show debug-only chats'), findsNothing);
+    expect(find.text('Text size'), findsOneWidget);
+    final slider = find.byType(Slider);
+    await tester.tapAt(tester.getRect(slider).centerRight - const Offset(24, 0));
+    await tester.pumpAndSettle();
+    expect(theme.textScale, greaterThan(1));
+    expect(store.values['micago.theme.textScale'], theme.textScale.toString());
+    await tester.tap(find.text('Bold text'));
+    await tester.pumpAndSettle();
+    expect(theme.boldText, isTrue);
+    expect(store.values['micago.theme.boldText'], 'true');
     final note = find.text('These settings apply to this device.');
     await tester.scrollUntilVisible(note, 150);
     expect(

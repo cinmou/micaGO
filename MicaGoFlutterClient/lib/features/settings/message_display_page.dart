@@ -4,10 +4,12 @@ import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_localizations.dart';
 import '../../core/platform/linux_desktop.dart';
+import '../../core/theme_controller.dart';
 import '../../core/ui/glass_theme_widgets.dart';
 import '../../core/ui/miuix_theme_widgets.dart';
 import '../chats/message_display.dart';
 import 'message_display_controller.dart';
+import 'settings_widgets.dart';
 
 /// Local message display preferences.
 class MessageDisplayPage extends StatelessWidget {
@@ -16,13 +18,22 @@ class MessageDisplayPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<MessageDisplayController>();
+    final theme = context.watch<ThemeController>();
     final strings = MicaLocalizations.of(context);
+    final textSize = strings.t('display.textSize');
+    final textScaleLabel = '${(theme.textScale * 100).round()}%';
     final p = controller.prefs;
     void set(MessageDisplayPrefs next) => controller.update(next);
 
-    final topPad = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true)
-        ? micaGlassTopClearance(context, extra: 8)
-        : 16.0;
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
+    Widget header(String key) => settingsSectionHeader(
+      context,
+      strings.t(key),
+      miuix: miuix,
+      glass: glass,
+    );
+    final topPad = glass ? micaGlassTopClearance(context, extra: 8) : 16.0;
     return ListView(
       padding: EdgeInsets.fromLTRB(
         16,
@@ -31,6 +42,36 @@ class MessageDisplayPage extends StatelessWidget {
         16 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
+        header('display.text'),
+        Card(
+          child: Column(
+            children: [
+              ListTile(title: Text(textSize), trailing: Text(textScaleLabel)),
+              Semantics(
+                label: textSize,
+                child: Slider(
+                  min: ThemeController.minTextScale,
+                  max: ThemeController.maxTextScale,
+                  divisions: 9,
+                  value: theme.textScale,
+                  label: textScaleLabel,
+                  semanticFormatterCallback: (value) =>
+                      '${(value * 100).round()}%',
+                  onChanged: (value) => theme.setTextScale(value, save: false),
+                  onChangeEnd: theme.setTextScale,
+                ),
+              ),
+              const Divider(height: 1),
+              MicaGlassSwitchTile(
+                title: Text(strings.t('display.boldText')),
+                value: theme.boldText,
+                onChanged: theme.setBoldText,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        header('display.messages'),
         Card(
           child: Column(
             children: [
@@ -64,12 +105,8 @@ class MessageDisplayPage extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 16),
-        Text(
-          strings.t('display.deliveryLabels'),
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 20),
+        header('display.deliveryLabels'),
         Card(
           child: Column(
             children: [

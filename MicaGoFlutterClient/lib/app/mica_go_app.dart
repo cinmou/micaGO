@@ -147,6 +147,8 @@ class _MicaGoAppState extends State<MicaGoApp> {
                   Widget content = child ?? const SizedBox.shrink();
                   final brightness = Theme.of(context).brightness;
                   final dark = brightness == Brightness.dark;
+                  final media = MediaQuery.of(context);
+                  final boldText = media.boldText || theme.boldText;
                   if (useLiquidGlass) {
                     content = GlassAccessibilityScope(
                       reduceMotion: MediaQuery.disableAnimationsOf(context),
@@ -165,7 +167,6 @@ class _MicaGoAppState extends State<MicaGoApp> {
                     );
                   }
                   if (useMiuix) {
-                    final boldText = MediaQuery.boldTextOf(context);
                     content = MiuixTheme(
                       data: MiuixThemeData.of(
                         brightness,
@@ -176,6 +177,15 @@ class _MicaGoAppState extends State<MicaGoApp> {
                       child: content,
                     );
                   }
+                  content = MediaQuery(
+                    data: media.copyWith(
+                      textScaler: theme.textScale == 1
+                          ? media.textScaler
+                          : AppTextScaler(media.textScaler, theme.textScale),
+                      boldText: boldText,
+                    ),
+                    child: content,
+                  );
                   if (!isLinuxDesktop) {
                     return AnnotatedRegion<SystemUiOverlayStyle>(
                       value: SystemUiOverlayStyle(
@@ -196,23 +206,14 @@ class _MicaGoAppState extends State<MicaGoApp> {
                       child: content,
                     );
                   }
-                  final media = MediaQuery.of(context);
-                  return MediaQuery(
-                    data: media.copyWith(
-                      textScaler: DesktopTextScaler(
-                        media.textScaler,
-                        theme.desktopTextScale,
+                  return Theme(
+                    data: Theme.of(context).copyWith(
+                      visualDensity: const VisualDensity(
+                        horizontal: -1,
+                        vertical: -1,
                       ),
                     ),
-                    child: Theme(
-                      data: Theme.of(context).copyWith(
-                        visualDensity: const VisualDensity(
-                          horizontal: -1,
-                          vertical: -1,
-                        ),
-                      ),
-                      child: content,
-                    ),
+                    child: content,
                   );
                 },
                 title: 'micaGO',

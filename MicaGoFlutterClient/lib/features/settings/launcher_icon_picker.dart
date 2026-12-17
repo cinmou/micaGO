@@ -12,7 +12,9 @@ extension LauncherIconChoiceInfo on LauncherIconChoice {
 }
 
 class LauncherIconPicker extends StatefulWidget {
-  const LauncherIconPicker({super.key});
+  const LauncherIconPicker({super.key, this.showTitle = true});
+
+  final bool showTitle;
 
   @override
   State<LauncherIconPicker> createState() => _LauncherIconPickerState();
@@ -91,11 +93,13 @@ class _LauncherIconPickerState extends State<LauncherIconPicker>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          strings.t('settings.appIcon'),
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
-        const SizedBox(height: 12),
+        if (widget.showTitle) ...[
+          Text(
+            strings.t('settings.appIcon'),
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 12),
+        ],
         Row(
           spacing: 8,
           children: [

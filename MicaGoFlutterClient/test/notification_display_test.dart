@@ -182,6 +182,16 @@ void main() {
           'personAvatarPath',
         ]),
       );
+      await AndroidConversations.publish(
+        chatGuid: 'route',
+        deviceId: 'device',
+        title: 'Test',
+        payload: notificationPayload('route', 'device'),
+        avatarDrawableResource: androidTestContactAvatar,
+        personAvatarDrawableResource: androidTestContactAvatar,
+      );
+      expect(args!['avatarDrawableResource'], androidTestContactAvatar);
+      expect(args!['personAvatarDrawableResource'], androidTestContactAvatar);
     },
   );
 }

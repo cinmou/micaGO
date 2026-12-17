@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -52,17 +53,26 @@ class ThemeController extends ChangeNotifier {
   LanguageChoice language = LanguageChoice.system;
   String? chatBackgroundPath;
   bool systemColorsAvailable = false;
-  double desktopTextScale = 1;
+  static const minTextScale = 0.85;
+  static const maxTextScale = 1.30;
+  double textScale = 1;
+  bool boldText = false;
 
-  Future<void> setDesktopTextScale(double scale, {bool save = true}) async {
-    if (!isLinuxDesktop || !scale.isFinite) return;
-    desktopTextScale = scale.clamp(0.85, 1.3);
+  Future<void> setTextScale(double scale, {bool save = true}) async {
+    if (!scale.isFinite) return;
+    final next = scale.clamp(minTextScale, maxTextScale);
+    if (textScale != next) {
+      textScale = next;
+      notifyListeners();
+    }
+    if (save) await store.writeValue(_kTextScale, next.toString());
+  }
+
+  Future<void> setBoldText(bool enabled) async {
+    if (boldText == enabled) return;
+    boldText = enabled;
     notifyListeners();
-    if (!save) return;
-    await store.writeValue(
-      'micago.linux.textScale',
-      desktopTextScale.toString(),
-    );
+    await store.writeValue(_kBoldText, enabled.toString());
   }
 
   bool get useSystemColors =>
@@ -148,16 +158,18 @@ class ThemeController extends ChangeNotifier {
   static const _kMiuix = 'micago.theme.miuix';
   static const _kLang = 'micago.theme.lang';
   static const _kChatBackground = 'micago.theme.chatBackgroundPath';
+  static const _kTextScale = 'micago.theme.textScale';
+  static const _kBoldText = 'micago.theme.boldText';
 
   Future<void> bootstrap() async {
-    if (isLinuxDesktop) {
-      final scale = double.tryParse(
-        await store.readValue('micago.linux.textScale') ?? '',
-      );
-      if (scale != null && scale.isFinite) {
-        desktopTextScale = scale.clamp(0.85, 1.3);
-      }
+    final savedScale =
+        await store.readValue(_kTextScale) ??
+        (isLinuxDesktop ? await store.readValue('micago.linux.textScale') : null);
+    final scale = double.tryParse(savedScale ?? '');
+    if (scale != null && scale.isFinite) {
+      textScale = scale.clamp(minTextScale, maxTextScale);
     }
+    boldText = await store.readValue(_kBoldText) == 'true';
     themeMode = _parseMode(await store.readValue(_kMode));
     final rawColor = await store.readValue(_kColor);
     final rawGlass = await store.readValue(_kLiquidGlass);
@@ -306,6 +318,27 @@ class ThemeController extends ChangeNotifier {
     await _replaceChatBackground(dest.path);
   }
 
+  Future<void> setChatBackgroundBytes(
+    Uint8List bytes, {
+    String extension = '.png',
+  }) async {
+    if (bytes.isEmpty) return;
+    final dir = await getApplicationSupportDirectory();
+    final bgDir = Directory(p.join(dir.path, 'chat-backgrounds'));
+    await bgDir.create(recursive: true);
+    final safeExt = extension.startsWith('.') ? extension : '.$extension';
+    final dest = File(
+      p.join(
+        bgDir.path,
+        'chat_background_${DateTime.now().millisecondsSinceEpoch}$safeExt',
+      ),
+    );
+    final tmp = File('${dest.path}.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(dest.path);
+    await _replaceChatBackground(dest.path);
+  }
+
   Future<void> clearChatBackground() => _replaceChatBackground(null);
 
   Future<void> _replaceChatBackground(String? nextPath) async {
@@ -365,4 +398,25 @@ class ThemeController extends ChangeNotifier {
     (q) => q.name == v,
     orElse: () => GlassQuality.premium,
   );
+}
+
+/// Apply the app preference to the platform's (possibly nonlinear) text scale.
+class AppTextScaler extends TextScaler {
+  const AppTextScaler(this.system, this.factor);
+
+  final TextScaler system;
+  final double factor;
+
+  @override
+  double scale(double fontSize) => system.scale(fontSize) * factor;
+
+  @override
+  double get textScaleFactor => scale(14) / 14;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AppTextScaler && system == other.system && factor == other.factor;
+
+  @override
+  int get hashCode => Object.hash(system, factor);
 }

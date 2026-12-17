@@ -316,8 +316,12 @@ Future<void> showMessageNotification(
         personName: senderName,
         personKey: effectiveSenderKey,
         personAvatarPath: avatarFilePath,
+        personAvatarDrawableResource: avatarDrawableResource,
         avatarPath:
             conversationAvatarFilePath ?? (isGroup ? null : avatarFilePath),
+        avatarDrawableResource:
+            conversationAvatarDrawableResource ??
+            (isGroup ? null : avatarDrawableResource),
       );
     } catch (_) {
       /* System limits must not suppress message delivery. */

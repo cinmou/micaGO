@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:mica_go/core/network/linux_notification_avatar.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -12,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mica_go/core/network/notification_display.dart';
 import 'package:mica_go/core/app_controller.dart';
 import 'package:mica_go/core/network/push_service.dart';
-import 'package:mica_go/core/platform/linux_desktop.dart';
 
 class _Notifications implements FlutterLocalNotificationsPlugin {
   final shown = <({String? body, NotificationDetails? details})>[];
@@ -211,11 +209,6 @@ void main() {
       (chat, message) => chat == 'chat' && message == 'message',
     );
     expect(plugin.cancelled, hasLength(1));
-  });
-
-  test('desktop text preference retains system accessibility scaling', () {
-    const scaler = DesktopTextScaler(TextScaler.linear(1.5), 1.2);
-    expect(scaler.scale(20), 36);
   });
 }
 

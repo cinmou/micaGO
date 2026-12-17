@@ -38,9 +38,11 @@ import '../chats/models/chat_summary.dart';
 import '../chats/models/message_model.dart';
 import '../contacts/contacts_service.dart';
 import 'contacts_matching_tile.dart';
+import 'chat_background_crop_screen.dart';
 import '../debug/debug_log_panel.dart';
 import 'message_display_controller.dart';
 import 'message_display_page.dart';
+import 'settings_widgets.dart';
 import 'launcher_icon_picker.dart';
 import '../../core/ui/app_dialog.dart';
 
@@ -75,37 +77,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final MiuixExitUntilCollapsedScrollBehavior _miuixScrollBehavior =
       miuixScrollBehavior();
 
-  Widget _sectionHeader(
-    BuildContext context,
-    String text, {
-    required bool miuix,
-    required bool glass,
-  }) {
-    if (miuix) {
-      return MiuixSmallTitle(
-        text,
-        insideMargin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-      );
-    }
-    if (glass) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-        child: Text(
-          text,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w500,
-            letterSpacing: 0.2,
-          ),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Text(text, style: Theme.of(context).textTheme.titleSmall),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
@@ -128,7 +99,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         : BoxDecoration(color: _settingsAccent1_50(scheme));
 
     List<Widget> buildItems() => [
-      _sectionHeader(
+      settingsSectionHeader(
         context,
         strings.t('settings.connection'),
         miuix: miuix,
@@ -175,7 +146,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               : const SizedBox.shrink(),
         ),
       const SizedBox(height: 20),
-      _sectionHeader(
+      settingsSectionHeader(
         context,
         strings.t('settings.general'),
         miuix: miuix,
@@ -183,7 +154,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       _GeneralSettingsCard(app: app, push: _push),
       const SizedBox(height: 20),
-      _sectionHeader(
+      settingsSectionHeader(
         context,
         strings.t('settings.notifications'),
         miuix: miuix,
@@ -191,7 +162,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       _NotificationsCard(app: app),
       const SizedBox(height: 20),
-      _sectionHeader(
+      settingsSectionHeader(
         context,
         strings.t('settings.hiddenItems'),
         miuix: miuix,
@@ -199,7 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       _HiddenItemsCard(app: app),
       const SizedBox(height: 20),
-      _sectionHeader(
+      settingsSectionHeader(
         context,
         strings.t('settings.more'),
         miuix: miuix,
@@ -589,7 +560,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ]);
       case _DesktopSettingsSection.appearance:
         return _desktopSettingsList([
-          _AppearanceCard(theme: context.watch<ThemeController>()),
+          _AppearanceGroups(theme: context.watch<ThemeController>()),
         ]);
       case _DesktopSettingsSection.messages:
         return const MessageDisplayPage();
@@ -1079,6 +1050,31 @@ class _DeveloperModeBody extends StatelessWidget {
   }
 }
 
+Future<T?> _chooseSetting<T>(
+  BuildContext context, {
+  required String title,
+  required T current,
+  required Iterable<MapEntry<T, String>> options,
+}) => showAppDialog<T>(
+  context: context,
+  builder: (dialogContext) => SimpleDialog(
+    title: Text(title),
+    children: [
+      for (final option in options)
+        ListTile(
+          selected: option.key == current,
+          leading: Icon(
+            option.key == current
+                ? Icons.radio_button_checked
+                : Icons.radio_button_unchecked,
+          ),
+          title: Text(option.value),
+          onTap: () => Navigator.of(dialogContext).pop(option.key),
+        ),
+    ],
+  ),
+);
+
 class _NotificationsCard extends StatefulWidget {
   final AppController app;
   const _NotificationsCard({required this.app});
@@ -1125,23 +1121,11 @@ class _NotificationsCardState extends State<_NotificationsCard> {
       MapEntry('fcm', strings.t('notif.pushServiceFcm')),
       MapEntry('off', strings.t('notif.pushServiceOff')),
     ];
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(strings.t('notif.pushService')),
-        children: [
-          for (final option in options)
-            ListTile(
-              leading: Icon(
-                option.key == current
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-              ),
-              title: Text(option.value),
-              onTap: () => Navigator.of(context).pop(option.key),
-            ),
-        ],
-      ),
+    final choice = await _chooseSetting(
+      context,
+      title: strings.t('notif.pushService'),
+      current: current,
+      options: options,
     );
     if (choice == null || (stored != null && choice == current)) return;
     await app.setSelectedPushTransport(choice);
@@ -2310,144 +2294,290 @@ class _ChatBackgroundPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final path = theme.chatBackgroundPath;
-    final file = path == null ? null : File(path);
+    final file = path == null || path.isEmpty ? null : File(path);
     final exists = file != null && file.existsSync();
     final scheme = Theme.of(context).colorScheme;
+    final strings = MicaLocalizations.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final useGlass = theme.useLiquidGlass && !isLinuxDesktop;
+    final useMiuix = theme.useMiuix && !isLinuxDesktop;
+
+    final defaultCanvas = useGlass
+        ? liquidGlassChatCanvasColor(context)
+        : (theme.useBlackWhite || theme.useLinuxTheme || useMiuix)
+        ? scheme.surface
+        : Color.alphaBlend(
+            scheme.primary.withValues(alpha: isDark ? 0.08 : 0.05),
+            scheme.surface,
+          );
+    final chatVeil = isDark
+        ? Colors.black.withValues(alpha: 0.38)
+        : Colors.white.withValues(alpha: 0.30);
+    final incomingBg = exists
+        ? (isDark
+              ? const Color(0xFF2C2C2E).withValues(alpha: 0.90)
+              : Colors.white.withValues(alpha: 0.92))
+        : (useGlass
+              ? (isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE9E9EB))
+              : scheme.surfaceContainerHighest);
+    final incomingFg = exists
+        ? (isDark ? Colors.white : const Color(0xFF1C1C1E))
+        : scheme.onSurface;
+    final outgoingBg = useGlass ? const Color(0xFF007AFF) : scheme.primary;
+    final outgoingFg = useGlass ? Colors.white : scheme.onPrimary;
+    final badgeBg = exists
+        ? Colors.black.withValues(alpha: 0.48)
+        : scheme.surfaceContainerHighest.withValues(alpha: 0.88);
+    final badgeFg = exists ? Colors.white : scheme.onSurfaceVariant;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Container(
-              width: 72,
-              height: 72,
-              clipBehavior: Clip.antiAlias,
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: exists
+                ? () => _recrop(context, path!)
+                : () => _pick(context),
+            child: Ink(
+              height: 176,
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(8),
+                color: defaultCanvas,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: 0.55),
+                ),
               ),
-              child: exists
-                  ? Image.file(file, fit: BoxFit.cover)
-                  : Icon(
-                      Icons.wallpaper_outlined,
-                      color: scheme.onSurfaceVariant,
-                    ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  Text(
-                    MicaLocalizations.of(context).t(
-                      exists
-                          ? 'settings.customBackground'
-                          : 'settings.defaultBackground',
+                  if (exists) ...[
+                    Image.file(
+                      file,
+                      key: ValueKey<String>(path!),
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (context, error, stackTrace) => Center(
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    exists
-                        ? MicaLocalizations.of(
-                            context,
-                          ).t('settings.backgroundShown')
-                        : MicaLocalizations.of(
-                            context,
-                          ).t('settings.backgroundPick'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                    ColoredBox(color: chatVeil),
+                  ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: badgeBg,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    exists
+                                        ? Icons.wallpaper_outlined
+                                        : Icons.palette_outlined,
+                                    size: 13,
+                                    color: badgeFg,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    strings.t(
+                                      exists
+                                          ? 'settings.customBackground'
+                                          : 'settings.defaultBackground',
+                                    ),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: badgeFg,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Spacer(),
+                            if (exists)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.52),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.crop,
+                                      size: 13,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      strings.t('settings.adjustCrop'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                        const Spacer(),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: incomingBg,
+                              borderRadius: const BorderRadius.only(
+                                topLeft: Radius.circular(16),
+                                topRight: Radius.circular(16),
+                                bottomRight: Radius.circular(16),
+                                bottomLeft: Radius.circular(6),
+                              ),
+                            ),
+                            child: Text(
+                              strings.t('settings.bgPreviewIncoming'),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: incomingFg,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: outgoingBg,
+                              borderRadius: const BorderRadius.only(
+                                topLeft: Radius.circular(16),
+                                topRight: Radius.circular(16),
+                                bottomLeft: Radius.circular(16),
+                                bottomRight: Radius.circular(6),
+                              ),
+                            ),
+                            child: Text(
+                              strings.t('settings.bgPreviewOutgoing'),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: outgoingFg,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-          ],
+          ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         if (exists)
           _TwoActionRow(
-            primary: theme.useLiquidGlass && !isLinuxDesktop
+            primary: useGlass
                 ? MicaGlassButton(
                     prominent: true,
                     expand: true,
                     icon: const Icon(CupertinoIcons.photo),
-                    label: MicaLocalizations.of(
-                      context,
-                    ).t('settings.changeImage'),
+                    label: strings.t('settings.changeImage'),
                     onPressed: () => _pick(context),
                   )
-                : theme.useMiuix && !isLinuxDesktop
+                : useMiuix
                 ? MicaMiuixButton(
                     primary: true,
                     expand: true,
                     icon: const Icon(Icons.photo_library_outlined),
-                    label: MicaLocalizations.of(
-                      context,
-                    ).t('settings.changeImage'),
+                    label: strings.t('settings.changeImage'),
                     onPressed: () => _pick(context),
                   )
                 : FilledButton.icon(
                     onPressed: () => _pick(context),
                     icon: const Icon(Icons.photo_library_outlined),
-                    label: Text(
-                      MicaLocalizations.of(context).t('settings.changeImage'),
-                    ),
+                    label: Text(strings.t('settings.changeImage')),
                   ),
-            secondary: theme.useLiquidGlass && !isLinuxDesktop
+            secondary: useGlass
                 ? MicaGlassButton(
                     destructive: true,
                     expand: true,
                     icon: const Icon(CupertinoIcons.trash),
-                    label: MicaLocalizations.of(context).t('common.remove'),
+                    label: strings.t('common.remove'),
                     onPressed: () => theme.clearChatBackground(),
                   )
-                : theme.useMiuix && !isLinuxDesktop
+                : useMiuix
                 ? MicaMiuixButton(
                     destructive: true,
                     expand: true,
                     icon: const Icon(Icons.delete_outline),
-                    label: MicaLocalizations.of(context).t('common.remove'),
+                    label: strings.t('common.remove'),
                     onPressed: () => theme.clearChatBackground(),
                   )
                 : OutlinedButton.icon(
                     onPressed: () => theme.clearChatBackground(),
                     icon: const Icon(Icons.delete_outline),
-                    label: Text(
-                      MicaLocalizations.of(context).t('common.remove'),
-                    ),
+                    label: Text(strings.t('common.remove')),
                   ),
           )
         else
           SizedBox(
             width: double.infinity,
-            child: theme.useLiquidGlass && !isLinuxDesktop
+            child: useGlass
                 ? MicaGlassButton(
                     prominent: true,
                     expand: true,
                     icon: const Icon(CupertinoIcons.photo),
-                    label: MicaLocalizations.of(
-                      context,
-                    ).t('settings.chooseImage'),
+                    label: strings.t('settings.chooseImage'),
                     onPressed: () => _pick(context),
                   )
-                : theme.useMiuix && !isLinuxDesktop
+                : useMiuix
                 ? MicaMiuixButton(
                     primary: true,
                     expand: true,
                     icon: const Icon(Icons.photo_library_outlined),
-                    label: MicaLocalizations.of(
-                      context,
-                    ).t('settings.chooseImage'),
+                    label: strings.t('settings.chooseImage'),
                     onPressed: () => _pick(context),
                   )
                 : FilledButton.icon(
                     onPressed: () => _pick(context),
                     icon: const Icon(Icons.photo_library_outlined),
-                    label: Text(
-                      MicaLocalizations.of(context).t('settings.chooseImage'),
-                    ),
+                    label: Text(strings.t('settings.chooseImage')),
                   ),
           ),
       ],
@@ -2460,15 +2590,23 @@ class _ChatBackgroundPicker extends StatelessWidget {
       final result = await FilePicker.platform.pickFiles(type: FileType.image);
       pickedPath = result?.files.singleOrNull?.path;
     } else {
-      final image = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 95,
-      );
+      final image = await ImagePicker().pickImage(source: ImageSource.gallery);
       pickedPath = image?.path;
     }
-    if (pickedPath == null || pickedPath.isEmpty) return;
+    if (!context.mounted || pickedPath == null || pickedPath.isEmpty) return;
+    await _cropAndSave(context, pickedPath);
+  }
+
+  Future<void> _recrop(BuildContext context, String imagePath) async {
+    if (!File(imagePath).existsSync()) return;
+    await _cropAndSave(context, imagePath);
+  }
+
+  Future<void> _cropAndSave(BuildContext context, String imagePath) async {
+    final cropped = await ChatBackgroundCropScreen.open(context, imagePath);
+    if (!context.mounted || cropped == null || cropped.isEmpty) return;
     try {
-      await theme.setChatBackgroundFromFile(pickedPath);
+      await theme.setChatBackgroundBytes(cropped);
       if (!context.mounted) return;
       TopBanner.show(
         context,
@@ -2506,14 +2644,14 @@ class _AppearanceSettingsBody extends StatelessWidget {
         horizontal,
         16 + MediaQuery.paddingOf(context).bottom,
       ),
-      children: [_AppearanceCard(theme: activeTheme)],
+      children: [_AppearanceGroups(theme: activeTheme)],
     );
   }
 }
 
-class _AppearanceCard extends StatelessWidget {
+class _AppearanceGroups extends StatelessWidget {
   final ThemeController theme;
-  const _AppearanceCard({required this.theme});
+  const _AppearanceGroups({required this.theme});
 
   @override
   Widget build(BuildContext context) {
@@ -2521,282 +2659,251 @@ class _AppearanceCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final useGlass = theme.useLiquidGlass;
     final useMiuix = theme.useMiuix && !theme.useLinuxTheme;
-    final highlightSelectedChip = useGlass || useMiuix;
-    final selectedBg = highlightSelectedChip ? scheme.primary : null;
-    final selectedFg = highlightSelectedChip ? scheme.onPrimary : null;
+    final languages = {
+      LanguageChoice.system: strings.t('settings.systemLanguage'),
+      LanguageChoice.english: strings.t('settings.english'),
+      LanguageChoice.simplifiedChinese: strings.t('settings.zhHans'),
+      LanguageChoice.traditionalChinese: strings.t('settings.zhHant'),
+    };
+    Widget header(String key) => settingsSectionHeader(
+      context,
+      strings.t(key),
+      miuix: useMiuix && !isLinuxDesktop,
+      glass: useGlass && !isLinuxDesktop,
+    );
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // --- Theme mode ---
-            if (isLinuxDesktop) ...[
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(strings.t('desktop.textSize')),
-                trailing: Text('${(theme.desktopTextScale * 100).round()}%'),
-              ),
-              Slider(
-                min: 0.85,
-                max: 1.3,
-                divisions: 9,
-                value: theme.desktopTextScale,
-                label: '${(theme.desktopTextScale * 100).round()}%',
-                onChanged: (value) =>
-                    theme.setDesktopTextScale(value, save: false),
-                onChangeEnd: theme.setDesktopTextScale,
-              ),
-              const Divider(height: 28),
-            ],
-            if (!kIsWeb && Platform.isAndroid) ...[
-              const LauncherIconPicker(),
-              const Divider(height: 28),
-            ],
-            // --- Default light/dark appearance ---
-            Text(
-              strings.t('settings.defaultColor'),
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            const SizedBox(height: 8),
-            if (useMiuix)
-              MicaMiuixSegmentedControl<ThemeMode>(
-                items: [
-                  (value: ThemeMode.system, label: strings.t('settings.system')),
-                  (value: ThemeMode.light, label: strings.t('settings.light')),
-                  (value: ThemeMode.dark, label: strings.t('settings.dark')),
-                ],
-                selected: theme.themeMode,
-                onChanged: theme.setThemeMode,
-              )
-            else if (useGlass)
-              MicaGlassSegmentedControl<ThemeMode>(
-                items: [
-                  (value: ThemeMode.system, label: strings.t('settings.system')),
-                  (value: ThemeMode.light, label: strings.t('settings.light')),
-                  (value: ThemeMode.dark, label: strings.t('settings.dark')),
-                ],
-                selected: theme.themeMode,
-                onChanged: theme.setThemeMode,
-              )
-            else
-              SegmentedButton<ThemeMode>(
-                segments: [
-                  ButtonSegment(
-                    value: ThemeMode.system,
-                    label: Text(strings.t('settings.system')),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.light,
-                    label: Text(strings.t('settings.light')),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.dark,
-                    label: Text(strings.t('settings.dark')),
-                  ),
-                ],
-                selected: {theme.themeMode},
-                onSelectionChanged: (s) => theme.setThemeMode(s.first),
-              ),
-            Divider(height: useGlass ? 22 : 28),
+    Widget segments<T extends Object>(
+      T selected,
+      Map<T, String> labels,
+      ValueChanged<T> onChanged,
+    ) {
+      final items = [
+        for (final entry in labels.entries)
+          (value: entry.key, label: entry.value),
+      ];
+      if (useMiuix) {
+        return MicaMiuixSegmentedControl<T>(
+          items: items,
+          selected: selected,
+          onChanged: onChanged,
+        );
+      }
+      if (useGlass) {
+        return MicaGlassSegmentedControl<T>(
+          items: items,
+          selected: selected,
+          onChanged: onChanged,
+        );
+      }
+      return SegmentedButton<T>(
+        segments: [
+          for (final item in items)
+            ButtonSegment(value: item.value, label: Text(item.label)),
+        ],
+        selected: {selected},
+        onSelectionChanged: (values) => onChanged(values.single),
+      );
+    }
 
-            // --- Visual theme style (MD3 / Liquid glass / Miuix) ---
-            Text(
-              strings.t('settings.theme'),
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            const SizedBox(height: 8),
-            if (useMiuix)
-              MicaMiuixSegmentedControl<AppThemeStyle>(
-                items: [
-                  (
-                    value: AppThemeStyle.md3,
-                    label: strings.t('settings.themeMd3'),
-                  ),
-                  (
-                    value: AppThemeStyle.liquidGlass,
-                    label: strings.t('settings.liquidGlass'),
-                  ),
-                  (
-                    value: AppThemeStyle.miuix,
-                    label: strings.t('settings.themeMiuix'),
-                  ),
-                ],
-                selected: theme.themeStyle,
-                onChanged: theme.setThemeStyle,
-              )
-            else if (useGlass)
-              MicaGlassSegmentedControl<AppThemeStyle>(
-                items: [
-                  (
-                    value: AppThemeStyle.md3,
-                    label: strings.t('settings.themeMd3'),
-                  ),
-                  (
-                    value: AppThemeStyle.liquidGlass,
-                    label: strings.t('settings.liquidGlass'),
-                  ),
-                  (
-                    value: AppThemeStyle.miuix,
-                    label: strings.t('settings.themeMiuix'),
-                  ),
-                ],
-                selected: theme.themeStyle,
-                onChanged: theme.setThemeStyle,
-              )
-            else
-              SegmentedButton<AppThemeStyle>(
-                segments: [
-                  ButtonSegment(
-                    value: AppThemeStyle.md3,
-                    label: Text(strings.t('settings.themeMd3')),
-                  ),
-                  ButtonSegment(
-                    value: AppThemeStyle.liquidGlass,
-                    label: Text(strings.t('settings.liquidGlass')),
-                  ),
-                  ButtonSegment(
-                    value: AppThemeStyle.miuix,
-                    label: Text(strings.t('settings.themeMiuix')),
-                  ),
-                ],
-                selected: {theme.themeStyle},
-                onSelectionChanged: (s) => theme.setThemeStyle(s.first),
+    Widget control(IconData icon, String label, Widget child) => Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _leadingIcon(icon),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
-            if (useGlass) ...[
-              const SizedBox(height: 14),
-              Text(
-                strings.t('settings.liquidGlassMaterial'),
-                style: Theme.of(context).textTheme.labelLarge,
+            ],
+          ),
+          const SizedBox(height: 12),
+          child,
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header('settings.theme'),
+        Card(
+          child: Column(
+            children: [
+              control(
+                Icons.brightness_6_outlined,
+                strings.t('settings.defaultColor'),
+                segments(theme.themeMode, {
+                  ThemeMode.system: strings.t('settings.system'),
+                  ThemeMode.light: strings.t('settings.light'),
+                  ThemeMode.dark: strings.t('settings.dark'),
+                }, theme.setThemeMode),
               ),
-              const SizedBox(height: 8),
-              MicaGlassSegmentedControl<GlassQuality>(
-                items: [
-                  (
-                    value: GlassQuality.premium,
-                    label: strings.t('settings.glassPremium'),
-                  ),
-                  (
-                    value: GlassQuality.standard,
-                    label: strings.t('settings.glassStandard'),
-                  ),
-                  (
-                    value: GlassQuality.minimal,
-                    label: strings.t('settings.glassMinimal'),
-                  ),
-                ],
-                selected: theme.liquidGlassQuality,
-                onChanged: theme.setLiquidGlassQuality,
+              const Divider(height: 1),
+              control(
+                Icons.layers_outlined,
+                strings.t('settings.interfaceStyle'),
+                segments(theme.themeStyle, {
+                  AppThemeStyle.md3: strings.t('settings.themeMd3'),
+                  AppThemeStyle.liquidGlass: strings.t('settings.liquidGlass'),
+                  AppThemeStyle.miuix: strings.t('settings.themeMiuix'),
+                }, theme.setThemeStyle),
               ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            ],
+          ),
+        ),
+        if (useGlass) ...[
+          const SizedBox(height: 20),
+          header('settings.glassEffects'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    strings.t('settings.liquidGlassOpacity'),
+                    strings.t('settings.liquidGlassMaterial'),
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
-                  Text(
-                    '${(theme.liquidGlassOpacity * 100).round()}%',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  const SizedBox(height: 8),
+                  MicaGlassSegmentedControl<GlassQuality>(
+                    items: [
+                      (
+                        value: GlassQuality.premium,
+                        label: strings.t('settings.glassPremium'),
+                      ),
+                      (
+                        value: GlassQuality.standard,
+                        label: strings.t('settings.glassStandard'),
+                      ),
+                      (
+                        value: GlassQuality.minimal,
+                        label: strings.t('settings.glassMinimal'),
+                      ),
+                    ],
+                    selected: theme.liquidGlassQuality,
+                    onChanged: theme.setLiquidGlassQuality,
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        strings.t('settings.liquidGlassOpacity'),
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      Text(
+                        '${(theme.liquidGlassOpacity * 100).round()}%',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  GlassSlider(
+                    value: theme.liquidGlassOpacity,
+                    min: 0.0,
+                    max: 0.90,
+                    useOwnLayer: true,
+                    quality: theme.liquidGlassQuality,
+                    activeColor: scheme.primary,
+                    onChanged: (value) =>
+                        theme.setLiquidGlassOpacity(value, save: false),
+                    onChangeEnd: theme.setLiquidGlassOpacity,
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              GlassSlider(
-                value: theme.liquidGlassOpacity,
-                min: 0.0,
-                max: 0.90,
-                useOwnLayer: true,
-                quality: theme.liquidGlassQuality,
-                activeColor: scheme.primary,
-                onChanged: (value) =>
-                    theme.setLiquidGlassOpacity(value, save: false),
-                onChangeEnd: theme.setLiquidGlassOpacity,
-              ),
-            ],
-            Divider(height: useGlass ? 22 : 28),
-
-            // --- Color (only available under MD3; Liquid Glass & Miuix use their defaults) ---
-            if (!useGlass && !useMiuix) ...[
-              Text(
-                strings.t('settings.color'),
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final c in theme.availableColorChoices)
-                    ChoiceChip(
-                      selected: theme.colorChoice == c,
-                      onSelected: (_) => theme.setColorChoice(c),
-                      selectedColor: highlightSelectedChip ? selectedBg : null,
-                      checkmarkColor: selectedFg,
-                      labelStyle:
-                          theme.colorChoice == c && highlightSelectedChip
-                          ? TextStyle(color: selectedFg)
-                          : null,
-                      avatar: c == ThemeColorChoice.system
-                          ? const Icon(Icons.auto_awesome, size: 16)
-                          : CircleAvatar(
-                              radius: 8,
-                              backgroundColor: _seedFor(c),
-                            ),
-                      label: Text(_colorLabel(c, strings)),
-                    ),
-                ],
-              ),
-              const Divider(height: 28),
-            ],
-
-            Text(
-              MicaLocalizations.of(context).t('settings.chatBackground'),
-              style: Theme.of(context).textTheme.labelLarge,
             ),
-            const SizedBox(height: 8),
-            _ChatBackgroundPicker(theme: theme),
-            const Divider(height: 28),
-
-            // --- Language ---
-            Text(
-              strings.t('settings.language'),
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            const SizedBox(height: 8),
-            DropdownButton<LanguageChoice>(
-              value: theme.language,
-              isExpanded: true,
-              onChanged: (l) {
-                if (l != null) theme.setLanguage(l);
-              },
-              items: [
-                DropdownMenuItem(
-                  value: LanguageChoice.system,
-                  child: Text(strings.t('settings.systemLanguage')),
+          ),
+        ],
+        const SizedBox(height: 20),
+        header('settings.personalization'),
+        Card(
+          child: Column(
+            children: [
+              if (!useGlass && !useMiuix) ...[
+                control(
+                  Icons.palette_outlined,
+                  strings.t('settings.color'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final color in theme.availableColorChoices)
+                        ChoiceChip(
+                          selected: theme.colorChoice == color,
+                          onSelected: (_) => theme.setColorChoice(color),
+                          avatar: color == ThemeColorChoice.system
+                              ? const Icon(Icons.auto_awesome, size: 16)
+                              : CircleAvatar(
+                                  radius: 8,
+                                  backgroundColor: _seedFor(color),
+                                ),
+                          label: Text(_colorLabel(color, strings)),
+                        ),
+                    ],
+                  ),
                 ),
-                DropdownMenuItem(
-                  value: LanguageChoice.english,
-                  child: Text(strings.t('settings.english')),
-                ),
-                DropdownMenuItem(
-                  value: LanguageChoice.simplifiedChinese,
-                  child: Text(strings.t('settings.zhHans')),
-                ),
-                DropdownMenuItem(
-                  value: LanguageChoice.traditionalChinese,
-                  child: Text(strings.t('settings.zhHant')),
+                const Divider(height: 1),
+              ],
+              control(
+                Icons.wallpaper_outlined,
+                strings.t('settings.chatBackground'),
+                _ChatBackgroundPicker(theme: theme),
+              ),
+              if (!kIsWeb && Platform.isAndroid) ...[
+                const Divider(height: 1),
+                control(
+                  Icons.apps_outlined,
+                  strings.t('settings.appIcon'),
+                  const LauncherIconPicker(showTitle: false),
                 ),
               ],
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+        const SizedBox(height: 20),
+        header('settings.language'),
+        Card(
+          child: _SettingsNavRow(
+            icon: Icons.language,
+            title: strings.t('settings.appLanguage'),
+            trailingBadge: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * 0.32,
+              ),
+              child: Text(
+                languages[theme.language]!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            onTap: () async {
+              final choice = await _chooseSetting(
+                context,
+                title: strings.t('settings.appLanguage'),
+                current: theme.language,
+                options: languages.entries,
+              );
+              if (context.mounted &&
+                  choice != null &&
+                  choice != theme.language) {
+                await theme.setLanguage(choice);
+              }
+            },
+          ),
+        ),
+      ],
     );
   }
 

@@ -13,6 +13,7 @@ import 'package:mica_go/core/storage/secure_store.dart';
 import 'package:mica_go/core/theme_controller.dart';
 import 'package:mica_go/core/ui/app_dialog.dart';
 import 'package:mica_go/core/ui/miuix_theme_widgets.dart';
+import 'package:mica_go/features/chats/chat_composer_input.dart';
 import 'package:mica_go/features/chats/message_thread_screen.dart';
 import 'package:mica_go/features/chats/models/chat_summary.dart';
 import 'package:mica_go/features/chats/models/merged_chat.dart';
@@ -213,6 +214,21 @@ void main() {
       // Miuix uses its default HyperOS colors; color picker is MD3-only.
       expect(find.byType(ChoiceChip), findsNothing);
 
+      final language = find.text('App language');
+      await tester.ensureVisible(language);
+      await tester.pumpAndSettle();
+      await tester.tap(language);
+      await tester.pumpAndSettle();
+      expect(find.byType(SimpleDialog), findsOneWidget);
+      expect(find.byIcon(Icons.radio_button_checked), findsOneWidget);
+      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(3));
+      await tester.tap(find.text('繁體中文'));
+      await tester.pumpAndSettle();
+      expect(theme.language, LanguageChoice.traditionalChinese);
+      expect(find.byType(SimpleDialog), findsNothing);
+      await theme.setLanguage(LanguageChoice.system);
+      await tester.pumpAndSettle();
+
       // AppDialog renders with MiuixButton and no Material AlertDialog.
       final ctx = tester.element(find.byType(MiuixTabRowWithContour).first);
       showAppDialog<void>(
@@ -322,6 +338,25 @@ void main() {
     expect(find.byType(MicaMiuixChatAppBar), findsOneWidget);
     expect(find.text('Hello Miuix'), findsOneWidget);
     expect(find.byType(MicaMiuixIconButton), findsWidgets);
+    final composer = find.byType(ChatComposerInput);
+    final input = find.descendant(
+      of: composer,
+      matching: find.byType(TextField),
+    );
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    final emptyHeight = tester.getSize(composer).height;
+    for (final text in ['Hello', '你好', '🙂']) {
+      await tester.enterText(input, text);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(composer).height, emptyHeight, reason: text);
+    }
+    await tester.enterText(input, 'Hello\nMiuix');
+    await tester.pumpAndSettle();
+    expect(tester.getSize(composer).height, greaterThan(emptyHeight));
+    await tester.enterText(input, '');
+    await tester.pumpAndSettle();
+    expect(tester.getSize(composer).height, emptyHeight);
     expect(tester.takeException(), isNull);
   });
 

@@ -288,7 +288,7 @@ void main() {
     expect(find.text('Text size'), findsNothing);
     await tester.tap(find.text('Appearance'));
     await tester.pumpAndSettle();
-    expect(find.text('Text size'), findsOneWidget);
+    expect(find.text('Text size'), findsNothing);
     final modeControl = tester.widget<SegmentedButton<ThemeMode>>(
       find.byType(SegmentedButton<ThemeMode>),
     );
@@ -298,6 +298,10 @@ void main() {
       ThemeMode.dark,
     ]);
     expect(find.text('Linux'), findsOneWidget);
+    await tester.tap(find.text('Display'));
+    await tester.pumpAndSettle();
+    expect(find.text('Text size'), findsOneWidget);
+    expect(find.text('Bold text'), findsOneWidget);
     await tester.tap(find.text('Contacts'));
     await tester.pumpAndSettle();
     expect(find.text('Import contacts (.vcf)'), findsOneWidget);

@@ -5547,7 +5547,10 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
       if (!hasLinks && !hasShibuya) {
         return Text(widget.text, style: textStyle);
       }
-      final richStyle = DefaultTextStyle.of(textContext).style.merge(textStyle);
+      var richStyle = DefaultTextStyle.of(textContext).style.merge(textStyle);
+      if (MediaQuery.boldTextOf(textContext)) {
+        richStyle = richStyle.copyWith(fontWeight: FontWeight.bold);
+      }
       return RichText(
         textScaler: MediaQuery.textScalerOf(textContext),
         text: TextSpan(style: richStyle, children: _spans ?? const []),
@@ -6490,7 +6493,12 @@ class _ComposerState extends State<_Composer> {
     );
   }
 
-  Widget _inputField(Color onInput, Color hintColor, Color inputIconColor) =>
+  Widget _inputField(
+    Color onInput,
+    Color hintColor,
+    Color inputIconColor, {
+    bool stableLineHeight = false,
+  }) =>
       ChatComposerInput(
         controller: widget.controller,
         focusNode: _focus,
@@ -6501,6 +6509,7 @@ class _ComposerState extends State<_Composer> {
         onContentInserted: widget.onContentInserted,
         onPasteAttachments: widget.onPasteAttachments,
         onSend: widget.canSend ? widget.onSend : null,
+        stableLineHeight: stableLineHeight,
       );
 
   Widget _buildLiquidComposer(BuildContext context) {
@@ -6678,6 +6687,7 @@ class _ComposerState extends State<_Composer> {
                               onInput,
                               hintColor,
                               colors.primary,
+                              stableLineHeight: true,
                             ),
                           ),
                           AnimatedSwitcher(

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mica_go/app/theme.dart';
@@ -53,6 +54,41 @@ class _MemoryStore implements SecureStore {
 }
 
 void main() {
+  test('text size and bold persist and preserve the system scaler', () async {
+    final store = _MemoryStore();
+    final theme = ThemeController(store: store);
+    addTearDown(theme.dispose);
+    await theme.setTextScale(1.2, save: false);
+    expect(theme.textScale, 1.2);
+    expect(store.values, isEmpty);
+    await theme.setTextScale(1.2);
+    await theme.setBoldText(true);
+
+    final restored = ThemeController(store: store);
+    addTearDown(restored.dispose);
+    await restored.bootstrap();
+    expect(restored.textScale, 1.2);
+    expect(restored.boldText, isTrue);
+    final scaler = AppTextScaler(const TextScaler.linear(1.5), restored.textScale);
+    expect(scaler.scale(20), 36);
+  });
+
+  test('Linux keeps its saved appearance text size until changed', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final store = _MemoryStore()..values['micago.linux.textScale'] = '1.25';
+    final theme = ThemeController(store: store);
+    addTearDown(theme.dispose);
+    await theme.bootstrap();
+    expect(theme.textScale, 1.25);
+    await theme.setTextScale(1);
+
+    final restored = ThemeController(store: store);
+    addTearDown(restored.dispose);
+    await restored.bootstrap();
+    expect(restored.textScale, 1);
+  });
+
   test('compatibility symbols are a global text fallback', () {
     final theme = MicaGoTheme.light();
     expect(

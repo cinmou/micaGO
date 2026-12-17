@@ -12,6 +12,7 @@ class ChatComposerInput extends StatelessWidget {
   final ValueChanged<KeyboardInsertedContent> onContentInserted;
   final VoidCallback? onSend;
   final Future<bool> Function()? onPasteAttachments;
+  final bool stableLineHeight;
 
   const ChatComposerInput({
     super.key,
@@ -24,17 +25,25 @@ class ChatComposerInput extends StatelessWidget {
     required this.onContentInserted,
     this.onSend,
     this.onPasteAttachments,
+    this.stableLineHeight = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final textStyle = TextStyle(color: textColor, fontSize: 16, height: 1.3);
+    final hintStyle = textStyle.copyWith(color: hintColor);
+    final strut = StrutStyle(
+      fontSize: 16,
+      height: 1.3,
+      forceStrutHeight: stableLineHeight,
+    );
     final input = TextField(
       controller: controller,
       focusNode: focusNode,
       minLines: 1,
       maxLines: 5,
-      style: TextStyle(color: textColor, fontSize: 16, height: 1.3),
-      strutStyle: const StrutStyle(fontSize: 16, height: 1.3),
+      style: textStyle,
+      strutStyle: strut,
       cursorColor: cursorColor,
       textAlignVertical: TextAlignVertical.center,
       textInputAction: TextInputAction.newline,
@@ -80,8 +89,19 @@ class ChatComposerInput extends StatelessWidget {
               );
             },
       decoration: InputDecoration(
-        hintText: hint,
-        hintStyle: TextStyle(color: hintColor, fontSize: 16, height: 1.3),
+        // The Miuix placeholder and editable text share one line height,
+        // including when their glyphs come from different fallback fonts.
+        hint: stableLineHeight
+            ? Text(
+                hint,
+                style: hintStyle,
+                strutStyle: strut,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              )
+            : null,
+        hintText: stableLineHeight ? null : hint,
+        hintStyle: hintStyle,
         filled: false,
         fillColor: Colors.transparent,
         border: InputBorder.none,

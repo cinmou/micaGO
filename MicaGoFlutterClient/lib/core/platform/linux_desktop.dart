@@ -2,7 +2,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 
 bool get isLinuxDesktop =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
@@ -108,26 +107,4 @@ class LinuxClipboardAttachments {
     this.imageBytes,
     this.mimeType,
   });
-}
-
-/// Apply the app preference without discarding the system accessibility scaler.
-class DesktopTextScaler extends TextScaler {
-  const DesktopTextScaler(this.system, this.factor);
-  final TextScaler system;
-  final double factor;
-
-  @override
-  double scale(double fontSize) => system.scale(fontSize) * factor;
-
-  @override
-  double get textScaleFactor => system.scale(14) / 14 * factor;
-
-  @override
-  bool operator ==(Object other) =>
-      other is DesktopTextScaler &&
-      system == other.system &&
-      factor == other.factor;
-
-  @override
-  int get hashCode => Object.hash(system, factor);
 }
