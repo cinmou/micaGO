@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_localizations.dart';
 import '../../core/platform/linux_desktop.dart';
-import '../../core/theme_controller.dart';
 import '../../core/ui/glass_theme_widgets.dart';
 import '../../core/ui/miuix_theme_widgets.dart';
 import '../chats/message_display.dart';
@@ -18,10 +17,7 @@ class MessageDisplayPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<MessageDisplayController>();
-    final theme = context.watch<ThemeController>();
     final strings = MicaLocalizations.of(context);
-    final textSize = strings.t('display.textSize');
-    final textScaleLabel = '${(theme.textScale * 100).round()}%';
     final p = controller.prefs;
     void set(MessageDisplayPrefs next) => controller.update(next);
 
@@ -42,35 +38,6 @@ class MessageDisplayPage extends StatelessWidget {
         16 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
-        header('display.text'),
-        Card(
-          child: Column(
-            children: [
-              ListTile(title: Text(textSize), trailing: Text(textScaleLabel)),
-              Semantics(
-                label: textSize,
-                child: Slider(
-                  min: ThemeController.minTextScale,
-                  max: ThemeController.maxTextScale,
-                  divisions: 9,
-                  value: theme.textScale,
-                  label: textScaleLabel,
-                  semanticFormatterCallback: (value) =>
-                      '${(value * 100).round()}%',
-                  onChanged: (value) => theme.setTextScale(value, save: false),
-                  onChangeEnd: theme.setTextScale,
-                ),
-              ),
-              const Divider(height: 1),
-              MicaGlassSwitchTile(
-                title: Text(strings.t('display.boldText')),
-                value: theme.boldText,
-                onChanged: theme.setBoldText,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
         header('display.messages'),
         Card(
           child: Column(

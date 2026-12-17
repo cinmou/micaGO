@@ -7,6 +7,7 @@ import 'package:mica_go/core/theme_controller.dart';
 import 'package:mica_go/features/debug/debug_log_panel.dart';
 import 'package:mica_go/features/settings/message_display_controller.dart';
 import 'package:mica_go/features/settings/message_display_page.dart';
+import 'package:mica_go/features/settings/settings_screen.dart';
 import 'package:provider/provider.dart';
 
 class _Store implements SecureStore {
@@ -47,16 +48,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Show debug-only chats'), findsNothing);
-    expect(find.text('Text size'), findsOneWidget);
-    final slider = find.byType(Slider);
-    await tester.tapAt(tester.getRect(slider).centerRight - const Offset(24, 0));
-    await tester.pumpAndSettle();
-    expect(theme.textScale, greaterThan(1));
-    expect(store.values['micago.theme.textScale'], theme.textScale.toString());
-    await tester.tap(find.text('Bold text'));
-    await tester.pumpAndSettle();
-    expect(theme.boldText, isTrue);
-    expect(store.values['micago.theme.boldText'], 'true');
+    expect(find.text('Text size'), findsNothing);
+    expect(find.text('Bold text'), findsNothing);
     final note = find.text('These settings apply to this device.');
     await tester.scrollUntilVisible(note, 150);
     expect(
@@ -65,6 +58,45 @@ void main() {
         tester.getTopLeft(find.text('Detailed (every outgoing message)')).dy,
       ),
     );
+  });
+
+  testWidgets('appearance places typography controls after personalization', (
+    tester,
+  ) async {
+    final store = _Store();
+    final theme = ThemeController(store: store);
+    addTearDown(theme.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: theme,
+        child: const MaterialApp(
+          localizationsDelegates: [MicaLocalizations.delegate],
+          home: Scaffold(body: AppearanceSettingsBody()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final personalization = find.text('Personalization');
+    final textHeader = find.text('Text');
+    await tester.scrollUntilVisible(textHeader, 150);
+    expect(
+      tester.getTopLeft(textHeader).dy,
+      greaterThan(tester.getTopLeft(personalization).dy),
+    );
+    final boldText = find.text('Bold text');
+    await tester.scrollUntilVisible(boldText, 150);
+    await tester.pumpAndSettle();
+    final slider = find.byType(Slider);
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getRect(slider).centerRight - const Offset(24, 0));
+    await tester.pumpAndSettle();
+    expect(theme.textScale, greaterThan(1));
+    expect(store.values['micago.theme.textScale'], theme.textScale.toString());
+    await tester.tap(boldText);
+    await tester.pumpAndSettle();
+    expect(theme.boldText, isTrue);
+    expect(store.values['micago.theme.boldText'], 'true');
   });
 
   testWidgets(

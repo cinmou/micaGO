@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <MicaGoVersion>1.0.0</MicaGoVersion>
-    <MicaGoBuildNumber>120</MicaGoBuildNumber>
+    <MicaGoBuildNumber>121</MicaGoBuildNumber>
     <Version>$(MicaGoVersion)</Version>
     <AssemblyVersion>$(MicaGoVersion).$(MicaGoBuildNumber)</AssemblyVersion>
     <FileVersion>$(MicaGoVersion).$(MicaGoBuildNumber)</FileVersion>

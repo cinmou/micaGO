@@ -1475,7 +1475,7 @@ class _GeneralSettingsCard extends StatelessWidget {
             onTap: () => push(
               context,
               strings.t('settings.appearance'),
-              const _AppearanceSettingsBody(),
+              const AppearanceSettingsBody(),
             ),
           ),
           const Divider(height: 1),
@@ -2622,8 +2622,8 @@ class _ChatBackgroundPicker extends StatelessWidget {
   }
 }
 
-class _AppearanceSettingsBody extends StatelessWidget {
-  const _AppearanceSettingsBody();
+class AppearanceSettingsBody extends StatelessWidget {
+  const AppearanceSettingsBody({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -2659,6 +2659,8 @@ class _AppearanceGroups extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final useGlass = theme.useLiquidGlass;
     final useMiuix = theme.useMiuix && !theme.useLinuxTheme;
+    final textSize = strings.t('display.textSize');
+    final textScaleLabel = '${(theme.textScale * 100).round()}%';
     final languages = {
       LanguageChoice.system: strings.t('settings.systemLanguage'),
       LanguageChoice.english: strings.t('settings.english'),
@@ -2866,6 +2868,46 @@ class _AppearanceGroups extends StatelessWidget {
                   const LauncherIconPicker(showTitle: false),
                 ),
               ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        header('display.text'),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: _leadingIcon(Icons.format_size_outlined),
+                title: Text(textSize),
+                trailing: Text(
+                  textScaleLabel,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Semantics(
+                label: textSize,
+                child: Slider(
+                  min: ThemeController.minTextScale,
+                  max: ThemeController.maxTextScale,
+                  divisions: 9,
+                  value: theme.textScale,
+                  label: textScaleLabel,
+                  semanticFormatterCallback: (value) =>
+                      '${(value * 100).round()}%',
+                  onChanged: (value) => theme.setTextScale(value, save: false),
+                  onChangeEnd: theme.setTextScale,
+                ),
+              ),
+              const Divider(height: 1),
+              MicaGlassSwitchTile(
+                secondary: _leadingIcon(Icons.format_bold_outlined),
+                title: Text(strings.t('display.boldText')),
+                value: theme.boldText,
+                onChanged: theme.setBoldText,
+              ),
             ],
           ),
         ),

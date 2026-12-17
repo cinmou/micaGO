@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 /// App version embedded in the device label so the Companion can show which
 /// client build is connected (C19). Bump alongside pubspec `version`.
 const String kAppVersion = '1.0.0';
-const int kAppBuildNumber = 120;
+const int kAppBuildNumber = 121;
 const String kAppVersionDisplay = '$kAppVersion ($kAppBuildNumber)';
 
 /// The device's real name for the Companion's Paired Devices list (C53).

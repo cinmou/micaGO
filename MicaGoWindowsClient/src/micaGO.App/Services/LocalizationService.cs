@@ -10,8 +10,8 @@ public sealed class LocalizationService
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> VcfStrings = new Dictionary<string, IReadOnlyDictionary<string, string>>
     {
         ["en"] = new Dictionary<string, string> { ["macContactsSync"]="Sync Mac contacts", ["macContactsSyncDisabledOnMac"]="Disabled in micaGO Companion on Mac.", ["importVcf"]="Import contacts from vCard (.vcf)", ["chooseVcf"]="Choose files…", ["clearContacts"]="Clear all", ["clearContactsTitle"]="Clear imported contacts?", ["clearContactsConfirm"]="All names and photos imported from vCard files will be removed from this PC.", ["contactsCleared"]="Imported contacts and photos cleared.", ["cancel"]="Cancel", ["importingVcf"]="Importing vCard contacts…", ["vcfImported"]="Imported {0} contacts across {1} addresses; skipped {2} cards.", ["vcfImportFailed"]="vCard import failed: {0}" },
-        ["zh-Hans"] = new Dictionary<string, string> { ["macContactsSync"]="同步Mac联系人", ["macContactsSyncDisabledOnMac"]="Mac 端已关闭同步", ["importVcf"]="从 vCard（.vcf）导入联系人", ["chooseVcf"]="选择文件…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已导入的联系人？", ["clearContactsConfirm"]="从 vCard 导入的所有姓名和头像都将从这台电脑移除。", ["contactsCleared"]="已清除导入的联系人和头像。", ["cancel"]="取消", ["importingVcf"]="正在导入 vCard 联系人…", ["vcfImported"]="已导入 {0} 位联系人、{1} 个地址；跳过 {2} 张名片。", ["vcfImportFailed"]="vCard 导入失败：{0}" },
-        ["zh-Hant"] = new Dictionary<string, string> { ["macContactsSync"]="同步Mac聯絡人", ["macContactsSyncDisabledOnMac"]="Mac 端已關閉同步", ["importVcf"]="從 vCard（.vcf）匯入聯絡人", ["chooseVcf"]="選擇檔案…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已匯入的聯絡人？", ["clearContactsConfirm"]="從 vCard 匯入的所有姓名與頭像都會從這台電腦移除。", ["contactsCleared"]="已清除匯入的聯絡人與頭像。", ["cancel"]="取消", ["importingVcf"]="正在匯入 vCard 聯絡人…", ["vcfImported"]="已匯入 {0} 位聯絡人、{1} 個地址；略過 {2} 張名片。", ["vcfImportFailed"]="vCard 匯入失敗：{0}" },
+        ["zh-Hans"] = new Dictionary<string, string> { ["macContactsSync"]="同步 Mac 联系人", ["macContactsSyncDisabledOnMac"]="Mac 端已关闭同步", ["importVcf"]="从 vCard（.vcf）导入联系人", ["chooseVcf"]="选择文件…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已导入的联系人？", ["clearContactsConfirm"]="从 vCard 导入的所有姓名和头像都将从这台电脑移除。", ["contactsCleared"]="已清除导入的联系人和头像。", ["cancel"]="取消", ["importingVcf"]="正在导入 vCard 联系人…", ["vcfImported"]="已导入 {0} 位联系人、{1} 个地址；跳过 {2} 张名片。", ["vcfImportFailed"]="vCard 导入失败：{0}" },
+        ["zh-Hant"] = new Dictionary<string, string> { ["macContactsSync"]="同步 Mac 聯絡人", ["macContactsSyncDisabledOnMac"]="Mac 端已關閉同步", ["importVcf"]="從 vCard（.vcf）匯入聯絡人", ["chooseVcf"]="選擇檔案…", ["clearContacts"]="全部清除", ["clearContactsTitle"]="清除已匯入的聯絡人？", ["clearContactsConfirm"]="從 vCard 匯入的所有姓名與頭像都會從這台電腦移除。", ["contactsCleared"]="已清除匯入的聯絡人與頭像。", ["cancel"]="取消", ["importingVcf"]="正在匯入 vCard 聯絡人…", ["vcfImported"]="已匯入 {0} 位聯絡人、{1} 個地址；略過 {2} 張名片。", ["vcfImportFailed"]="vCard 匯入失敗：{0}" },
     };
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Tables = new Dictionary<string, IReadOnlyDictionary<string, string>>
     {
@@ -259,11 +259,11 @@ public sealed class LocalizationService
         values["stopPreview"] = traditional ? "停止" : chinese ? "停止" : "Stop";
         values["stopRecording"] = traditional ? "完成錄音" : chinese ? "完成录音" : "Stop recording";
         values["messageDisplay"] = traditional ? "訊息顯示" : chinese ? "消息显示" : "Message display";
-        values["hideUnsupported"] = traditional ? "隱藏不支援的空白項目" : chinese ? "隐藏不支持的空白项目" : "Hide unsupported empty items";
+        values["hideUnsupported"] = traditional ? "隱藏空白與不支援的訊息" : chinese ? "隐藏空白与不支持的消息" : "Hide empty & unsupported messages";
         values["hideUnsupportedBody"] = traditional ? "隱藏沒有文字或附件的空系統記錄。" : chinese ? "隐藏没有正文或附件的空系统记录。" : "Hide blank system rows that have no text or attachments.";
         values["mergeSystem"] = traditional ? "合併連續系統通知" : chinese ? "合并连续系统通知" : "Merge consecutive system notices";
         values["mergeSystemBody"] = traditional ? "將群組成員進出、更改群組名稱等連續出現的系統通知合併顯示，避免洗版。" : chinese ? "将群成员进出、改群名等连续出现的系统通知合并显示，避免刷屏。" : "Combine back-to-back system notices (such as people joining, leaving, or renaming a group) to reduce clutter.";
-        values["mergeTapbacks"] = traditional ? "將回應合併到原訊息氣泡" : chinese ? "将回应合并到原消息气泡" : "Attach tapbacks to messages";
+        values["mergeTapbacks"] = traditional ? "合併回應到原訊息" : chinese ? "合并回应到原消息" : "Attach tapbacks to messages";
         values["mergeTapbacksBody"] = traditional ? "關閉後，愛心與按讚回應會獨立顯示。" : chinese ? "关闭后，爱心和点赞回应会单独显示。" : "When off, reactions are shown as separate rows.";
         values["effectHints"] = traditional ? "顯示訊息特效提示" : chinese ? "显示消息特效提示" : "Show message effect hints";
         values["effectHintsBody"] = traditional ? "在套用特效的氣泡下方顯示重播提示。" : chinese ? "在带有特效的气泡下方显示重播提示。" : "Show replay hints below bubbles sent with effects.";
