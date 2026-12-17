@@ -3869,10 +3869,10 @@ function renderSettingsModal() {
   const verClean = (state.serverVersion || "").replace(/^v/i, "");
   const verDisplay = verClean
     ? state.serverBuild > 0
-      ? `${verClean} (${state.serverBuild})`
-      : verClean
+      ? `v${verClean} (${state.serverBuild})`
+      : `v${verClean}`
     : "";
-  const versionLine = [state.serverCodename, verDisplay].filter(Boolean).join(" · ");
+  const versionLine = [verDisplay, state.serverCodename].filter(Boolean).join(" ");
 
   mount.innerHTML = `
     <div id="settings-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">

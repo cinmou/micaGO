@@ -312,15 +312,12 @@
 
                 <StackPanel x:Name="AboutSection" Spacing="4" Visibility="Collapsed">
                     <TextBlock x:Name="AboutHeader" Style="{StaticResource MicaGoSettingsPageTitleStyle}"/>
-                    <Border x:Name="AboutIdentity" Padding="20,16" Style="{StaticResource MicaGoSettingsCardStyle}">
-                        <Grid ColumnSpacing="16" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <Image Width="56" Height="56" Source="ms-appx:///Assets/micaGO.Windows.png"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="micaGO"/>
-                                <TextBlock x:Name="AboutVersionText" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            </StackPanel>
-                        </Grid>
+                    <Border x:Name="AboutIdentity" Padding="24,22" Style="{StaticResource MicaGoSettingsCardStyle}">
+                        <StackPanel HorizontalAlignment="Stretch" Spacing="8">
+                            <Image Width="84" Height="84" HorizontalAlignment="Center" Source="ms-appx:///Assets/micaGO.Windows.png"/>
+                            <TextBlock HorizontalAlignment="Center" TextAlignment="Center" Style="{StaticResource TitleTextBlockStyle}" Text="micaGO"/>
+                            <TextBlock x:Name="AboutVersionText" HorizontalAlignment="Center" TextAlignment="Center" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
                     </Border>
                     <Border Style="{StaticResource MicaGoSettingsCardStyle}">
                         <Grid ColumnSpacing="16" VerticalAlignment="Center">

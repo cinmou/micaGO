@@ -44,10 +44,10 @@ codename = values(
 ).pop()
 codename_sources = {
     ".github/workflows/release.yml": r'--title "micaGO \$GITHUB_REF_NAME ([A-Za-z0-9_-]+)"',
-    "MicaGoFlutterClient/lib/core/l10n/app_localizations.dart": r"settings\.versionFooter': '[^·]+· ([A-Za-z0-9_-]+)'",
-    "MicaGoFlutterClient/lib/features/settings/settings_screen.dart": r"value: '([A-Za-z0-9_-]+) v\$kAppVersionDisplay'",
-    "MicaGoServer/micago-mac-companion/MicaGoCompanion/ContentView.swift": r'return "([A-Za-z0-9_-]+) v\\\(cleanVersion\)',
-    "MicaGoWindowsClient/src/micaGO.App/Services/LocalizationService.cs": r'values\["version"\] = "([A-Za-z0-9_-]+) v\{0\}"',
+    "MicaGoFlutterClient/lib/core/l10n/app_localizations.dart": r"settings\.versionFooter': 'v\{version\} ([A-Za-z0-9_-]+)'",
+    "MicaGoFlutterClient/lib/features/settings/settings_screen.dart": r"'v\$kAppVersionDisplay ([A-Za-z0-9_-]+)'",
+    "MicaGoServer/micago-mac-companion/MicaGoCompanion/ContentView.swift": r'return "v\\\(cleanVersion\)[^"]* ([A-Za-z0-9_-]+)"',
+    "MicaGoWindowsClient/src/micaGO.App/Services/LocalizationService.cs": r'values\["version"\] = "v\{0\} ([A-Za-z0-9_-]+)"',
 }
 for path, pattern in codename_sources.items():
     actual = values(path, pattern)

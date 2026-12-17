@@ -2,7 +2,7 @@ name: mica_go
 description: "MicaGo Android client — connect to a MicaGo relay server."
 publish_to: 'none'
 
-version: 1.0.0+122
+version: 1.0.0+123
 
 environment:
   sdk: ^3.12.1

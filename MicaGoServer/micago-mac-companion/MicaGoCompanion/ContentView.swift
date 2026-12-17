@@ -1273,16 +1273,20 @@ private struct TutorialsPage: View {
 // MARK: - About
 
 private struct AboutPage: View {
-    private let repoURL = URL(string: "https://github.com/cinmou/MicaGo")!
+    private let repoURL = URL(string: "https://github.com/cinmou/micaGO")!
     @StateObject private var updates = SparkleUpdater.shared
 
     var body: some View {
         SectionCard(title: "") {
-            VStack(spacing: 16) {
+            VStack(spacing: 10) {
                 ClickableAppIcon()
                 Text("micaGO Companion")
                     .font(.largeTitle)
                     .fontWeight(.bold)
+                Text(companionVersionLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
@@ -1290,16 +1294,10 @@ private struct AboutPage: View {
 
         SectionCard(title: "About") {
             AboutInfoButton(
-                icon: "fleuron",
-                title: "Version",
-                value: companionVersionLabel
-            )
-            Divider()
-            AboutInfoButton(
                 icon: "github",
                 customSymbol: true,
-                title: "Open Source",
-                value: "GitHub",
+                title: "GitHub",
+                value: "github.com/cinmou/micaGO",
                 accessoryIcon: "arrow.up.right.square"
             ) {
                 NSWorkspace.shared.open(repoURL)
@@ -1327,9 +1325,9 @@ private struct AboutPage: View {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         let cleanVersion = (version?.isEmpty == false ? version : nil) ?? "0.0.0"
         if let build, !build.isEmpty, build != cleanVersion {
-            return "Phlogopite v\(cleanVersion) (\(build))"
+            return "v\(cleanVersion) (\(build)) Phlogopite"
         }
-        return "Phlogopite v\(cleanVersion)"
+        return "v\(cleanVersion) Phlogopite"
     }
 }
 

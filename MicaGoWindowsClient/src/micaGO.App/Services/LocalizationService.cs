@@ -202,8 +202,8 @@ public sealed class LocalizationService
         values["statusOfflineCache"] = traditional ? "離線快取" : chinese ? "离线缓存" : "Offline cache";
         values["about"] = traditional ? "關於" : chinese ? "关于" : "About";
         values["aboutSubtitle"] = traditional ? "透過你的 Mac 在 Windows 上使用 iMessage" : chinese ? "通过你的 Mac 在 Windows 上使用 iMessage" : "iMessage on Windows, through your Mac";
-        values["version"] = "Phlogopite v{0}";
-        values["viewOnGitHub"] = traditional ? "開源地址" : chinese ? "开源地址" : "Source code";
+        values["version"] = "v{0} Phlogopite";
+        values["viewOnGitHub"] = "GitHub";
         values["bubbleColorDescription"] = traditional ? "選擇你傳送的訊息所使用的顏色。" : chinese ? "选择你发送的消息所使用的颜色。" : "Choose the color of messages you send.";
         values["customColorMode"] = traditional ? "自訂" : chinese ? "自定义" : "Custom";
         values["moreColors"] = traditional ? "更多顏色…" : chinese ? "更多颜色…" : "More colors…";

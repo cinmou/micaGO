@@ -3104,6 +3104,24 @@ class _AboutBodyState extends State<_AboutBody> {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
+                const SizedBox(height: 6),
+                InkWell(
+                  onTap: _handleVersionTap,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      'v$kAppVersionDisplay Phlogopite',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -3112,13 +3130,6 @@ class _AboutBodyState extends State<_AboutBody> {
         Card(
           child: Column(
             children: [
-              _AboutInfoTile(
-                leading: _leadingIcon(Icons.auto_awesome_rounded),
-                title: strings.t('settings.version'),
-                value: 'Phlogopite v$kAppVersionDisplay',
-                onTap: _handleVersionTap,
-              ),
-              const Divider(height: 1),
               _AboutInfoTile(
                 leading: SizedBox(
                   width: 40,
@@ -3132,19 +3143,19 @@ class _AboutBodyState extends State<_AboutBody> {
                     ),
                   ),
                 ),
-                title: strings.t('settings.openSource'),
-                value: _repository,
+                title: 'GitHub',
+                value: 'github.com/cinmou/micaGO',
                 onTap: () => _openExternal(_repository),
               ),
-              const Divider(height: 1),
-              _AboutInfoTile(
-                leading: _leadingIcon(Icons.science_outlined),
-                title: strings.t('settings.status'),
-                value: _debugUnlocked
-                    ? strings.t('settings.debugEnabled')
-                    : strings.t('settings.betaStatus'),
-                onTap: _debugUnlocked ? _confirmDisableDebugMode : null,
-              ),
+              if (_debugUnlocked) ...[
+                const Divider(height: 1),
+                _AboutInfoTile(
+                  leading: _leadingIcon(Icons.science_outlined),
+                  title: strings.t('settings.status'),
+                  value: strings.t('settings.debugEnabled'),
+                  onTap: _confirmDisableDebugMode,
+                ),
+              ],
               const Divider(height: 1),
               // C74: checks GitHub for a newer release and opens the unified
               // update dialog when a newer build is available.
