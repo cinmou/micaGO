@@ -465,6 +465,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
             _searchRequests.value++,
+        const SingleActivator(LogicalKeyboardKey.comma, control: true):
+            _openSettings,
       },
       child: content,
     );

@@ -187,6 +187,10 @@ Future<void> showMessageNotification(
         avatarPath = await circularLinuxNotificationAvatar(path);
         if (avatarPath != null) break;
       }
+      final canMarkRead =
+          chatGuid?.isNotEmpty == true &&
+          deviceId?.isNotEmpty == true &&
+          (timestampMs ?? 0) > 0;
       await plugin.show(
         notificationIdForChat(chatKey),
         conversationTitle,
@@ -200,6 +204,14 @@ Future<void> showMessageNotification(
             icon: avatarPath == null ? null : FilePathLinuxIcon(avatarPath),
             category: LinuxNotificationCategory.imReceived,
             urgency: LinuxNotificationUrgency.normal,
+            actions: canMarkRead
+                ? [
+                    LinuxNotificationAction(
+                      key: notificationReadActionId,
+                      label: readLabel,
+                    ),
+                  ]
+                : const [],
           ),
         ),
         payload: chatGuid == null
@@ -400,6 +412,10 @@ Future<void> cancelNotificationThrough(String payload) async {
   final chat = target?.chatGuid;
   final through = target?.readThrough;
   if (chat == null || through == null) return;
+  if (isLinuxDesktop) {
+    await cancelLinuxNotificationThrough(chat, through);
+    return;
+  }
   await clearChatNotificationBuffer(
     chat,
     through: through,

@@ -305,6 +305,7 @@ class ChatSelectionNotifier extends ValueNotifier<ChatSelectionBarState?> {
 class ChatListScreen extends StatefulWidget {
   final void Function(MergedChat merged)? onOpen;
   final void Function(MergedChat merged, String? initialRouteGuid)? onOpenRoute;
+  final ValueChanged<List<MergedChat>>? onChatsChanged;
   final ValueListenable<int>? searchRequests;
   final ChatSelectionNotifier? selectionBar;
   final bool compact;
@@ -314,6 +315,7 @@ class ChatListScreen extends StatefulWidget {
     super.key,
     this.onOpen,
     this.onOpenRoute,
+    this.onChatsChanged,
     this.searchRequests,
     this.selectionBar,
     this.compact = false,
@@ -335,6 +337,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
   List<MergedChat> _latestMerged = const [];
   Timer? _autoRefresh;
   String _registeredShareTargetsKey = '';
+  String? _lastLinuxTitle;
   final _scroll = ScrollController();
   late final ScrollCaptureRegistration _scrollCapture;
 
@@ -876,6 +879,25 @@ class _ChatListScreenState extends State<ChatListScreen> {
         .toList(growable: false);
   }
 
+  void _syncLinuxWindowTitle(List<MergedChat> merged, AppController app) {
+    if (!isLinuxDesktop) return;
+    var unread = 0;
+    for (final item in merged) {
+      if (app.areChatsMuted(item.routes.map((r) => r.guid))) {
+        continue;
+      }
+      if (item.unreadCount > 0) {
+        unread += item.unreadCount;
+      } else if (item.hasUnread) {
+        unread += 1;
+      }
+    }
+    final title = unread > 0 ? '($unread) micaGO' : 'micaGO';
+    if (title == _lastLinuxTitle) return;
+    _lastLinuxTitle = title;
+    unawaited(LinuxDesktop.setMainTitle(title).catchError((Object _) {}));
+  }
+
   @override
   Widget build(BuildContext context) {
     // React to the "show debug chats" preference (only active in Developer mode).
@@ -903,6 +925,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
               onRetry: () => _controller.load(),
             );
           case ChatListState.empty:
+            widget.onChatsChanged?.call(const []);
+            _syncLinuxWindowTitle(const [], context.read<AppController>());
             return RefreshIndicator(
               notificationPredicate: (notification) =>
                   !isLinuxDesktop &&
@@ -918,6 +942,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
             // one list entry. Client-side view only; real chat GUIDs are intact.
             final merged = mergeChatsByContact(chats, contacts.contactIdFor);
             _latestMerged = merged;
+            widget.onChatsChanged?.call(merged);
+            _syncLinuxWindowTitle(merged, app);
             if (_selectMode) {
               final visibleKeys = {for (final m in merged) m.key};
               _selectedKeys.removeWhere((k) => !visibleKeys.contains(k));

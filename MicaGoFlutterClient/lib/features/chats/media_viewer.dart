@@ -5,16 +5,72 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../app/linux_window_host.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/platform/linux_desktop.dart';
 import '../../core/network/api_client.dart';
 import '../../core/storage/media_cache.dart';
+import '../../core/theme_controller.dart';
 import '../../core/ui/glass_theme_widgets.dart';
+import '../../core/ui/top_banner.dart';
 import 'attachment_views.dart';
 import 'models/message_model.dart';
+
+/// Root widget rendered inside the independent Linux GTK media viewer window.
+class LinuxMediaWindowApp extends StatelessWidget {
+  final ThemeController theme;
+
+  const LinuxMediaWindowApp({super.key, required this.theme});
+
+  @override
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider<ThemeController>.value(
+      value: theme,
+      child: Consumer<ThemeController>(
+        builder: (context, theme, _) {
+          return MaterialApp(
+            title: 'micaGO',
+            debugShowCheckedModeBanner: false,
+            themeMode: ThemeMode.dark,
+            darkTheme: ThemeData.dark(useMaterial3: true),
+            locale: theme.locale,
+            supportedLocales: const [
+              Locale('en'),
+              Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+              Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+            ],
+            localizationsDelegates: const [
+              MicaLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: ValueListenableBuilder<LinuxMediaRequest?>(
+              valueListenable: LinuxMediaWindow.current,
+              builder: (context, request, _) {
+                if (request == null || request.images.isEmpty) {
+                  return const ColoredBox(color: Colors.black);
+                }
+                return MediaGalleryViewer(
+                  key: ValueKey(request.revision),
+                  api: request.api,
+                  images: request.images,
+                  initialIndex: request.initialIndex,
+                  standaloneWindow: true,
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
 
 /// Full-screen media viewer (Part H): dim background, pinch-zoom, swipe between
 /// multiple images, loading + error states. Bytes are fetched via the API
@@ -24,6 +80,7 @@ class MediaGalleryViewer extends StatefulWidget {
   final List<AttachmentModel> images;
   final int initialIndex;
   final Object? heroTag;
+  final bool standaloneWindow;
 
   const MediaGalleryViewer({
     super.key,
@@ -31,6 +88,7 @@ class MediaGalleryViewer extends StatefulWidget {
     required this.images,
     this.initialIndex = 0,
     this.heroTag,
+    this.standaloneWindow = false,
   });
 
   static Future<void> open(
@@ -39,8 +97,17 @@ class MediaGalleryViewer extends StatefulWidget {
     required List<AttachmentModel> images,
     int initialIndex = 0,
     Object? heroTag,
-  }) {
-    return Navigator.of(context).push(
+  }) async {
+    if (isLinuxDesktop &&
+        await LinuxMediaWindow.open(
+          api: api,
+          images: images,
+          initialIndex: initialIndex,
+        )) {
+      return;
+    }
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
       PageRouteBuilder(
         opaque: false,
         barrierColor: Colors.transparent,
@@ -83,6 +150,7 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer>
   bool _imageZoomed = false;
   bool _chromeVisible = true;
   double _dragOffsetY = 0;
+  bool _busyAction = false;
 
   bool get _multiTouch => _activePointers.length >= 2;
 
@@ -128,6 +196,72 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer>
     setState(() => _chromeVisible = !_chromeVisible);
   }
 
+  void _close() {
+    if (widget.standaloneWindow) {
+      unawaited(LinuxMediaWindow.close());
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _copyCurrentImage() async {
+    if (_busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      final bytes = await MediaCache.instance.attachmentDisplay(
+        widget.api,
+        widget.images[_index],
+      );
+      await LinuxDesktop.copyImage(bytes);
+      if (mounted) {
+        TopBanner.show(
+          context,
+          MicaLocalizations.of(context).t('chat.copy'),
+          kind: TopBannerKind.info,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        TopBanner.show(context, '$error', kind: TopBannerKind.error);
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _saveCurrentImage() async {
+    if (_busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      final attachment = widget.images[_index];
+      final strings = MicaLocalizations.of(context);
+      final targetPath = await LinuxDesktop.saveFile(
+        title: strings.t('chat.saveAttachment'),
+        suggestedName: attachment.displayName,
+        fromMedia: widget.standaloneWindow,
+      );
+      if (targetPath == null || targetPath.isEmpty) return;
+      final bytes = await MediaCache.instance.attachmentFull(
+        widget.api,
+        attachment.guid,
+      );
+      await File(targetPath).writeAsBytes(bytes, flush: true);
+      if (mounted) {
+        TopBanner.show(
+          context,
+          strings.t('chat.attachmentSaved'),
+          kind: TopBannerKind.info,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        TopBanner.show(context, '$error', kind: TopBannerKind.error);
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
   void _navigate(int delta) {
     final next = (_index + delta).clamp(0, widget.images.length - 1);
     if (_page.hasClients && next != _index) {
@@ -146,7 +280,8 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer>
     final dragFraction = (_dragOffsetY.abs() / 260).clamp(0.0, 1.0);
     final bgOpacity = (1.0 - dragFraction * 0.72).clamp(0.25, 1.0);
     final scale = (1.0 - dragFraction * 0.16).clamp(0.84, 1.0);
-    final allowVerticalDrag = !_imageZoomed && !_multiTouch;
+    final allowVerticalDrag =
+        !widget.standaloneWindow && !_imageZoomed && !_multiTouch;
     final showChrome = _chromeVisible && _dragOffsetY == 0;
     final content = Scaffold(
       backgroundColor: Colors.black.withValues(alpha: bgOpacity),
@@ -217,6 +352,13 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer>
                         _imageZoomed = false;
                       });
                       _prewarmAdjacent(i);
+                      if (widget.standaloneWindow) {
+                        unawaited(
+                          LinuxDesktop.setMediaTitle(
+                            LinuxMediaWindow.formatTitle(widget.images, i),
+                          ).catchError((Object _) {}),
+                        );
+                      }
                     },
                     itemBuilder: (context, i) => _ZoomableImage(
                       api: widget.api,
@@ -374,14 +516,16 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer>
                               bottom: false,
                               child: Row(
                                 children: [
-                                  IconButton(
-                                    icon: const Icon(
-                                      Icons.close,
-                                      color: Colors.white,
-                                    ),
-                                    onPressed: () =>
-                                        Navigator.of(context).pop(),
-                                  ),
+                                  if (!widget.standaloneWindow)
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.close,
+                                        color: Colors.white,
+                                      ),
+                                      onPressed: _close,
+                                    )
+                                  else
+                                    const SizedBox(width: 16),
                                   // C24: show the current file's name in the viewer.
                                   Expanded(
                                     child: Text(
@@ -405,20 +549,58 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer>
                                         ),
                                       ),
                                     ),
-                                  IconButton(
-                                    tooltip: MaterialLocalizations.of(
-                                      context,
-                                    ).showMenuTooltip,
-                                    icon: const Icon(
-                                      Icons.more_horiz,
-                                      color: Colors.white,
+                                  if (isLinuxDesktop) ...[
+                                    IconButton(
+                                      tooltip:
+                                          '${MicaLocalizations.of(context).t('chat.copy')} (Ctrl+C)',
+                                      icon: const Icon(
+                                        Icons.copy_outlined,
+                                        color: Colors.white,
+                                      ),
+                                      onPressed: _busyAction
+                                          ? null
+                                          : _copyCurrentImage,
                                     ),
-                                    onPressed: () => showAttachmentActions(
-                                      context,
-                                      api: widget.api,
-                                      attachment: widget.images[_index],
+                                    IconButton(
+                                      tooltip:
+                                          '${MicaLocalizations.of(context).t('chat.saveAttachment')} (Ctrl+S)',
+                                      icon: const Icon(
+                                        Icons.file_download_outlined,
+                                        color: Colors.white,
+                                      ),
+                                      onPressed: _busyAction
+                                          ? null
+                                          : _saveCurrentImage,
                                     ),
-                                  ),
+                                    IconButton(
+                                      tooltip: MicaLocalizations.of(
+                                        context,
+                                      ).t('chat.openAttachment'),
+                                      icon: const Icon(
+                                        Icons.open_in_new_outlined,
+                                        color: Colors.white,
+                                      ),
+                                      onPressed: () => openAttachmentExternally(
+                                        context,
+                                        api: widget.api,
+                                        attachment: widget.images[_index],
+                                      ),
+                                    ),
+                                  ] else
+                                    IconButton(
+                                      tooltip: MaterialLocalizations.of(
+                                        context,
+                                      ).showMenuTooltip,
+                                      icon: const Icon(
+                                        Icons.more_horiz,
+                                        color: Colors.white,
+                                      ),
+                                      onPressed: () => showAttachmentActions(
+                                        context,
+                                        api: widget.api,
+                                        attachment: widget.images[_index],
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -438,8 +620,12 @@ class _MediaGalleryViewerState extends State<MediaGalleryViewer>
             _navigate(-1),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
             _navigate(1),
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.escape): _close,
+        const SingleActivator(LogicalKeyboardKey.keyW, control: true): _close,
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true):
+            _saveCurrentImage,
+        const SingleActivator(LogicalKeyboardKey.keyC, control: true):
+            _copyCurrentImage,
       },
       child: Focus(autofocus: true, child: content),
     );

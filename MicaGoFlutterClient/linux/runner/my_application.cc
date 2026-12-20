@@ -22,12 +22,23 @@ struct _MyApplication {
   FlMethodChannel* desktop_channel;
   GtkWindow* main_window;
   GtkWindow* settings_window;
+  GtkWindow* media_window;
   AppIndicator* tray;
+  guint main_redraw_idle_id;
+  guint main_redraw_timeout_id;
+  guint save_state_timeout_id;
+  guint ready_timeout_id;
+  gint saved_width;
+  gint saved_height;
+  gboolean saved_maximized;
+  gboolean is_maximized;
+  gboolean main_window_ready;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 static void open_settings_window(MyApplication* self, const gchar* title);
+static int64_t open_media_window(MyApplication* self, const gchar* title);
 
 struct SecretServiceRequest {
   FlMethodCall* call;
@@ -495,19 +506,228 @@ static void read_clipboard_attachments_async(FlMethodCall* call) {
   gtk_clipboard_request_targets(clipboard, on_clipboard_targets, req);
 }
 
+static gchar* save_file_dialog(GtkWindow* parent, const gchar* title,
+                               const gchar* suggested_name) {
+  g_autoptr(GtkFileChooserNative) dialog = gtk_file_chooser_native_new(
+      title, parent, GTK_FILE_CHOOSER_ACTION_SAVE, nullptr, nullptr);
+  gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog), TRUE);
+  gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog),
+                                                 TRUE);
+  if (suggested_name != nullptr && suggested_name[0] != '\0') {
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), suggested_name);
+  }
+  const gint response = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog));
+  return response == GTK_RESPONSE_ACCEPT
+             ? gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog))
+             : nullptr;
+}
+
+static void set_window_title(GtkWindow* window, const gchar* title) {
+  if (window == nullptr || title == nullptr) return;
+  gtk_window_set_title(window, title);
+  GtkWidget* titlebar = gtk_window_get_titlebar(window);
+  if (titlebar != nullptr && GTK_IS_HEADER_BAR(titlebar)) {
+    gtk_header_bar_set_title(GTK_HEADER_BAR(titlebar), title);
+  }
+}
+
+static gchar* window_state_path() {
+  return g_build_filename(g_get_user_config_dir(), "micago",
+                          "window_state.ini", nullptr);
+}
+
+static void load_window_state(MyApplication* self) {
+  self->saved_width = 1280;
+  self->saved_height = 720;
+  self->saved_maximized = FALSE;
+  self->is_maximized = FALSE;
+  self->main_window_ready = FALSE;
+  g_autofree gchar* path = window_state_path();
+  g_autoptr(GKeyFile) key_file = g_key_file_new();
+  if (!g_key_file_load_from_file(key_file, path, G_KEY_FILE_NONE, nullptr)) {
+    return;
+  }
+  g_autoptr(GError) width_err = nullptr;
+  const gint width =
+      g_key_file_get_integer(key_file, "main", "width", &width_err);
+  if (width_err == nullptr && width >= 360 && width <= 7680) {
+    self->saved_width = width;
+  }
+  g_autoptr(GError) height_err = nullptr;
+  const gint height =
+      g_key_file_get_integer(key_file, "main", "height", &height_err);
+  if (height_err == nullptr && height >= 300 && height <= 4320) {
+    self->saved_height = height;
+  }
+  g_autoptr(GError) max_err = nullptr;
+  const gboolean maximized =
+      g_key_file_get_boolean(key_file, "main", "maximized", &max_err);
+  if (max_err == nullptr) {
+    self->saved_maximized = maximized;
+  }
+}
+
+static void capture_window_state(MyApplication* self) {
+  if (self->main_window == nullptr || !self->main_window_ready ||
+      !gtk_widget_get_visible(GTK_WIDGET(self->main_window)) ||
+      !gtk_widget_get_mapped(GTK_WIDGET(self->main_window))) {
+    return;
+  }
+  const gboolean maximized = gtk_window_is_maximized(self->main_window);
+  self->is_maximized = maximized;
+  self->saved_maximized = maximized;
+  if (!maximized) {
+    gint width = 0;
+    gint height = 0;
+    gtk_window_get_size(self->main_window, &width, &height);
+    if (width >= 360 && height >= 300) {
+      self->saved_width = width;
+      self->saved_height = height;
+    }
+  }
+}
+
+static void save_window_state(MyApplication* self) {
+  if (self->saved_width < 360 || self->saved_height < 300) return;
+  g_autofree gchar* path = window_state_path();
+  g_autofree gchar* dir = g_path_get_dirname(path);
+  g_mkdir_with_parents(dir, 0700);
+  g_autoptr(GKeyFile) key_file = g_key_file_new();
+  g_key_file_set_integer(key_file, "main", "width", self->saved_width);
+  g_key_file_set_integer(key_file, "main", "height", self->saved_height);
+  g_key_file_set_boolean(key_file, "main", "maximized", self->saved_maximized);
+  g_key_file_save_to_file(key_file, path, nullptr);
+}
+
+static void cancel_main_timers(MyApplication* self) {
+  if (self->main_redraw_idle_id != 0) {
+    g_source_remove(self->main_redraw_idle_id);
+    self->main_redraw_idle_id = 0;
+  }
+  if (self->main_redraw_timeout_id != 0) {
+    g_source_remove(self->main_redraw_timeout_id);
+    self->main_redraw_timeout_id = 0;
+  }
+  if (self->save_state_timeout_id != 0) {
+    g_source_remove(self->save_state_timeout_id);
+    self->save_state_timeout_id = 0;
+  }
+  if (self->ready_timeout_id != 0) {
+    g_source_remove(self->ready_timeout_id);
+    self->ready_timeout_id = 0;
+  }
+}
+
+static gboolean save_window_state_cb(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->save_state_timeout_id = 0;
+  save_window_state(self);
+  return G_SOURCE_REMOVE;
+}
+
+static void schedule_save_window_state(MyApplication* self) {
+  if (self->save_state_timeout_id != 0) {
+    g_source_remove(self->save_state_timeout_id);
+  }
+  self->save_state_timeout_id =
+      g_timeout_add(400, save_window_state_cb, self);
+}
+
+static void refresh_main_view(MyApplication* self) {
+  if (self->main_window == nullptr ||
+      !gtk_widget_get_visible(GTK_WIDGET(self->main_window)) ||
+      !gtk_widget_get_mapped(GTK_WIDGET(self->main_window))) {
+    return;
+  }
+  GtkWidget* child = gtk_bin_get_child(GTK_BIN(self->main_window));
+  if (!FL_IS_VIEW(child)) return;
+
+  gtk_widget_show(child);
+  gtk_widget_queue_resize(child);
+  gtk_widget_queue_draw(child);
+  if (self->desktop_channel != nullptr) {
+    g_autoptr(FlValue) arguments = fl_value_new_map();
+    fl_value_set_string_take(arguments, "viewId",
+                             fl_value_new_int(fl_view_get_id(FL_VIEW(child))));
+    fl_method_channel_invoke_method(self->desktop_channel, "viewShown",
+                                    arguments, nullptr, nullptr, nullptr);
+  }
+}
+
+static gboolean main_redraw_idle_cb(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->main_redraw_idle_id = 0;
+  refresh_main_view(self);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean main_redraw_timeout_cb(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->main_redraw_timeout_id = 0;
+  refresh_main_view(self);
+  return G_SOURCE_REMOVE;
+}
+
+static void schedule_main_redraw(MyApplication* self) {
+  if (self->main_redraw_idle_id != 0) {
+    g_source_remove(self->main_redraw_idle_id);
+    self->main_redraw_idle_id = 0;
+  }
+  if (self->main_redraw_timeout_id != 0) {
+    g_source_remove(self->main_redraw_timeout_id);
+    self->main_redraw_timeout_id = 0;
+  }
+  self->main_redraw_idle_id = g_idle_add(main_redraw_idle_cb, self);
+  // Under KDE Wayland, xdg_toplevel configure and GL surface rebinding can
+  // settle slightly after the initial map/show. Trigger one settled redraw so
+  // FlView never remains stuck on the black background color.
+  self->main_redraw_timeout_id =
+      g_timeout_add(80, main_redraw_timeout_cb, self);
+}
+
 static void show_main_window(MyApplication* self) {
   if (self->main_window == nullptr) return;
+  const gboolean was_hidden =
+      !gtk_widget_get_visible(GTK_WIDGET(self->main_window));
+  GtkWidget* child = gtk_bin_get_child(GTK_BIN(self->main_window));
+  if (child != nullptr) {
+    gtk_widget_show(child);
+  }
+  if (was_hidden) {
+    // Hiding a GTK3 window on Wayland destroys its xdg_toplevel surface.
+    // Re-apply the saved size and maximized state before mapping the new one.
+    gtk_window_set_default_size(self->main_window, self->saved_width,
+                                self->saved_height);
+    gtk_window_resize(self->main_window, self->saved_width, self->saved_height);
+  }
   gtk_widget_show(GTK_WIDGET(self->main_window));
   gtk_window_deiconify(self->main_window);
   gtk_window_present(self->main_window);
+  if (was_hidden && self->saved_maximized) {
+    gtk_window_maximize(self->main_window);
+  }
+  if (child != nullptr) {
+    gtk_widget_grab_focus(child);
+  }
+  schedule_main_redraw(self);
 }
 
 static void quit_action(GSimpleAction*, GVariant*, gpointer application) {
+  MyApplication* self = MY_APPLICATION(application);
+  capture_window_state(self);
+  save_window_state(self);
   g_application_quit(G_APPLICATION(application));
 }
 
 static void tray_open(GtkMenuItem*, gpointer user_data) {
   show_main_window(MY_APPLICATION(user_data));
+}
+
+static void tray_quit(GtkMenuItem*, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  capture_window_state(self);
+  save_window_state(self);
+  g_application_quit(G_APPLICATION(self));
 }
 
 static void tray_connection_changed(AppIndicator*, gboolean connected,
@@ -544,8 +764,8 @@ static void set_tray_enabled(MyApplication* self, gboolean enabled,
   GtkWidget* quit = gtk_menu_item_new_with_label(quit_label);
   g_signal_connect_object(open, "activate", G_CALLBACK(tray_open), self,
                           static_cast<GConnectFlags>(0));
-  g_signal_connect_swapped(quit, "activate", G_CALLBACK(g_application_quit),
-                           self);
+  g_signal_connect_object(quit, "activate", G_CALLBACK(tray_quit), self,
+                          static_cast<GConnectFlags>(0));
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), open);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), quit);
   gtk_widget_show_all(menu);
@@ -560,6 +780,8 @@ static void set_tray_enabled(MyApplication* self, gboolean enabled,
 static gboolean close_main_window(GtkWidget* window, GdkEvent*,
                                   gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  capture_window_state(self);
+  save_window_state(self);
   gboolean connected = FALSE;
   if (self->tray != nullptr) {
     g_object_get(self->tray, "connected", &connected, nullptr);
@@ -567,6 +789,9 @@ static gboolean close_main_window(GtkWidget* window, GdkEvent*,
   if (connected) {
     if (self->settings_window != nullptr) {
       gtk_widget_destroy(GTK_WIDGET(self->settings_window));
+    }
+    if (self->media_window != nullptr) {
+      gtk_widget_destroy(GTK_WIDGET(self->media_window));
     }
     gtk_widget_hide(window);
   } else {
@@ -668,7 +893,103 @@ static void desktop_method_call(FlMethodChannel*, FlMethodCall* call,
       gtk_widget_destroy(GTK_WIDGET(self->settings_window));
     }
     fl_method_call_respond_success(call, nullptr, nullptr);
+  } else if (g_strcmp0(method, "openMedia") == 0) {
+    if (self->main_window == nullptr) {
+      fl_method_call_respond_error(call, "window_unavailable",
+                                   "Main window is unavailable", nullptr,
+                                   nullptr);
+      return;
+    }
+    FlValue* arguments = fl_method_call_get_args(call);
+    FlValue* title = arguments != nullptr &&
+                             fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
+                         ? fl_value_lookup_string(arguments, "title")
+                         : nullptr;
+    const int64_t view_id = open_media_window(
+        self, title != nullptr && fl_value_get_type(title) == FL_VALUE_TYPE_STRING
+                  ? fl_value_get_string(title)
+                  : "micaGO");
+    g_autoptr(FlValue) result = fl_value_new_int(view_id);
+    fl_method_call_respond_success(call, result, nullptr);
+  } else if (g_strcmp0(method, "closeMedia") == 0) {
+    if (self->media_window != nullptr) {
+      gtk_widget_destroy(GTK_WIDGET(self->media_window));
+    }
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  } else if (g_strcmp0(method, "setMainTitle") == 0) {
+    FlValue* arguments = fl_method_call_get_args(call);
+    if (arguments != nullptr &&
+        fl_value_get_type(arguments) == FL_VALUE_TYPE_STRING) {
+      set_window_title(self->main_window, fl_value_get_string(arguments));
+    }
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  } else if (g_strcmp0(method, "setMediaTitle") == 0) {
+    FlValue* arguments = fl_method_call_get_args(call);
+    if (arguments != nullptr &&
+        fl_value_get_type(arguments) == FL_VALUE_TYPE_STRING) {
+      set_window_title(self->media_window, fl_value_get_string(arguments));
+    }
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  } else if (g_strcmp0(method, "saveFile") == 0) {
+    FlValue* arguments = fl_method_call_get_args(call);
+    const gchar* title = "Save file";
+    const gchar* suggested_name = nullptr;
+    gboolean from_media = FALSE;
+    if (arguments != nullptr &&
+        fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP) {
+      FlValue* t = fl_value_lookup_string(arguments, "title");
+      if (t != nullptr && fl_value_get_type(t) == FL_VALUE_TYPE_STRING) {
+        title = fl_value_get_string(t);
+      }
+      FlValue* name = fl_value_lookup_string(arguments, "suggestedName");
+      if (name != nullptr && fl_value_get_type(name) == FL_VALUE_TYPE_STRING) {
+        suggested_name = fl_value_get_string(name);
+      }
+      FlValue* media = fl_value_lookup_string(arguments, "fromMedia");
+      if (media != nullptr && fl_value_get_type(media) == FL_VALUE_TYPE_BOOL) {
+        from_media = fl_value_get_bool(media);
+      }
+    }
+    GtkWindow* parent = (from_media && self->media_window != nullptr)
+                            ? self->media_window
+                            : self->main_window;
+    g_autofree gchar* path = save_file_dialog(parent, title, suggested_name);
+    g_autoptr(FlValue) result =
+        path != nullptr ? fl_value_new_string(path) : fl_value_new_null();
+    fl_method_call_respond_success(call, result, nullptr);
+  } else if (g_strcmp0(method, "copyImage") == 0) {
+    FlValue* arguments = fl_method_call_get_args(call);
+    if (arguments == nullptr ||
+        fl_value_get_type(arguments) != FL_VALUE_TYPE_UINT8_LIST) {
+      fl_method_call_respond_error(call, "invalid_arguments",
+                                   "Image bytes are required", nullptr,
+                                   nullptr);
+      return;
+    }
+    const uint8_t* data = fl_value_get_uint8_list(arguments);
+    const size_t length = fl_value_get_length(arguments);
+    g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new();
+    g_autoptr(GError) error = nullptr;
+    if (!gdk_pixbuf_loader_write(loader, data, length, &error) ||
+        !gdk_pixbuf_loader_close(loader, &error)) {
+      fl_method_call_respond_error(
+          call, "decode_failed",
+          error != nullptr ? error->message : "Could not decode image", nullptr,
+          nullptr);
+      return;
+    }
+    GdkPixbuf* pixbuf = gdk_pixbuf_loader_get_pixbuf(loader);
+    if (pixbuf == nullptr) {
+      fl_method_call_respond_error(call, "decode_failed",
+                                   "Could not decode image", nullptr, nullptr);
+      return;
+    }
+    GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    gtk_clipboard_set_image(clipboard, pixbuf);
+    fl_method_call_respond_success(call, nullptr, nullptr);
   } else if (g_strcmp0(method, "quit") == 0) {
+    capture_window_state(self);
+    save_window_state(self);
     fl_method_call_respond_success(call, nullptr, nullptr);
     g_application_quit(G_APPLICATION(self));
   } else {
@@ -695,17 +1016,99 @@ static void window_focus_changed(GObject* object, GParamSpec*,
                                   nullptr, nullptr, nullptr);
 }
 
+static gboolean mark_main_window_ready_cb(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->ready_timeout_id = 0;
+  self->main_window_ready = TRUE;
+  return G_SOURCE_REMOVE;
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
-  gtk_window_present(GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(view))));
+  GtkWindow* window = GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  if (window == self->main_window && !self->main_window_ready) {
+    gtk_window_resize(window, self->saved_width, self->saved_height);
+    gtk_window_present(window);
+    if (self->saved_maximized) {
+      gtk_window_maximize(window);
+    }
+    if (self->ready_timeout_id != 0) {
+      g_source_remove(self->ready_timeout_id);
+    }
+    self->ready_timeout_id =
+        g_timeout_add(300, mark_main_window_ready_cb, self);
+    return;
+  }
+  gtk_window_present(window);
+}
+
+static gboolean main_window_map_event(GtkWidget*, GdkEvent*,
+                                      gpointer user_data) {
+  schedule_main_redraw(MY_APPLICATION(user_data));
+  return FALSE;
+}
+
+static void main_window_size_allocate(GtkWidget* widget, GtkAllocation*,
+                                      gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (!self->main_window_ready || !gtk_widget_get_visible(widget) ||
+      !gtk_widget_get_mapped(widget)) {
+    return;
+  }
+  const gboolean maximized = gtk_window_is_maximized(GTK_WINDOW(widget));
+  self->is_maximized = maximized;
+  if (maximized) return;
+  gint width = 0;
+  gint height = 0;
+  gtk_window_get_size(GTK_WINDOW(widget), &width, &height);
+  if (width >= 360 && height >= 300 &&
+      (width != self->saved_width || height != self->saved_height)) {
+    self->saved_width = width;
+    self->saved_height = height;
+    schedule_save_window_state(self);
+  }
+}
+
+static gboolean main_window_state_event(GtkWidget*, GdkEventWindowState* event,
+                                        gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  const GdkWindowState changed = event->changed_mask;
+  const GdkWindowState state = event->new_window_state;
+  self->is_maximized = (state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+  if (self->main_window_ready && (changed & GDK_WINDOW_STATE_MAXIMIZED) != 0) {
+    self->saved_maximized = self->is_maximized;
+    schedule_save_window_state(self);
+  }
+  const gboolean unwithdrawn =
+      (changed & GDK_WINDOW_STATE_WITHDRAWN) != 0 &&
+      (state & GDK_WINDOW_STATE_WITHDRAWN) == 0;
+  const gboolean deiconified =
+      (changed & GDK_WINDOW_STATE_ICONIFIED) != 0 &&
+      (state & GDK_WINDOW_STATE_ICONIFIED) == 0;
+  if (unwithdrawn || deiconified) {
+    schedule_main_redraw(self);
+  }
+  return FALSE;
 }
 
 static void main_window_destroyed(GtkWidget*, gpointer user_data) {
-  MY_APPLICATION(user_data)->main_window = nullptr;
+  MyApplication* self = MY_APPLICATION(user_data);
+  save_window_state(self);
+  cancel_main_timers(self);
+  self->main_window = nullptr;
 }
 
 static void settings_window_destroyed(GtkWidget*, gpointer user_data) {
   MY_APPLICATION(user_data)->settings_window = nullptr;
+}
+
+static void media_window_destroyed(GtkWidget*, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->media_window = nullptr;
+  if (self->desktop_channel != nullptr) {
+    fl_method_channel_invoke_method(self->desktop_channel, "mediaClosed",
+                                    nullptr, nullptr, nullptr, nullptr);
+  }
 }
 
 static void configure_window(GtkWindow* window, const gchar* title, gint width,
@@ -765,10 +1168,17 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
+  load_window_state(self);
   self->main_window = window;
   g_signal_connect(window, "destroy", G_CALLBACK(main_window_destroyed), self);
   g_signal_connect(window, "delete-event", G_CALLBACK(close_main_window), self);
-  configure_window(window, "micaGO", 1280, 720);
+  g_signal_connect(window, "map-event", G_CALLBACK(main_window_map_event),
+                   self);
+  g_signal_connect(window, "size-allocate",
+                   G_CALLBACK(main_window_size_allocate), self);
+  g_signal_connect(window, "window-state-event",
+                   G_CALLBACK(main_window_state_event), self);
+  configure_window(window, "micaGO", self->saved_width, self->saved_height);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -826,6 +1236,39 @@ static void open_settings_window(MyApplication* self, const gchar* title) {
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
+static int64_t open_media_window(MyApplication* self, const gchar* title) {
+  if (self->media_window != nullptr) {
+    set_window_title(self->media_window, title);
+    gtk_widget_show(GTK_WIDGET(self->media_window));
+    gtk_window_deiconify(self->media_window);
+    gtk_window_present(self->media_window);
+    GtkWidget* child = gtk_bin_get_child(GTK_BIN(self->media_window));
+    if (FL_IS_VIEW(child)) {
+      gtk_widget_grab_focus(child);
+      return fl_view_get_id(FL_VIEW(child));
+    }
+    return -1;
+  }
+  GtkWindow* window =
+      GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(self)));
+  self->media_window = window;
+  g_signal_connect(window, "destroy", G_CALLBACK(media_window_destroyed), self);
+  configure_window(window, title, 1040, 760);
+
+  FlView* main_view = FL_VIEW(gtk_bin_get_child(GTK_BIN(self->main_window)));
+  FlView* view = fl_view_new_for_engine(fl_view_get_engine(main_view));
+  GdkRGBA background_color;
+  gdk_rgba_parse(&background_color, "#000000");
+  fl_view_set_background_color(view, &background_color);
+  gtk_widget_show(GTK_WIDGET(view));
+  gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+  g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
+                           self);
+  gtk_widget_realize(GTK_WIDGET(view));
+  gtk_widget_grab_focus(GTK_WIDGET(view));
+  return fl_view_get_id(view);
+}
+
 // Implements GApplication::local_command_line.
 static gboolean my_application_local_command_line(GApplication* application,
                                                   gchar*** arguments,
@@ -864,16 +1307,15 @@ static void my_application_startup(GApplication* application) {
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
-
+  MyApplication* self = MY_APPLICATION(application);
+  save_window_state(self);
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
 
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  cancel_main_timers(self);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->desktop_channel);
   if (self->tray != nullptr) {

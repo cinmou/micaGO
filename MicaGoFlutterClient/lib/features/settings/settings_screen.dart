@@ -412,7 +412,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
-    return Scaffold(
+    final scaffold = Scaffold(
       backgroundColor: glass ? liquidGlassPageColor(context) : null,
       appBar: widget.separateWindow
           ? null
@@ -486,6 +486,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
         ),
       ),
+    );
+    if (!widget.separateWindow) return scaffold;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () =>
+            unawaited(LinuxDesktop.closeSettings()),
+      },
+      child: Focus(autofocus: true, child: scaffold),
     );
   }
 

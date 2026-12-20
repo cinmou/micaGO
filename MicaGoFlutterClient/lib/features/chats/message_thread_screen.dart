@@ -1502,15 +1502,17 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
               : const SizedBox(width: double.infinity),
         ),
         // C24: emoji panel slides up from the bottom, below the composer —
-        // like a keyboard/attachment panel.
-        AnimatedSize(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          alignment: Alignment.bottomCenter,
-          child: _emojiOpen
-              ? EmojiPanel(onPick: _insertEmoji)
-              : const SizedBox(width: double.infinity),
-        ),
+        // like a keyboard/attachment panel. On Linux desktop it floats above
+        // the composer as a compact popover card instead.
+        if (!isLinuxDesktop)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            alignment: Alignment.bottomCenter,
+            child: _emojiOpen
+                ? EmojiPanel(onPick: _insertEmoji)
+                : const SizedBox(width: double.infinity),
+          ),
       ],
     );
     final content = Stack(
@@ -1564,6 +1566,15 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
             ),
           ),
         ),
+        if (isLinuxDesktop && _emojiOpen && !_selectMode)
+          Positioned(
+            right: 16,
+            bottom: _bottomInset(context) + 4,
+            child: EmojiPanel(
+              onPick: _insertEmoji,
+              onClose: () => setState(() => _emojiOpen = false),
+            ),
+          ),
         Positioned.fill(
           child: IgnorePointer(
             child: Align(
@@ -1615,7 +1626,11 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         ? CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): () {
-                if (_selectMode) _exitSelectMode();
+                if (_emojiOpen) {
+                  setState(() => _emojiOpen = false);
+                } else if (_selectMode) {
+                  _exitSelectMode();
+                }
               },
               const SingleActivator(LogicalKeyboardKey.keyV, control: true):
                   () {
@@ -7295,7 +7310,8 @@ class _ComposerState extends State<_Composer> {
 /// available width).
 class EmojiPanel extends StatefulWidget {
   final void Function(String emoji) onPick;
-  const EmojiPanel({super.key, required this.onPick});
+  final VoidCallback? onClose;
+  const EmojiPanel({super.key, required this.onPick, this.onClose});
 
   // In-memory most-recently-used list (most recent first), shared across threads
   // for the session. Simple + dependency-free.
@@ -7320,11 +7336,18 @@ class _EmojiPanelState extends State<EmojiPanel> {
   String _category = EmojiPanel.categories.keys.first;
   double _height = _initialHeight;
   int _maxUnicodeVersion = initialSupportedEmojiUnicodeVersion();
+  final ScrollController _gridScroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadSupportedEmojiVersion());
+  }
+
+  @override
+  void dispose() {
+    _gridScroll.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSupportedEmojiVersion() async {
@@ -7353,6 +7376,103 @@ class _EmojiPanelState extends State<EmojiPanel> {
     final emoji = _category == 'Recent'
         ? EmojiPanel._recents
         : (visibleCategories[_category] ?? const <String>[]);
+    if (isLinuxDesktop) {
+      final viewport = MediaQuery.sizeOf(context);
+      final width = math.min(356.0, math.max(260.0, viewport.width - 32));
+      final height = math.min(320.0, math.max(220.0, viewport.height * 0.5));
+      return Material(
+        elevation: 8,
+        color: scheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: 40,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        children: [
+                          if (hasRecents)
+                            _CategoryTab(
+                              icon: Icons.history,
+                              tooltip: 'Recent',
+                              selected: _category == 'Recent',
+                              onTap: () => setState(() => _category = 'Recent'),
+                            ),
+                          for (final entry in visibleCategories.entries)
+                            _CategoryTab(
+                              icon: _iconFor(entry.key),
+                              tooltip: entry.key,
+                              selected: _category == entry.key,
+                              onTap: () =>
+                                  setState(() => _category = entry.key),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (widget.onClose != null)
+                      IconButton(
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).closeButtonTooltip,
+                        icon: const Icon(Icons.close, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: widget.onClose,
+                      ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                child: Text(
+                  _category,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Scrollbar(
+                  controller: _gridScroll,
+                  thumbVisibility: true,
+                  child: GridView.extent(
+                    controller: _gridScroll,
+                    maxCrossAxisExtent: 40,
+                    padding: const EdgeInsets.fromLTRB(8, 4, 12, 8),
+                    physics: const ClampingScrollPhysics(),
+                    children: [
+                      for (final e in emoji)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => widget.onPick(e),
+                          child: Center(
+                            child: Text(e, style: const TextStyle(fontSize: 22)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final panelBody = Column(
       children: [
         GestureDetector(
@@ -7493,10 +7613,12 @@ class _EmojiPanelState extends State<EmojiPanel> {
 
 class _CategoryTab extends StatelessWidget {
   final IconData icon;
+  final String? tooltip;
   final bool selected;
   final VoidCallback onTap;
   const _CategoryTab({
     required this.icon,
+    this.tooltip,
     required this.selected,
     required this.onTap,
   });
@@ -7507,6 +7629,7 @@ class _CategoryTab extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: IconButton(
+        tooltip: tooltip,
         onPressed: onTap,
         visualDensity: VisualDensity.compact,
         icon: Icon(

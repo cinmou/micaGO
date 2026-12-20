@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_controller.dart';
@@ -39,6 +40,7 @@ class ChatsPane extends StatefulWidget {
 
 class _ChatsPaneState extends State<ChatsPane> {
   MergedChat? _selected;
+  List<MergedChat> _visibleChats = const [];
   String? _selectedInitialRouteGuid;
   int _selectedOpenRequestId = 0;
   double _sidebarWidth = isLinuxDesktop ? 320 : _defaultSidebarWidth;
@@ -96,6 +98,24 @@ class _ChatsPaneState extends State<ChatsPane> {
     );
   }
 
+  void _stepChat(int delta) {
+    if (_visibleChats.isEmpty) return;
+    final currentIndex = _selected == null
+        ? -1
+        : _visibleChats.indexWhere((c) => c.key == _selected!.key);
+    final nextIndex = currentIndex < 0
+        ? (delta > 0 ? 0 : _visibleChats.length - 1)
+        : (currentIndex + delta).clamp(0, _visibleChats.length - 1);
+    final next = _visibleChats[nextIndex];
+    if (next.key != _selected?.key) {
+      setState(() {
+        _selected = next;
+        _selectedInitialRouteGuid = null;
+        _selectedOpenRequestId++;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
@@ -144,7 +164,7 @@ class _ChatsPaneState extends State<ChatsPane> {
                     : _chatsAccent1_50(scheme),
               );
         final compact = _compactSidebar;
-        return Row(
+        final splitView = Row(
           children: [
             AnimatedContainer(
               duration: _draggingSplitter
@@ -176,6 +196,7 @@ class _ChatsPaneState extends State<ChatsPane> {
                           selectionBar: widget.selectionBar,
                           compact: compact,
                           sidebar: true,
+                          onChatsChanged: (chats) => _visibleChats = chats,
                           onOpenRoute: (merged, initialRouteGuid) => setState(() {
                             _selected = merged;
                             _selectedInitialRouteGuid = initialRouteGuid;
@@ -208,6 +229,16 @@ class _ChatsPaneState extends State<ChatsPane> {
                     ),
             ),
           ],
+        );
+        if (!isLinuxDesktop) return splitView;
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () =>
+                _stepChat(-1),
+            const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true):
+                () => _stepChat(1),
+          },
+          child: splitView,
         );
       },
     );

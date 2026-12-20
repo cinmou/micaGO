@@ -15,6 +15,7 @@ import 'core/network/push_service.dart';
 import 'core/network/unified_push.dart';
 import 'core/storage/secure_store.dart';
 import 'core/theme_controller.dart';
+import 'features/chats/media_viewer.dart';
 import 'features/contacts/contacts_service.dart';
 import 'features/settings/message_display_controller.dart';
 
@@ -118,6 +119,7 @@ Future<void> main(List<String> args) async {
           messageDisplay: messageDisplay,
           settingsOnly: true,
         ),
+        mediaApp: LinuxMediaWindowApp(theme: theme),
       ),
     );
   } else {

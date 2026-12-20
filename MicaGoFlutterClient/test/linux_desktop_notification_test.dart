@@ -9,6 +9,7 @@ import 'package:mica_go/core/network/linux_notification_avatar.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mica_go/core/network/notification_display.dart';
+import 'package:mica_go/core/network/push_logic.dart';
 import 'package:mica_go/core/app_controller.dart';
 import 'package:mica_go/core/network/push_service.dart';
 
@@ -207,6 +208,23 @@ void main() {
     await post(plugin, 'message', 100);
     await clearSuppressedLinuxNotifications(
       (chat, message) => chat == 'chat' && message == 'message',
+    );
+    expect(plugin.cancelled, hasLength(1));
+  });
+
+  test('desktop notices expose Mark as read action and cancel through payload', () async {
+    final plugin = _Notifications();
+    await post(plugin, 'message-read', 150);
+    final actions = plugin.shown.single.details?.linux?.actions ?? const [];
+    expect(actions, hasLength(1));
+    expect(actions.single.key, notificationReadActionId);
+    expect(actions.single.label, 'Mark as read');
+    await cancelNotificationThrough(
+      notificationPayload('chat', 'device', readThrough: 100),
+    );
+    expect(plugin.cancelled, isEmpty);
+    await cancelNotificationThrough(
+      notificationPayload('chat', 'device', readThrough: 150),
     );
     expect(plugin.cancelled, hasLength(1));
   });

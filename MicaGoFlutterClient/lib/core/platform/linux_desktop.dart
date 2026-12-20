@@ -10,26 +10,40 @@ class LinuxDesktop {
   static const _channel = MethodChannel('micago/linux_desktop');
 
   static void attachWindowFocusHandler(
-    void Function(ui.ViewFocusEvent) onFocus,
-  ) {
+    void Function(ui.ViewFocusEvent) onFocus, {
+    void Function(int viewId)? onViewShown,
+    VoidCallback? onMediaClosed,
+  }) {
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'viewFocus') return;
-      final arguments = call.arguments as Map;
-      final viewId = arguments['viewId'] as int;
-      if (!ui.PlatformDispatcher.instance.views.any(
-        (view) => view.viewId == viewId,
-      )) {
-        return;
+      if (call.method == 'viewFocus') {
+        final arguments = call.arguments as Map;
+        final viewId = arguments['viewId'] as int;
+        if (!ui.PlatformDispatcher.instance.views.any(
+          (view) => view.viewId == viewId,
+        )) {
+          return;
+        }
+        onFocus(
+          ui.ViewFocusEvent(
+            viewId: viewId,
+            state: arguments['focused'] == true
+                ? ui.ViewFocusState.focused
+                : ui.ViewFocusState.unfocused,
+            direction: ui.ViewFocusDirection.undefined,
+          ),
+        );
+      } else if (call.method == 'viewShown') {
+        final arguments = call.arguments as Map;
+        final viewId = arguments['viewId'] as int;
+        if (!ui.PlatformDispatcher.instance.views.any(
+          (view) => view.viewId == viewId,
+        )) {
+          return;
+        }
+        onViewShown?.call(viewId);
+      } else if (call.method == 'mediaClosed') {
+        onMediaClosed?.call();
       }
-      onFocus(
-        ui.ViewFocusEvent(
-          viewId: viewId,
-          state: arguments['focused'] == true
-              ? ui.ViewFocusState.focused
-              : ui.ViewFocusState.unfocused,
-          direction: ui.ViewFocusDirection.undefined,
-        ),
-      );
     });
   }
 
@@ -60,6 +74,35 @@ class LinuxDesktop {
 
   static Future<void> closeSettings() =>
       _channel.invokeMethod<void>('closeSettings');
+
+  static Future<int?> openMedia(String title) =>
+      _channel.invokeMethod<int>('openMedia', {'title': title});
+
+  static Future<void> closeMedia() =>
+      _channel.invokeMethod<void>('closeMedia');
+
+  static Future<void> setMainTitle(String title) async {
+    if (!isLinuxDesktop) return;
+    await _channel.invokeMethod<void>('setMainTitle', title);
+  }
+
+  static Future<void> setMediaTitle(String title) async {
+    if (!isLinuxDesktop) return;
+    await _channel.invokeMethod<void>('setMediaTitle', title);
+  }
+
+  static Future<String?> saveFile({
+    required String title,
+    String? suggestedName,
+    bool fromMedia = false,
+  }) => _channel.invokeMethod<String>('saveFile', {
+    'title': title,
+    'suggestedName': ?suggestedName,
+    'fromMedia': fromMedia,
+  });
+
+  static Future<void> copyImage(Uint8List bytes) =>
+      _channel.invokeMethod<void>('copyImage', bytes);
 
   static Future<List<String>> pickFiles(String title) async =>
       await _channel.invokeListMethod<String>('pickFiles', title) ?? const [];

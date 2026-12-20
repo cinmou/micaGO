@@ -6,9 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:mica_go/app/linux_window_host.dart';
 import 'package:mica_go/core/app_controller.dart';
+import 'package:mica_go/core/network/api_client.dart';
 import 'package:mica_go/core/storage/secure_store.dart';
 import 'package:mica_go/core/theme_controller.dart';
+import 'package:mica_go/features/chats/media_viewer.dart';
+import 'package:mica_go/features/chats/message_thread_screen.dart';
+import 'package:mica_go/features/chats/models/message_model.dart';
 import 'package:mica_go/features/contacts/contacts_service.dart';
 import 'package:mica_go/features/settings/message_display_controller.dart';
 import 'package:mica_go/features/settings/settings_screen.dart';
@@ -385,4 +390,112 @@ void main() {
     expect(find.byType(Dialog), findsNothing);
     expect(opened, 0);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('LinuxWindowHost wakes hidden lifecycle and schedules frame on viewShown', (
+    tester,
+  ) async {
+    final app = AppController(store: _SettingsStore());
+    addTearDown(app.dispose);
+    await tester.pumpWidget(
+      LinuxWindowHost(
+        controller: app,
+        mainApp: const MaterialApp(home: Scaffold(body: Text('Main'))),
+        settingsApp: const MaterialApp(home: Scaffold(body: Text('Settings'))),
+      ),
+      wrapWithView: false,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    expect(tester.binding.lifecycleState, AppLifecycleState.hidden);
+    expect(tester.binding.framesEnabled, isFalse);
+
+    final viewId = tester.view.viewId;
+    final codec = const StandardMethodCodec();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'micago/linux_desktop',
+      codec.encodeMethodCall(MethodCall('viewShown', {'viewId': viewId})),
+      (_) {},
+    );
+
+    expect(tester.binding.lifecycleState, AppLifecycleState.inactive);
+    expect(tester.binding.framesEnabled, isTrue);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(find.text('Main'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Linux EmojiPanel renders compact desktop card with close button', (
+    tester,
+  ) async {
+    var closed = false;
+    String? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EmojiPanel(
+            onPick: (emoji) => picked = emoji,
+            onClose: () => closed = true,
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(Scrollbar), findsWidgets);
+    expect(find.text('Smileys'), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsOneWidget);
+    await tester.tap(find.text('😀'));
+    expect(picked, '😀');
+    await tester.tap(find.byIcon(Icons.close));
+    expect(closed, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Linux MediaGalleryViewer opens independent media window', (
+    tester,
+  ) async {
+    const channel = MethodChannel('micago/linux_desktop');
+    String? openedTitle;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'openMedia') {
+        openedTitle = (call.arguments as Map)['title'] as String?;
+        return 42;
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      LinuxMediaWindow.handleClosed();
+    });
+    final attachment = AttachmentModel(
+      guid: 'att-1',
+      mimeType: 'image/png',
+      transferName: 'photo.png',
+      downloadUrl: '/api/attachments/att-1/download',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => MediaGalleryViewer.open(
+                context,
+                api: _StubMediaApi(),
+                images: [attachment],
+              ),
+              child: const Text('View'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('View'));
+    await tester.pumpAndSettle();
+    expect(openedTitle, 'photo.png — micaGO');
+    expect(LinuxMediaWindow.viewId.value, 42);
+    expect(find.byType(MediaGalleryViewer), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+}
+
+class _StubMediaApi implements ApiClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
