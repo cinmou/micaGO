@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'package:characters/characters.dart';
 import 'package:micago_conversations/micago_conversations.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -79,6 +80,70 @@ const List<String> defaultNotificationQuickReplies = <String>[
   'Talk later',
 ];
 
+const int maxNotificationQuickReplies = 4;
+const int maxNotificationQuickReplyLength = 60;
+const String notificationQuickReplyEnabledStorageKey =
+    'micago.notifications.quickReplyEnabled';
+const String notificationQuickRepliesStorageKey =
+    'micago.notifications.quickReplies';
+
+List<String> localizedDefaultNotificationQuickReplies(
+  MicaLocalizations strings,
+) => <String>[
+  strings.t('notif.quickReply1'),
+  strings.t('notif.quickReply2'),
+  strings.t('notif.quickReply3'),
+  strings.t('notif.quickReply4'),
+];
+
+/// Normalizes user-provided quick replies: trims whitespace, collapses line
+/// breaks, removes blank or duplicate entries, clamps each phrase length, and
+/// keeps at most [maxNotificationQuickReplies] items.
+List<String> normalizeNotificationQuickReplies(Iterable<String> raw) {
+  final out = <String>[];
+  final seen = <String>{};
+  for (final item in raw) {
+    final cleaned = item.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty) continue;
+    final clipped = cleaned.characters.length > maxNotificationQuickReplyLength
+        ? cleaned.characters.take(maxNotificationQuickReplyLength).toString()
+        : cleaned;
+    if (seen.add(clipped)) {
+      out.add(clipped);
+      if (out.length >= maxNotificationQuickReplies) break;
+    }
+  }
+  return out;
+}
+
+/// Decodes persisted custom quick replies. Returns `null` when no custom list
+/// is stored (so callers fall back to localized defaults).
+List<String>? decodeNotificationQuickReplies(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return null;
+    return normalizeNotificationQuickReplies(
+      decoded.whereType<String>(),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+String encodeNotificationQuickReplies(Iterable<String> replies) =>
+    jsonEncode(normalizeNotificationQuickReplies(replies));
+
+List<String> resolveNotificationQuickReplies(
+  List<String>? customReplies,
+  List<String> localizedDefaults,
+) {
+  if (customReplies == null) {
+    return normalizeNotificationQuickReplies(localizedDefaults);
+  }
+  return normalizeNotificationQuickReplies(customReplies);
+}
+
 /// The Android channel created at init time. High importance so messages can
 /// surface as heads-up notifications.
 const AndroidNotificationChannel messageNotificationChannel =
@@ -150,6 +215,7 @@ Future<void> showMessageNotification(
   String replyLabel = 'Reply',
   String replyHint = 'Message',
   String readLabel = 'Mark as read',
+  bool quickReplyEnabled = true,
   List<String> replyChoices = defaultNotificationQuickReplies,
   required String senderName,
   required String conversationTitle,
@@ -339,6 +405,33 @@ Future<void> showMessageNotification(
       /* System limits must not suppress message delivery. */
     }
   }
+  final effectiveReplyChoices = normalizeNotificationQuickReplies(replyChoices);
+  final canAttachActions =
+      chatGuid?.isNotEmpty == true && deviceId?.isNotEmpty == true;
+  final actions = <AndroidNotificationAction>[
+    if (canAttachActions && quickReplyEnabled)
+      AndroidNotificationAction(
+        notificationReplyActionId,
+        replyLabel,
+        allowGeneratedReplies: true,
+        inputs: [
+          AndroidNotificationActionInput(
+            label: replyHint,
+            choices: effectiveReplyChoices,
+            allowFreeFormInput: true,
+          ),
+        ],
+        cancelNotification: false,
+        showsUserInterface: false,
+      ),
+    if (canAttachActions && through > 0)
+      AndroidNotificationAction(
+        notificationReadActionId,
+        readLabel,
+        cancelNotification: false,
+        showsUserInterface: false,
+      ),
+  ];
   final android = AndroidNotificationDetails(
     messageChannelId,
     messageChannelName,
@@ -352,31 +445,7 @@ Future<void> showMessageNotification(
     shortcutId: shortcutId,
     largeIcon: largeIcon,
     when: ts,
-    actions: chatGuid?.isNotEmpty == true && deviceId?.isNotEmpty == true
-        ? [
-            AndroidNotificationAction(
-              notificationReplyActionId,
-              replyLabel,
-              allowGeneratedReplies: true,
-              inputs: [
-                AndroidNotificationActionInput(
-                  label: replyHint,
-                  choices: replyChoices,
-                  allowFreeFormInput: true,
-                ),
-              ],
-              cancelNotification: false,
-              showsUserInterface: false,
-            ),
-            if (through > 0)
-              AndroidNotificationAction(
-                notificationReadActionId,
-                readLabel,
-                cancelNotification: false,
-                showsUserInterface: false,
-              ),
-          ]
-        : null,
+    actions: actions.isEmpty ? null : actions,
   );
 
   await plugin.show(

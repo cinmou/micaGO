@@ -424,6 +424,7 @@ Future<String?> showAppTextInput({
   String initialText = '',
   String? hint,
   int maxLines = 6,
+  int? maxLength,
 }) => showAppDialog<String>(
   context: context,
   builder: (context) => _TextInputDialog(
@@ -433,6 +434,7 @@ Future<String?> showAppTextInput({
     initialText: initialText,
     hint: hint,
     maxLines: maxLines,
+    maxLength: maxLength,
   ),
 );
 
@@ -444,10 +446,12 @@ class _TextInputDialog extends StatefulWidget {
     required this.initialText,
     required this.hint,
     required this.maxLines,
+    required this.maxLength,
   });
   final String title, confirmLabel, cancelLabel, initialText;
   final String? hint;
   final int maxLines;
+  final int? maxLength;
   @override
   State<_TextInputDialog> createState() => _TextInputDialogState();
 }
@@ -468,6 +472,13 @@ class _TextInputDialogState extends State<_TextInputDialog> {
       autofocus: true,
       minLines: 1,
       maxLines: widget.maxLines,
+      maxLength: widget.maxLength,
+      textInputAction: widget.maxLines == 1
+          ? TextInputAction.done
+          : TextInputAction.newline,
+      onSubmitted: widget.maxLines == 1
+          ? (_) => Navigator.pop(context, controller.text.trim())
+          : null,
       decoration: InputDecoration(hintText: widget.hint),
     ),
     cancelLabel: widget.cancelLabel,

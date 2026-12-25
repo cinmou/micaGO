@@ -3,8 +3,8 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <MicaGoVersion>1.0.0</MicaGoVersion>
-    <MicaGoBuildNumber>124</MicaGoBuildNumber>
+    <MicaGoVersion>2.0.1</MicaGoVersion>
+    <MicaGoBuildNumber>126</MicaGoBuildNumber>
     <Version>$(MicaGoVersion)</Version>
     <AssemblyVersion>$(MicaGoVersion).$(MicaGoBuildNumber)</AssemblyVersion>
     <FileVersion>$(MicaGoVersion).$(MicaGoBuildNumber)</FileVersion>

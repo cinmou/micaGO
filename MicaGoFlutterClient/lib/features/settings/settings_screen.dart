@@ -1152,6 +1152,24 @@ class _NotificationsCardState extends State<_NotificationsCard> {
     }
   }
 
+  String _quickRepliesSummary(AppController app, MicaLocalizations strings) {
+    final replies = app.effectiveNotificationQuickReplies(strings);
+    if (replies.isEmpty) return strings.t('notif.quickReplyNone');
+    return replies.join(' · ');
+  }
+
+  void _openQuickReplies(BuildContext context) {
+    final strings = MicaLocalizations.of(context);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _SettingsSubPage(
+          title: strings.t('notif.quickReplyCustom'),
+          child: const _NotificationQuickRepliesPage(),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
@@ -1259,9 +1277,324 @@ class _NotificationsCardState extends State<_NotificationsCard> {
               value: app.keepAliveEnabled,
               onChanged: (v) => app.setKeepAliveEnabled(v),
             ),
+            const Divider(height: 1),
+            MicaGlassSwitchTile(
+              secondary: _leadingIcon(Icons.reply_outlined),
+              title: Text(strings.t('notif.quickReply')),
+              value: app.notificationQuickReplyEnabled,
+              onChanged: (v) => app.setNotificationQuickReplyEnabled(v),
+            ),
+            if (app.notificationQuickReplyEnabled) ...[
+              const Divider(height: 1),
+              if (miuix)
+                MiuixArrowPreference(
+                  title: strings.t('notif.quickReplyCustom'),
+                  summary: _quickRepliesSummary(app, strings),
+                  startAction: wrapMiuixStartAction(
+                    _leadingIcon(Icons.short_text_rounded),
+                  ),
+                  onClick: () => _openQuickReplies(context),
+                )
+              else
+                ListTile(
+                  leading: _leadingIcon(Icons.short_text_rounded),
+                  title: Text(strings.t('notif.quickReplyCustom')),
+                  subtitle: Text(
+                    _quickRepliesSummary(app, strings),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _openQuickReplies(context),
+                ),
+            ],
           ],
         ],
       ),
+    );
+  }
+}
+
+class _NotificationQuickRepliesPage extends StatelessWidget {
+  const _NotificationQuickRepliesPage();
+
+  Future<void> _editReply(
+    BuildContext context,
+    AppController app,
+    List<String> current, {
+    int? index,
+  }) async {
+    final strings = MicaLocalizations.of(context);
+    final result = await showAppTextInput(
+      context: context,
+      title: index == null
+          ? strings.t('notif.quickReplyAdd')
+          : strings.t('notif.quickReplyEdit'),
+      confirmLabel: strings.t('notif.quickReplySave'),
+      cancelLabel: strings.t('settings.cancel'),
+      initialText: index == null ? '' : current[index],
+      hint: strings.t('notif.quickReplyHint'),
+      maxLines: 1,
+      maxLength: maxNotificationQuickReplyLength,
+    );
+    if (result == null) return;
+    final normalized = normalizeNotificationQuickReplies([result]);
+    if (normalized.isEmpty) return;
+    final cleaned = normalized.first;
+    final duplicate = [
+      for (var i = 0; i < current.length; i++)
+        if (i != index && current[i] == cleaned) i,
+    ].isNotEmpty;
+    if (duplicate) {
+      if (context.mounted) {
+        TopBanner.show(context, strings.t('notif.quickReplyDuplicate'));
+      }
+      return;
+    }
+    final next = List<String>.from(current);
+    if (index == null) {
+      if (next.length >= maxNotificationQuickReplies) return;
+      next.add(cleaned);
+    } else {
+      next[index] = cleaned;
+    }
+    await app.setCustomNotificationQuickReplies(next);
+  }
+
+  Future<void> _removeReply(
+    AppController app,
+    List<String> current,
+    int index,
+  ) async {
+    final next = List<String>.from(current)..removeAt(index);
+    await app.setCustomNotificationQuickReplies(next);
+  }
+
+  Future<void> _reorderReply(
+    AppController app,
+    List<String> current,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    if (oldIndex < 0 || oldIndex >= current.length) return;
+    var target = newIndex;
+    if (target > oldIndex) target -= 1;
+    if (target == oldIndex || target < 0 || target >= current.length) return;
+    final next = List<String>.from(current);
+    final moved = next.removeAt(oldIndex);
+    next.insert(target, moved);
+    await app.setCustomNotificationQuickReplies(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppController>();
+    final strings = MicaLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
+    final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
+    final miuixTheme = miuix ? MiuixTheme.of(context) : null;
+    final replies = app.effectiveNotificationQuickReplies(strings);
+    final isCustom = app.customNotificationQuickReplies != null;
+    final canAdd = replies.length < maxNotificationQuickReplies;
+    final topPad = glass ? micaGlassTopClearance(context, extra: 8) : 16.0;
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        miuix ? 12 : 16,
+        topPad,
+        miuix ? 12 : 16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        Card(
+          child: Column(
+            children: [
+              if (replies.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 20,
+                  ),
+                  child: Text(
+                    strings.t('notif.quickReplyNone'),
+                    style:
+                        (miuixTheme?.textStyles.body2 ??
+                                Theme.of(context).textTheme.bodyMedium)
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                )
+              else
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  proxyDecorator: (child, _, _) => Material(
+                    elevation: 3,
+                    color: Theme.of(context).cardTheme.color ?? scheme.surface,
+                    borderRadius: BorderRadius.circular(miuix ? 16 : 12),
+                    child: child,
+                  ),
+                  onReorder: (oldIndex, newIndex) => unawaited(
+                    _reorderReply(app, replies, oldIndex, newIndex),
+                  ),
+                  itemCount: replies.length,
+                  itemBuilder: (context, i) {
+                    final item = replies[i];
+                    return Column(
+                      key: ValueKey('quick-reply-row-$i-$item'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (i > 0) const Divider(height: 1),
+                        InkWell(
+                          key: ValueKey('quick-reply-item-$i'),
+                          onTap: () => unawaited(
+                            _editReply(context, app, replies, index: i),
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: miuix ? 14 : 12,
+                              vertical: miuix ? 8 : 4,
+                            ),
+                            child: Row(
+                              children: [
+                                ReorderableDragStartListener(
+                                  index: i,
+                                  child: Tooltip(
+                                    message: strings.t(
+                                      'notif.quickReplyReorder',
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Icon(
+                                        Icons.drag_handle_rounded,
+                                        size: 20,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    item,
+                                    style: miuix
+                                        ? miuixTheme!.textStyles.headline1
+                                              .copyWith(
+                                                color:
+                                                    miuixTheme.colors.onSurface,
+                                              )
+                                        : Theme.of(context).textTheme.bodyLarge,
+                                  ),
+                                ),
+                                IconButton(
+                                  key: ValueKey('quick-reply-delete-$i'),
+                                  tooltip: strings.t('notif.quickReplyRemove'),
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                  onPressed: () =>
+                                      unawaited(_removeReply(app, replies, i)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              if (canAdd) ...[
+                if (replies.isNotEmpty) const Divider(height: 1),
+                InkWell(
+                  key: const ValueKey('quick-reply-add'),
+                  onTap: () => unawaited(_editReply(context, app, replies)),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: miuix ? 16 : 16,
+                      vertical: miuix ? 14 : 14,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.add_rounded,
+                          size: 22,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            strings.t('notif.quickReplyAdd'),
+                            style:
+                                (miuix
+                                        ? miuixTheme!.textStyles.headline1
+                                        : Theme.of(context).textTheme.bodyLarge)
+                                    ?.copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  strings
+                      .t('notif.quickReplyCustomSubtitle')
+                      .replaceAll('{max}', '$maxNotificationQuickReplies'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                '${replies.length}/$maxNotificationQuickReplies',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (isCustom) ...[
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: miuix
+                ? MicaMiuixButton(
+                    label: strings.t('notif.quickReplyReset'),
+                    onPressed: () =>
+                        unawaited(app.setCustomNotificationQuickReplies(null)),
+                  )
+                : glass
+                ? MicaGlassButton(
+                    expand: true,
+                    height: 46,
+                    label: strings.t('notif.quickReplyReset'),
+                    onPressed: () =>
+                        unawaited(app.setCustomNotificationQuickReplies(null)),
+                  )
+                : OutlinedButton(
+                    onPressed: () =>
+                        unawaited(app.setCustomNotificationQuickReplies(null)),
+                    child: Text(strings.t('notif.quickReplyReset')),
+                  ),
+          ),
+        ],
+      ],
     );
   }
 }

@@ -30,14 +30,21 @@ void main() {
   });
 
   group('EmojiCatalog compatibility', () {
-    test('omits national/regional flags completely', () {
-      expect(kEmojiCategories.containsKey('Flags'), isFalse);
-      final regionalIndicator = RegExp(r'[\u{1F1E6}-\u{1F1FF}]', unicode: true);
-      for (final glyphs in kEmojiCategories.values) {
-        for (final g in glyphs) {
-          expect(regionalIndicator.hasMatch(g), isFalse, reason: 'Found flag: $g');
-        }
-      }
+    test('includes Flags category and filters newer flag sequences by Unicode version', () {
+      expect(kEmojiCategories.containsKey('Flags'), isTrue);
+      expect(kEmojiCategories['Flags'], containsAll(['🇨🇳', '🇺🇸', '🏳️‍🌈', '🏳️‍⚧️', '🏴‍☠️']));
+
+      final api24 = emojiCategoriesForUnicodeVersion(
+        maxEmojiUnicodeVersionForAndroidSdk(24),
+      );
+      expect(api24['Flags'], containsAll(['🇨🇳', '🇺🇸', '🏳️‍🌈']));
+      expect(api24['Flags'], isNot(contains('🏳️‍⚧️')));
+      expect(api24['Flags'], isNot(contains('🏴‍☠️')));
+
+      final api34 = emojiCategoriesForUnicodeVersion(
+        maxEmojiUnicodeVersionForAndroidSdk(34),
+      );
+      expect(api34['Flags'], containsAll(['🇨🇳', '🇺🇸', '🏳️‍⚧️', '🏴‍☠️']));
     });
 
     test('filters newer Unicode emoji cleanly for older Android SDK levels', () {

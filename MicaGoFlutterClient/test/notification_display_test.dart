@@ -194,4 +194,79 @@ void main() {
       expect(args!['personAvatarDrawableResource'], androidTestContactAvatar);
     },
   );
+  test(
+    'quickReplyEnabled false omits Reply action while keeping Mark as read',
+    () async {
+      await showMessageNotification(
+        plugin,
+        chatGuid: 'no-reply-chat',
+        messageGuid: 'm1',
+        deviceId: 'device',
+        senderName: 'Alice',
+        conversationTitle: 'Alice',
+        body: 'Ping',
+        timestampMs: 500,
+        quickReplyEnabled: false,
+      );
+      final android = shown.last['platformSpecifics'] as Map;
+      final actions = (android['actions'] as List).cast<Map>();
+      expect(actions.map((a) => a['id']), [notificationReadActionId]);
+
+      await showMessageNotification(
+        plugin,
+        chatGuid: 'no-reply-no-ts',
+        messageGuid: 'm2',
+        deviceId: 'device',
+        senderName: 'Bob',
+        conversationTitle: 'Bob',
+        body: 'Ping',
+        quickReplyEnabled: false,
+      );
+      final androidNoActions = shown.last['platformSpecifics'] as Map;
+      expect(androidNoActions['actions'], isNull);
+    },
+  );
+  test(
+    'custom quick replies normalize, cap at 4, and round-trip through storage',
+    () async {
+      final normalized = normalizeNotificationQuickReplies([
+        '  On it  ',
+        '',
+        'On it',
+        'Call\nme',
+        '1',
+        '2',
+        '3',
+      ]);
+      expect(normalized, ['On it', 'Call me', '1', '2']);
+
+      final encoded = encodeNotificationQuickReplies(normalized);
+      expect(decodeNotificationQuickReplies(encoded), normalized);
+      expect(decodeNotificationQuickReplies(null), isNull);
+      expect(decodeNotificationQuickReplies('[]'), isEmpty);
+
+      expect(
+        resolveNotificationQuickReplies(null, ['A', 'B', 'C', 'D']),
+        ['A', 'B', 'C', 'D'],
+      );
+      expect(resolveNotificationQuickReplies([], ['A', 'B', 'C', 'D']), isEmpty);
+
+      await showMessageNotification(
+        plugin,
+        chatGuid: 'custom-reply-chat',
+        messageGuid: 'm3',
+        deviceId: 'device',
+        senderName: 'Alice',
+        conversationTitle: 'Alice',
+        body: 'Hello',
+        timestampMs: 600,
+        quickReplyEnabled: true,
+        replyChoices: ['A', 'B', 'C', 'D', 'E'],
+      );
+      final android = shown.last['platformSpecifics'] as Map;
+      final actions = (android['actions'] as List).cast<Map>();
+      final replyInput = (actions.first['inputs'] as List).first as Map;
+      expect(replyInput['choices'], ['A', 'B', 'C', 'D']);
+    },
+  );
 }

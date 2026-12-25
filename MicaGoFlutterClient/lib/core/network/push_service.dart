@@ -485,7 +485,10 @@ class PushService {
             replyLabel: MicaLocalizations.current.t('notif.reply'),
             replyHint: MicaLocalizations.current.t('common.message'),
             readLabel: MicaLocalizations.current.t('notif.markRead'),
-            replyChoices: _localizedQuickReplies(MicaLocalizations.current),
+            quickReplyEnabled: app.notificationQuickReplyEnabled,
+            replyChoices: app.effectiveNotificationQuickReplies(
+              MicaLocalizations.current,
+            ),
             messageGuid: messageGuid,
             senderName: senderName,
             senderKey: senderKey,
@@ -708,7 +711,16 @@ Future<void> showPushNotificationData(Map<String, dynamic> data) async {
       ? notificationConversationTitle(data)
       : sender;
   final testAvatar = isTestContactPush(data) ? androidTestContactAvatar : null;
-  final strings = MicaLocalizations.current;
+  final strings = await _resolveNotificationStrings(store);
+  bool quickReplyEnabled = true;
+  List<String>? customQuickReplies;
+  try {
+    quickReplyEnabled =
+        await store.readValue(notificationQuickReplyEnabledStorageKey) != '0';
+    customQuickReplies = decodeNotificationQuickReplies(
+      await store.readValue(notificationQuickRepliesStorageKey),
+    );
+  } catch (_) {}
   await showMessageNotification(
     plugin,
     chatGuid: chatGuid,
@@ -716,7 +728,11 @@ Future<void> showPushNotificationData(Map<String, dynamic> data) async {
     replyLabel: strings.t('notif.reply'),
     replyHint: strings.t('common.message'),
     readLabel: strings.t('notif.markRead'),
-    replyChoices: _localizedQuickReplies(strings),
+    quickReplyEnabled: quickReplyEnabled,
+    replyChoices: resolveNotificationQuickReplies(
+      customQuickReplies,
+      localizedDefaultNotificationQuickReplies(strings),
+    ),
     messageGuid: (data['messageGuid'] as String?) ?? '',
     senderName: sender,
     senderKey: data['handle'] as String? ?? sender,
@@ -731,12 +747,16 @@ Future<void> showPushNotificationData(Map<String, dynamic> data) async {
   );
 }
 
-List<String> _localizedQuickReplies(MicaLocalizations strings) => <String>[
-  strings.t('notif.quickReply1'),
-  strings.t('notif.quickReply2'),
-  strings.t('notif.quickReply3'),
-  strings.t('notif.quickReply4'),
-];
+/// Resolves notification strings honoring the user's saved App Language
+/// preference (`micago.theme.lang`) even in a cold background push isolate.
+Future<MicaLocalizations> _resolveNotificationStrings(SecureStore store) async {
+  try {
+    final savedLang = await store.readValue('micago.theme.lang');
+    return MicaLocalizations.fromSavedLanguage(savedLang);
+  } catch (_) {
+    return MicaLocalizations.current;
+  }
+}
 
 /// C30: top-level handler for a notification action triggered while the app is
 /// backgrounded/killed (runs in a background isolate). Handles the inline reply
@@ -799,12 +819,16 @@ Future<String> handleNotificationReply(
     }
     if (result == 'reply sent') {
       await cancelNotificationThrough(payload);
+      await plugin.cancel(notificationIdForMessage('reply-status:$guid'));
     } else {
+      final strings = app != null
+          ? MicaLocalizations.current
+          : await _resolveNotificationStrings(SecureStore());
       final message = result == 'reply pending'
-          ? 'Delivery is awaiting confirmation. Open micaGO to check before resending.'
+          ? strings.t('notif.replyPending')
           : result == 'reply rejected'
-          ? 'Device credential rejected. Open micaGO to pair again.'
-          : 'Reply could not be sent. Open micaGO to send your message.';
+          ? strings.t('notif.replyRejected')
+          : strings.t('notif.replyFailed');
       await plugin.show(
         notificationIdForMessage('reply-status:$guid'),
         'micaGO',

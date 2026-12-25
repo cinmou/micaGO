@@ -63,7 +63,9 @@ public sealed partial class ShellPage : Page
     private bool _windowActive = true;
     private bool _shellReady;
     internal bool IsShellReady => _shellReady && _viewModel is not null && !_shutDown;
+    internal bool HasTaskbarUnread => _viewModel?.HasTaskbarUnread == true;
     public event EventHandler? DiagnosticsChanged;
+    public event EventHandler<bool>? TaskbarUnreadChanged;
 
     internal void SetWindowActive(bool active)
     {
@@ -201,6 +203,7 @@ public sealed partial class ShellPage : Page
         _viewModel.StateChanged += ViewModel_StateChanged;
         _viewModel.RealtimeChanged += ViewModel_RealtimeChanged;
         _viewModel.DiagnosticsChanged += ViewModel_DiagnosticsChanged;
+        _viewModel.TaskbarUnreadChanged += ViewModel_TaskbarUnreadChanged;
         _viewModel.Chats.Mutated += ChatRows_Mutated;
         _viewModel.Messages.CollectionChanged += Messages_CollectionChanged;
         ChatList.ItemsSource = _viewModel.Chats;
@@ -213,6 +216,7 @@ public sealed partial class ShellPage : Page
             _shellReady = true;
             UpdateConversationViewed();
             UpdateTrayContacts();
+            TaskbarUnreadChanged?.Invoke(this, _viewModel.HasTaskbarUnread);
             if (!await App.TryConsumePendingNotificationActivationAsync(this) && _viewModel.Chats.Count > 0)
             {
                 ChatList.SelectedIndex = 0;
@@ -331,6 +335,7 @@ public sealed partial class ShellPage : Page
     }
 
     private void ViewModel_DiagnosticsChanged(object? sender, EventArgs e) => DiagnosticsChanged?.Invoke(this, EventArgs.Empty);
+    private void ViewModel_TaskbarUnreadChanged(object? sender, bool hasUnread) => TaskbarUnreadChanged?.Invoke(this, hasUnread);
 
     public RealtimeDiagnosticsSnapshot? GetRealtimeDiagnostics() => _viewModel?.GetRealtimeDiagnostics();
     public Task SyncNowAsync() => _viewModel?.SyncNowAsync() ?? Task.CompletedTask;
@@ -1396,6 +1401,7 @@ public sealed partial class ShellPage : Page
             viewModel.StateChanged -= ViewModel_StateChanged;
             viewModel.RealtimeChanged -= ViewModel_RealtimeChanged;
             viewModel.DiagnosticsChanged -= ViewModel_DiagnosticsChanged;
+            viewModel.TaskbarUnreadChanged -= ViewModel_TaskbarUnreadChanged;
             viewModel.Chats.Mutated -= ChatRows_Mutated;
             viewModel.Messages.CollectionChanged -= Messages_CollectionChanged;
             await viewModel.DisposeAsync();

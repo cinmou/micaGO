@@ -20,7 +20,16 @@ import 'network/endpoint_utils.dart';
 import 'network/device_identity.dart';
 import 'network/notification_contact_cache.dart';
 import 'network/notification_display.dart'
-    show clearSystemNotificationState, clearSuppressedLinuxNotifications;
+    show
+        clearSystemNotificationState,
+        clearSuppressedLinuxNotifications,
+        decodeNotificationQuickReplies,
+        encodeNotificationQuickReplies,
+        localizedDefaultNotificationQuickReplies,
+        normalizeNotificationQuickReplies,
+        notificationQuickRepliesStorageKey,
+        notificationQuickReplyEnabledStorageKey,
+        resolveNotificationQuickReplies;
 import 'platform/linux_desktop.dart';
 import 'l10n/app_localizations.dart';
 import 'network/push_logic.dart';
@@ -420,6 +429,8 @@ class AppController extends ChangeNotifier {
   }
 
   bool _inAppNotificationsEnabled = false;
+  bool _notificationQuickReplyEnabled = true;
+  List<String>? _customNotificationQuickReplies;
   bool _linuxTrayEnabled = false;
   bool get linuxTrayEnabled => _linuxTrayEnabled;
   bool _linuxTrayBusy = false;
@@ -455,6 +466,45 @@ class AppController extends ChangeNotifier {
     if (_inAppNotificationsEnabled == enabled) return;
     _inAppNotificationsEnabled = enabled;
     await store.writeValue(inAppNotificationsStorageKey, enabled ? '1' : '0');
+    notifyListeners();
+  }
+
+  bool get notificationQuickReplyEnabled => _notificationQuickReplyEnabled;
+
+  List<String>? get customNotificationQuickReplies =>
+      _customNotificationQuickReplies == null
+      ? null
+      : List<String>.unmodifiable(_customNotificationQuickReplies!);
+
+  List<String> effectiveNotificationQuickReplies(MicaLocalizations strings) =>
+      resolveNotificationQuickReplies(
+        _customNotificationQuickReplies,
+        localizedDefaultNotificationQuickReplies(strings),
+      );
+
+  Future<void> setNotificationQuickReplyEnabled(bool enabled) async {
+    if (_notificationQuickReplyEnabled == enabled) return;
+    _notificationQuickReplyEnabled = enabled;
+    await store.writeValue(
+      notificationQuickReplyEnabledStorageKey,
+      enabled ? '1' : '0',
+    );
+    notifyListeners();
+  }
+
+  Future<void> setCustomNotificationQuickReplies(List<String>? replies) async {
+    if (replies == null) {
+      _customNotificationQuickReplies = null;
+      await store.deleteValue(notificationQuickRepliesStorageKey);
+      notifyListeners();
+      return;
+    }
+    final normalized = normalizeNotificationQuickReplies(replies);
+    _customNotificationQuickReplies = normalized;
+    await store.writeValue(
+      notificationQuickRepliesStorageKey,
+      encodeNotificationQuickReplies(normalized),
+    );
     notifyListeners();
   }
 
@@ -901,6 +951,11 @@ class AppController extends ChangeNotifier {
     }
     _inAppNotificationsEnabled =
         await store.readValue(inAppNotificationsStorageKey) == '1';
+    _notificationQuickReplyEnabled =
+        await store.readValue(notificationQuickReplyEnabledStorageKey) != '0';
+    _customNotificationQuickReplies = decodeNotificationQuickReplies(
+      await store.readValue(notificationQuickRepliesStorageKey),
+    );
     final savedPreview = (await store.readValue(notificationPreviewStorageKey))
         ?.trim();
     if (savedPreview == 'none' ||

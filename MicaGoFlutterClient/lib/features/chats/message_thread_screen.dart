@@ -2,9 +2,11 @@ import '../../core/ui/linux_context_actions.dart';
 import '../../core/platform/linux_desktop.dart';
 import '../../core/ui/app_dialog.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:characters/characters.dart';
 import 'package:confetti/confetti.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
@@ -27,6 +29,7 @@ import 'realtime_event_helpers.dart' as rt;
 import '../../core/theme_controller.dart';
 import '../../core/storage/local_cache_store.dart';
 import '../../core/storage/media_cache.dart';
+import '../../core/storage/secure_store.dart';
 import '../../core/ui/glass_theme_widgets.dart';
 import '../../core/ui/miuix_theme_widgets.dart';
 import '../../core/ui/keyboard_insets.dart';
@@ -877,6 +880,8 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   // C24: the emoji panel is now a bottom panel (below the composer), mutually
   // exclusive with the attachment panel.
   bool _emojiOpen = false;
+  int? _panelDismissPointer;
+  Offset? _panelDismissStart;
   bool _draggingFiles = false;
   final List<StagedAttachment> _staged = [];
 
@@ -1057,11 +1062,48 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
 
   bool _closeBottomPanelIfOpen() {
     if (!_emojiOpen && !_attachOpen) return false;
+    _panelDismissPointer = null;
+    _panelDismissStart = null;
     setState(() {
       _emojiOpen = false;
       _attachOpen = false;
     });
     return true;
+  }
+
+  void _dismissInputAndPanels() {
+    final focus = FocusScope.of(context);
+    if (focus.hasFocus) focus.unfocus();
+    _closeBottomPanelIfOpen();
+  }
+
+  void _onBodyPointerDown(PointerDownEvent event, double bodyHeight) {
+    if (!_emojiOpen && !_attachOpen) return;
+    if (event.localPosition.dy >= bodyHeight - _bottomOverlayHeight) return;
+    _panelDismissPointer = event.pointer;
+    _panelDismissStart = event.position;
+  }
+
+  void _onBodyPointerMove(PointerMoveEvent event) {
+    if (_panelDismissPointer != event.pointer || _panelDismissStart == null) {
+      return;
+    }
+    if (!_emojiOpen && !_attachOpen) {
+      _panelDismissPointer = null;
+      _panelDismissStart = null;
+      return;
+    }
+    final delta = event.position - _panelDismissStart!;
+    if (delta.dy.abs() >= 12 && delta.dy.abs() > delta.dx.abs()) {
+      _closeBottomPanelIfOpen();
+    }
+  }
+
+  void _clearBodyPointer(int pointer) {
+    if (_panelDismissPointer == pointer) {
+      _panelDismissPointer = null;
+      _panelDismissStart = null;
+    }
   }
 
   // Insert an emoji at the caret (or append), and remember it as a recent.
@@ -1080,7 +1122,45 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         offset: _composer.text.length,
       );
     }
-    EmojiPanel.remember(emoji);
+    EmojiPanel.remember(emoji, store: _tryAppStore());
+  }
+
+  void _backspaceComposer() {
+    final text = _composer.text;
+    if (text.isEmpty) return;
+    final sel = _composer.selection;
+    if (sel.isValid && sel.start >= 0 && sel.end >= 0) {
+      if (sel.start != sel.end) {
+        final next = text.replaceRange(sel.start, sel.end, '');
+        _composer.value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: sel.start),
+        );
+        return;
+      }
+      if (sel.start == 0) return;
+      final before = text.substring(0, sel.start);
+      final after = text.substring(sel.start);
+      final trimmedBefore = before.characters.skipLast(1).toString();
+      _composer.value = TextEditingValue(
+        text: trimmedBefore + after,
+        selection: TextSelection.collapsed(offset: trimmedBefore.length),
+      );
+      return;
+    }
+    final trimmed = text.characters.skipLast(1).toString();
+    _composer.value = TextEditingValue(
+      text: trimmed,
+      selection: TextSelection.collapsed(offset: trimmed.length),
+    );
+  }
+
+  SecureStore? _tryAppStore() {
+    try {
+      return context.read<AppController>().store;
+    } catch (_) {
+      return null;
+    }
   }
 
   void _onPicked(List<StagedAttachment> picked) {
@@ -1510,7 +1590,10 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
             curve: Curves.easeOut,
             alignment: Alignment.bottomCenter,
             child: _emojiOpen
-                ? EmojiPanel(onPick: _insertEmoji)
+                ? EmojiPanel(
+                    onPick: _insertEmoji,
+                    onBackspace: _backspaceComposer,
+                  )
                 : const SizedBox(width: double.infinity),
           ),
       ],
@@ -1518,9 +1601,20 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     final content = Stack(
       children: [
         Positioned.fill(
-          child: ListenableBuilder(
-            listenable: _controller,
-            builder: (context, _) => _buildBody(context, api, contacts, prefs),
+          child: LayoutBuilder(
+            builder: (context, constraints) => Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (event) =>
+                  _onBodyPointerDown(event, constraints.maxHeight),
+              onPointerMove: _onBodyPointerMove,
+              onPointerUp: (event) => _clearBodyPointer(event.pointer),
+              onPointerCancel: (event) => _clearBodyPointer(event.pointer),
+              child: ListenableBuilder(
+                listenable: _controller,
+                builder: (context, _) =>
+                    _buildBody(context, api, contacts, prefs),
+              ),
+            ),
           ),
         ),
         Positioned(
@@ -2082,17 +2176,22 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
           onRetry: () => _controller.load(),
         );
       case ThreadState.empty:
-        return RefreshIndicator(
-          onRefresh: () => _controller.load(showSpinner: false),
-          child: ListView(
-            children: [
-              const SizedBox(height: 120),
-              Center(
-                child: Text(
-                  MicaLocalizations.of(context).t('chat.noMessagesYet'),
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _dismissInputAndPanels,
+          child: RefreshIndicator(
+            onRefresh: () => _controller.load(showSpinner: false),
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: [
+                const SizedBox(height: 120),
+                Center(
+                  child: Text(
+                    MicaLocalizations.of(context).t('chat.noMessagesYet'),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       case ThreadState.loaded:
@@ -2186,11 +2285,19 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                 ? micaGlassTopClearance(context, extra: 8)
                 : 8.0;
             final bottomInset = _bottomInset(context);
-            return NotificationListener<ScrollEndNotification>(
+            return NotificationListener<ScrollNotification>(
               onNotification: (notification) {
                 if (notification.depth == 0) {
-                  _maybeCollapseAnchorAtBottom();
-                  _captureAndSaveReadingPosition();
+                  if ((_attachOpen || _emojiOpen) &&
+                      ((notification is ScrollUpdateNotification &&
+                              notification.dragDetails != null) ||
+                          (notification is OverscrollNotification &&
+                              notification.dragDetails != null))) {
+                    _closeBottomPanelIfOpen();
+                  } else if (notification is ScrollEndNotification) {
+                    _maybeCollapseAnchorAtBottom();
+                    _captureAndSaveReadingPosition();
+                  }
                 }
                 return false;
               },
@@ -2294,6 +2401,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         );
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
+          onTap: _dismissInputAndPanels,
           onHorizontalDragStart: isLinuxDesktop
               ? null
               : _startTimestampRevealDrag,
@@ -7311,15 +7419,57 @@ class _ComposerState extends State<_Composer> {
 class EmojiPanel extends StatefulWidget {
   final void Function(String emoji) onPick;
   final VoidCallback? onClose;
-  const EmojiPanel({super.key, required this.onPick, this.onClose});
+  final VoidCallback? onBackspace;
+  const EmojiPanel({
+    super.key,
+    required this.onPick,
+    this.onClose,
+    this.onBackspace,
+  });
 
-  // In-memory most-recently-used list (most recent first), shared across threads
-  // for the session. Simple + dependency-free.
+  static const String _recentsStorageKey = 'micago.emoji.recents';
   static final List<String> _recents = <String>[];
-  static void remember(String emoji) {
+  static bool _recentsLoaded = false;
+
+  static Future<void> loadRecents(SecureStore store) async {
+    if (_recentsLoaded) return;
+    _recentsLoaded = true;
+    try {
+      final raw = await store.readValue(_recentsStorageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final loaded = decoded
+          .whereType<String>()
+          .where((e) => e.isNotEmpty)
+          .take(24)
+          .toList();
+      if (loaded.isEmpty) return;
+      for (final item in loaded) {
+        if (!_recents.contains(item) && _recents.length < 24) {
+          _recents.add(item);
+        }
+      }
+    } catch (_) {}
+  }
+
+  static void remember(String emoji, {SecureStore? store}) {
     _recents.remove(emoji);
     _recents.insert(0, emoji);
     if (_recents.length > 24) _recents.removeRange(24, _recents.length);
+    if (store != null) {
+      unawaited(
+        store
+            .writeValue(_recentsStorageKey, jsonEncode(_recents))
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
+  @visibleForTesting
+  static void resetRecentsForTest() {
+    _recents.clear();
+    _recentsLoaded = false;
   }
 
   static const Map<String, List<String>> categories = kEmojiCategories;
@@ -7342,6 +7492,18 @@ class _EmojiPanelState extends State<EmojiPanel> {
   void initState() {
     super.initState();
     unawaited(_loadSupportedEmojiVersion());
+    unawaited(_loadPersistedRecents());
+  }
+
+  Future<void> _loadPersistedRecents() async {
+    try {
+      final store = context.read<AppController>().store;
+      final before = EmojiPanel._recents.length;
+      await EmojiPanel.loadRecents(store);
+      if (mounted && EmojiPanel._recents.length != before) {
+        setState(() {});
+      }
+    } catch (_) {}
   }
 
   @override
@@ -7362,11 +7524,8 @@ class _EmojiPanelState extends State<EmojiPanel> {
     final scheme = Theme.of(context).colorScheme;
     final glass = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true);
     final miuix = !isLinuxDesktop && maybeIsMiuixTheme(context, listen: true);
-    final outerBottomMargin = glass ? 8.0 : 0.0;
-    final maxHeight =
-        (MediaQuery.sizeOf(context).height * _maxScreenFraction -
-                outerBottomMargin)
-            .clamp(0.0, double.infinity);
+    final maxHeight = (MediaQuery.sizeOf(context).height * _maxScreenFraction)
+        .clamp(0.0, double.infinity);
     final minHeight = maxHeight < _minHeight ? maxHeight : _minHeight;
     final panelHeight = _height.clamp(minHeight, maxHeight).toDouble();
     final hasRecents = EmojiPanel._recents.isNotEmpty;
@@ -7498,24 +7657,42 @@ class _EmojiPanelState extends State<EmojiPanel> {
             ),
           ),
         ),
-        // Category tabs (Recent first when available).
+        // Category tabs (Recent first when available) + pinned backspace button.
         SizedBox(
           height: 44,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
             children: [
-              if (hasRecents)
-                _CategoryTab(
-                  icon: Icons.history,
-                  selected: _category == 'Recent',
-                  onTap: () => setState(() => _category = 'Recent'),
+              Expanded(
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  children: [
+                    if (hasRecents)
+                      _CategoryTab(
+                        icon: Icons.history,
+                        selected: _category == 'Recent',
+                        onTap: () => setState(() => _category = 'Recent'),
+                      ),
+                    for (final entry in EmojiPanel.categories.entries)
+                      _CategoryTab(
+                        icon: _iconFor(entry.key),
+                        selected: _category == entry.key,
+                        onTap: () => setState(() => _category = entry.key),
+                      ),
+                  ],
                 ),
-              for (final entry in EmojiPanel.categories.entries)
-                _CategoryTab(
-                  icon: _iconFor(entry.key),
-                  selected: _category == entry.key,
-                  onTap: () => setState(() => _category = entry.key),
+              ),
+              if (widget.onBackspace != null)
+                IconButton(
+                  key: const ValueKey('emoji-panel-backspace'),
+                  tooltip: MicaLocalizations.of(context).t('chat.backspace'),
+                  visualDensity: VisualDensity.compact,
+                  color: scheme.onSurfaceVariant,
+                  icon: const Icon(Icons.backspace_outlined, size: 20),
+                  onPressed: widget.onBackspace,
                 ),
             ],
           ),
@@ -7542,19 +7719,27 @@ class _EmojiPanelState extends State<EmojiPanel> {
       ],
     );
     if (glass) {
-      return SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-          child: SizedBox(
-            height: panelHeight,
-            child: MicaGlassSurface(
-              borderRadius: 26,
-              useOwnLayer: true,
-              child: panelBody,
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return Container(
+        key: const ValueKey('emoji-panel-flush'),
+        height: panelHeight,
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+          ),
+          border: Border(
+            top: BorderSide(
+              color: dark
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : Colors.black.withValues(alpha: 0.06),
+              width: 0.5,
             ),
           ),
         ),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(top: false, child: panelBody),
       );
     }
     if (miuix) {
@@ -7605,6 +7790,8 @@ class _EmojiPanelState extends State<EmojiPanel> {
         return Icons.directions_car_outlined;
       case 'Objects':
         return Icons.lightbulb_outline;
+      case 'Flags':
+        return Icons.flag_outlined;
       default:
         return Icons.tag;
     }

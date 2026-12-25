@@ -183,7 +183,7 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
   List<AssetEntity> _recent = const [];
   PermissionState? _permission;
   bool _loading = true;
-  bool _pickingCamera = false;
+  bool _pickerBusy = false;
 
   @override
   void initState() {
@@ -232,8 +232,8 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
   }
 
   Future<void> _pickCamera() async {
-    if (_pickingCamera) return;
-    _pickingCamera = true;
+    if (_pickerBusy) return;
+    _pickerBusy = true;
     try {
       final picker = ImagePicker();
       final file = await picker.pickImage(source: ImageSource.camera);
@@ -251,11 +251,13 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
             .replaceAll('{error}', '$e'),
       );
     } finally {
-      _pickingCamera = false;
+      _pickerBusy = false;
     }
   }
 
   Future<void> _pickFiles() async {
+    if (_pickerBusy) return;
+    _pickerBusy = true;
     try {
       final result = await FilePicker.platform.pickFiles(
         withData: false,
@@ -278,10 +280,14 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
             .t('chat.filesFailed')
             .replaceAll('{error}', '$e'),
       );
+    } finally {
+      _pickerBusy = false;
     }
   }
 
   Future<void> _pickMoreImages() async {
+    if (_pickerBusy) return;
+    _pickerBusy = true;
     try {
       final files = await ImagePicker().pickMultiImage();
       final picked = <StagedAttachment>[];
@@ -302,6 +308,8 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
             .t('chat.photoPickerFailed')
             .replaceAll('{error}', '$e'),
       );
+    } finally {
+      _pickerBusy = false;
     }
   }
 
@@ -432,19 +440,27 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
       ],
     );
     if (glass) {
-      return SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-          child: SizedBox(
-            height: height,
-            child: MicaGlassSurface(
-              borderRadius: 26,
-              useOwnLayer: true,
-              child: inner,
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return Container(
+        key: const ValueKey('attachment-panel-flush'),
+        height: height,
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+          ),
+          border: Border(
+            top: BorderSide(
+              color: dark
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : Colors.black.withValues(alpha: 0.06),
+              width: 0.5,
             ),
           ),
         ),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(top: false, child: inner),
       );
     }
     if (miuix) {

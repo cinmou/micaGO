@@ -7,6 +7,9 @@ public static class ChatUnreadSemantics
     public static UnreadBadgeKind Badge(bool hasUnread, int count, bool muted) =>
         !hasUnread ? UnreadBadgeKind.None : muted || count <= 0 ? UnreadBadgeKind.Dot : UnreadBadgeKind.Count;
 
+    public static bool ShouldShowTaskbarBadge(IEnumerable<ChatSummary> visibleChats) =>
+        visibleChats.Any(chat => chat.HasUnread && !chat.IsMuted);
+
     public static ChatSummary Advance(ChatSummary route, long timestamp, bool outgoing, bool viewed, bool firstObservation)
     {
         if (timestamp < route.UpdatedAt) return route;

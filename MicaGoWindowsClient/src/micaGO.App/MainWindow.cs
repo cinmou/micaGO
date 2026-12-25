@@ -22,6 +22,7 @@ public sealed class MainWindow : Window
     private readonly Grid _appTitleBar = new() { Background = null };
     private readonly FrameworkElement _titleBarBrand = TitleBarBrand.Create();
     private readonly ShellPage _shellPage;
+    private readonly TaskbarBadgeService _taskbarBadge;
     private bool _hiddenToTray;
     private bool _isActive = true;
 
@@ -31,16 +32,20 @@ public sealed class MainWindow : Window
         AppServices.Current.Localization.ApplyTypography(_windowRoot);
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "micaGO.ico");
         if (File.Exists(iconPath)) AppWindow.SetIcon(iconPath);
+        _taskbarBadge = new TaskbarBadgeService(WinRT.Interop.WindowNative.GetWindowHandle(this));
         _shellPage = new ShellPage();
+        _shellPage.TaskbarUnreadChanged += ShellPage_TaskbarUnreadChanged;
         AppServices.Current.Localization.ApplyTypography(_shellPage);
         Content = BuildContent();
         AppServices.Current.Localization.LanguageChanged += Localization_LanguageChanged;
         Closed += (_, _) =>
         {
             AppServices.Current.Localization.LanguageChanged -= Localization_LanguageChanged;
+            _shellPage.TaskbarUnreadChanged -= ShellPage_TaskbarUnreadChanged;
             Activated -= MainWindow_Activated;
             AppWindow.Changed -= AppWindow_Changed;
             AppWindow.Closing -= AppWindow_Closing;
+            _taskbarBadge.Dispose();
         };
         Activated += MainWindow_Activated;
         AppWindow.Changed += AppWindow_Changed;
@@ -91,7 +96,11 @@ public sealed class MainWindow : Window
     {
         _hiddenToTray = false;
         UpdateWindowViewedState();
+        _taskbarBadge.Reapply();
     }
+
+    private void ShellPage_TaskbarUnreadChanged(object? sender, bool hasUnread) =>
+        _taskbarBadge.SetUnread(hasUnread, hasUnread ? "Unread messages" : null);
 
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
     {
@@ -128,6 +137,7 @@ public sealed class MainWindow : Window
         _windowRoot.Loaded -= WindowRoot_Loaded;
         ApplyTitleBarColors();
         ApplyDpiAwareWindowSize();
+        _taskbarBadge.SetUnread(_shellPage.HasTaskbarUnread, _shellPage.HasTaskbarUnread ? "Unread messages" : null);
         _ = LoadPlatformSettingsAsync();
         if (_windowRoot.XamlRoot is not null)
             _windowRoot.XamlRoot.Changed += (_, _) => UpdateMinimumSize(_windowRoot.XamlRoot.RasterizationScale);

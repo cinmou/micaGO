@@ -21,5 +21,9 @@ internal static class ChatUnreadTests
         Check(b.HasUnread && b.UpdatedAt==120,"old outgoing cleared newer unread");
         b=ChatUnreadSemantics.Advance(b,140,false,true,true);
         Check(!b.HasUnread && b.UnreadCount==0,"open thread kept its unread marker");
+        var mutedUnread=new ChatSummary("m","Muted","","",2,"M",HasUnread:true,IsMuted:true);
+        var activeUnread=new ChatSummary("u","Unread","","",1,"U",HasUnread:true,IsMuted:false);
+        Check(!ChatUnreadSemantics.ShouldShowTaskbarBadge([a, b, mutedUnread]),"muted unread chat showed taskbar badge");
+        Check(ChatUnreadSemantics.ShouldShowTaskbarBadge([a, mutedUnread, activeUnread]),"unmuted unread chat missed taskbar badge");
     }
 }

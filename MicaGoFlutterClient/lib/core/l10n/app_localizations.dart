@@ -17,6 +17,27 @@ class MicaLocalizations {
   static MicaLocalizations get current =>
       _current ??= MicaLocalizations(ui.PlatformDispatcher.instance.locale);
 
+  /// Resolves localizations from a persisted `micago.theme.lang` preference
+  /// (useful in cold background push isolates where `MaterialApp` has not
+  /// loaded a locale yet).
+  static MicaLocalizations fromSavedLanguage(String? raw) {
+    switch (raw) {
+      case 'english':
+        return const MicaLocalizations(Locale('en'));
+      case 'simplifiedChinese':
+      case 'chinese':
+        return const MicaLocalizations(
+          Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+        );
+      case 'traditionalChinese':
+        return const MicaLocalizations(
+          Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        );
+      default:
+        return current;
+    }
+  }
+
   static MicaLocalizations of(BuildContext context) =>
       Localizations.of<MicaLocalizations>(context, MicaLocalizations) ??
       const MicaLocalizations(Locale('en'));
@@ -306,6 +327,26 @@ const _strings = {
     'notif.quickReply2': 'Got it',
     'notif.quickReply3': 'On my way',
     'notif.quickReply4': 'Talk later',
+    'notif.quickReply': 'Notification quick reply',
+    'notif.quickReplyCustom': 'Custom quick replies',
+    'notif.quickReplyCustomSubtitle':
+        'Up to {max} preset replies shown in notifications and watches.',
+    'notif.quickReplyNone': 'No preset replies',
+    'notif.quickReplyAdd': 'Add quick reply',
+    'notif.quickReplyEdit': 'Edit quick reply',
+    'notif.quickReplyHint': 'Enter quick reply text',
+    'notif.quickReplyReset': 'Reset to defaults',
+    'notif.quickReplySave': 'Save',
+    'notif.quickReplyRemove': 'Remove',
+    'notif.quickReplyDuplicate': 'That quick reply already exists.',
+    'notif.quickReplyReorder': 'Drag to reorder',
+    'notif.replyPending':
+        'Delivery is awaiting confirmation. Open micaGO to check before resending.',
+    'notif.replyRejected':
+        'Device credential rejected. Open micaGO to pair again.',
+    'notif.replyFailed':
+        'Reply could not be sent. Open micaGO to send your message.',
+    'chat.backspace': 'Delete',
     'settings.openLinkFailed': 'Could not open link.',
     'settings.status': 'Status',
     'settings.realtimeEvents': 'Realtime events',
@@ -837,6 +878,22 @@ const _strings = {
     'notif.quickReply2': '收到',
     'notif.quickReply3': '在路上',
     'notif.quickReply4': '稍后回复',
+    'notif.quickReply': '通知快捷回复',
+    'notif.quickReplyCustom': '自定义快捷回复',
+    'notif.quickReplyCustomSubtitle': '最多可自定义 {max} 条预设回复，用于通知和手表快捷回复。',
+    'notif.quickReplyNone': '未设置预设回复',
+    'notif.quickReplyAdd': '添加快捷回复',
+    'notif.quickReplyEdit': '编辑快捷回复',
+    'notif.quickReplyHint': '输入快捷回复内容',
+    'notif.quickReplyReset': '恢复默认',
+    'notif.quickReplySave': '保存',
+    'notif.quickReplyRemove': '移除',
+    'notif.quickReplyDuplicate': '该快捷回复已存在。',
+    'notif.quickReplyReorder': '拖动排序',
+    'notif.replyPending': '消息正在等待确认，请打开 micaGO 查看后再决定是否重发。',
+    'notif.replyRejected': '设备凭据已失效，请打开 micaGO 重新配对。',
+    'notif.replyFailed': '快捷回复发送失败，请打开 micaGO 发送消息。',
+    'chat.backspace': '删除',
     'settings.openLinkFailed': '无法打开链接。',
     'settings.status': '状态',
     'settings.realtimeEvents': '实时事件',
@@ -1353,6 +1410,22 @@ const _strings = {
     'notif.quickReply2': '收到',
     'notif.quickReply3': '在路上',
     'notif.quickReply4': '稍後回覆',
+    'notif.quickReply': '通知快捷回覆',
+    'notif.quickReplyCustom': '自訂快捷回覆',
+    'notif.quickReplyCustomSubtitle': '最多可自訂 {max} 條預設回覆，用於通知與手錶快捷回覆。',
+    'notif.quickReplyNone': '未設定預設回覆',
+    'notif.quickReplyAdd': '新增快捷回覆',
+    'notif.quickReplyEdit': '編輯快捷回覆',
+    'notif.quickReplyHint': '輸入快捷回覆內容',
+    'notif.quickReplyReset': '恢復預設',
+    'notif.quickReplySave': '儲存',
+    'notif.quickReplyRemove': '移除',
+    'notif.quickReplyDuplicate': '該快捷回覆已存在。',
+    'notif.quickReplyReorder': '拖曳排序',
+    'notif.replyPending': '訊息正在等待確認，請開啟 micaGO 查看後再決定是否重發。',
+    'notif.replyRejected': '裝置憑證已失效，請開啟 micaGO 重新配對。',
+    'notif.replyFailed': '快捷回覆傳送失敗，請開啟 micaGO 傳送訊息。',
+    'chat.backspace': '刪除',
     'settings.openLinkFailed': '無法開啟連結。',
     'settings.status': '狀態',
     'settings.realtimeEvents': '即時事件',

@@ -149,6 +149,8 @@ void main() {
       // Open About subpage from Settings (pushed onto ShellRoute's nested Navigator).
       final aboutRow = find.text('About');
       await tester.scrollUntilVisible(aboutRow, 200);
+      await tester.ensureVisible(aboutRow);
+      await tester.pumpAndSettle();
       await tester.tap(aboutRow);
       await tester.pumpAndSettle();
       expect(find.text('Developer mode enabled'), findsOneWidget);

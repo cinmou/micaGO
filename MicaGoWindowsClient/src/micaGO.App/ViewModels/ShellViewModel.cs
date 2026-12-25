@@ -79,6 +79,19 @@ public sealed class ShellViewModel : IAsyncDisposable
     public event EventHandler? StateChanged;
     public event EventHandler? RealtimeChanged;
     public event EventHandler? DiagnosticsChanged;
+    public event EventHandler<bool>? TaskbarUnreadChanged;
+    private bool _lastTaskbarUnread;
+
+    public bool HasTaskbarUnread =>
+        ChatUnreadSemantics.ShouldShowTaskbarBadge(_allChats.Where(chat => !IsChatHidden(chat)));
+
+    private void NotifyTaskbarUnreadChanged()
+    {
+        var current = HasTaskbarUnread;
+        if (current == _lastTaskbarUnread) return;
+        _lastTaskbarUnread = current;
+        TaskbarUnreadChanged?.Invoke(this, current);
+    }
 
     public RealtimeDiagnosticsSnapshot? GetRealtimeDiagnostics() => _realtime?.GetDiagnostics();
     public void ClearRealtimeLog() => _realtime?.ClearLog();
@@ -122,6 +135,7 @@ public sealed class ShellViewModel : IAsyncDisposable
             var members=routes.Select(route=>_routeChats.GetValueOrDefault(route)).Where(item=>item is not null).ToArray();
             if(members.Length>0)row.UpdateFrom(row with {HasUnread=members.Any(item=>item!.HasUnread),UnreadCount=members.Sum(item=>item!.UnreadCount)});
         }
+        NotifyTaskbarUnreadChanged();
         RealtimeChanged?.Invoke(this,EventArgs.Empty);
     });
 
@@ -705,6 +719,7 @@ public sealed class ShellViewModel : IAsyncDisposable
         _ = SynchronizeReadPositionsAsync(positions);
         var current=_allChats.FirstOrDefault(item=>item.ListKey==chat.ListKey);if(current is null)return;var unread = (current.RouteIds ?? [current.Id]).Any(route => _routeChats.GetValueOrDefault(route)?.HasUnread == true);
         current.UpdateFrom(current with{UnreadCount=unread ? current.UnreadCount : 0,HasUnread=unread});SelectedChat=current;
+        NotifyTaskbarUnreadChanged();
     }
 
     public async Task SendTextAsync(string text,CancellationToken cancellationToken=default)
@@ -990,8 +1005,11 @@ public sealed class ShellViewModel : IAsyncDisposable
             || chat.Title.Contains(_activeFilter,StringComparison.CurrentCultureIgnoreCase)
             || chat.Preview.Contains(_activeFilter,StringComparison.CurrentCultureIgnoreCase));
 
-    private void ApplyVisibleChats(bool animateMoves) =>
+    private void ApplyVisibleChats(bool animateMoves)
+    {
         Chats.Apply(_allChats.Where(IsChatVisible).ToArray(), animateMoves);
+        NotifyTaskbarUnreadChanged();
+    }
 
     private static bool MatchesRoute(ChatSummary chat,string route) =>
         chat.Id.Equals(route,StringComparison.OrdinalIgnoreCase)
