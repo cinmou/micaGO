@@ -1,14 +1,34 @@
 param(
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    [switch]$NoBumpBuild
 )
 
 $ErrorActionPreference = "Stop"
 $clientRoot = Split-Path -Parent $PSScriptRoot
 $solution = Join-Path $clientRoot "micaGO.Windows.sln"
+$propsPath = Join-Path $clientRoot "Directory.Build.props"
 $source = Join-Path $clientRoot "src\micaGO.App\bin\x64\$Configuration\net10.0-windows10.0.19041.0"
 $artifacts = Join-Path $clientRoot "artifacts"
 $stage = Join-Path $artifacts "micaGO-release-x64"
 $archive = Join-Path $artifacts "micaGO-release-x64.zip"
+
+if (-not $NoBumpBuild -and $env:CI -ne "true" -and (Test-Path -LiteralPath $propsPath)) {
+    $propsRaw = Get-Content -LiteralPath $propsPath -Raw
+    $match = [regex]::Match($propsRaw, '<MicaGoBuildNumber>(\d+)</MicaGoBuildNumber>')
+    if (-not $match.Success) {
+        throw "MicaGoBuildNumber is missing from $propsPath"
+    }
+    $oldBuild = [int]$match.Groups[1].Value
+    $newBuild = $oldBuild + 1
+    $updated = [regex]::Replace(
+        $propsRaw,
+        '<MicaGoBuildNumber>\d+</MicaGoBuildNumber>',
+        "<MicaGoBuildNumber>$newBuild</MicaGoBuildNumber>",
+        1
+    )
+    Set-Content -LiteralPath $propsPath -Value $updated -NoNewline -Encoding UTF8
+    Write-Host "windows: build $oldBuild -> $newBuild"
+}
 
 dotnet clean $solution -c $Configuration -p:Platform=x64
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

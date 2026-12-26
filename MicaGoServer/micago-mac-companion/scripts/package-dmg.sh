@@ -14,8 +14,18 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 COMPANION_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SERVER_DIR="$(cd "$COMPANION_DIR/../micago-server" && pwd)"
+REPO_ROOT="$(cd "$COMPANION_DIR/../.." && pwd)"
 VERSION="${VERSION:-1.0.1}"
 CONFIGURATION="${CONFIGURATION:-Release}"
+DEFAULT_BUMP_BUILD="1"
+if [ "${CI:-}" = "true" ]; then
+  DEFAULT_BUMP_BUILD="0"
+fi
+BUMP_BUILD="${BUMP_BUILD:-$DEFAULT_BUMP_BUILD}"
+if [ "$BUMP_BUILD" = "1" ] && [ -f "$REPO_ROOT/scripts/bump-build.py" ]; then
+  echo "==> Bumping macOS build number (+1)"
+  python3 "$REPO_ROOT/scripts/bump-build.py" mac
+fi
 GENERATE_APPCAST="${GENERATE_APPCAST:-${NOTARIZE:-0}}"
 if [ "$GENERATE_APPCAST" = "1" ] && { [ -z "${SIGN_IDENTITY:-}" ] || [ "${NOTARIZE:-0}" != "1" ]; }; then
   echo "error: public update packages require SIGN_IDENTITY and NOTARIZE=1" >&2

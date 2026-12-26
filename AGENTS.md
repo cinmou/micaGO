@@ -10,6 +10,7 @@
 - 不增加没有明确必要的依赖。优先用现有代码、成熟协议和平台能力。
 - Firebase、保活、IMCore 消息操作均为可选功能，默认关闭。
 - 调试同步前先核对正在运行的后端版本；源码与安装包可能不同。
+- 各平台 build 号独立递增，不强求跨端统一；每次本地编译（含打手机测试包、单独打包 Mac/Windows/Linux）或打包发布前，对应平台 build 号须 `+1`（各端打包脚本本地默认自动递增，直接执行 `flutter build` / `xcodebuild` / `dotnet build` 前先运行 `python3 scripts/bump-build.py <flutter|mac|windows|all>`，见 [开发](docs/DEVELOPMENT.md)）。
 - 应用界面、日志和文档都要说清实际状态。构建通过不等于实机验证通过。
 - 临时调试输出应删除或放到调试开关后。
 

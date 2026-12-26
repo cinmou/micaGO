@@ -32,6 +32,18 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: "Platform(s) to build (all, flutter, android, linux, windows)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - flutter
+          - android
+          - linux
+          - windows
   push:
     tags:
       - "v*.*.*"
@@ -55,6 +67,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       build_number: ${{ steps.v.outputs.build_number }}
+      windows_build_number: ${{ steps.v.outputs.windows_build_number }}
+      target: ${{ steps.v.outputs.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Check component versions
@@ -66,6 +80,11 @@ jobs:
           PUBSPEC_VERSION="$(grep '^version:' MicaGoFlutterClient/pubspec.yaml | awk '{print $2}')"
           VERSION="${PUBSPEC_VERSION%%+*}"
           BUILD_NUMBER="${PUBSPEC_VERSION##*+}"
+          WIN_BUILD="$(sed -n 's/.*<MicaGoBuildNumber>\([0-9][0-9]*\)<\/MicaGoBuildNumber>.*/\1/p' MicaGoWindowsClient/Directory.Build.props | head -n1)"
+          TARGET="all"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.target }}" ]]; then
+            TARGET="${{ inputs.target }}"
+          fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG_VERSION="${GITHUB_REF_NAME#v}"
             if [ "$TAG_VERSION" != "$VERSION" ]; then
@@ -75,11 +94,14 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "Building version $VERSION (build $BUILD_NUMBER)"
+          echo "windows_build_number=$WIN_BUILD" >> "$GITHUB_OUTPUT"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "Building version $VERSION (target=$TARGET, flutter_build=$BUILD_NUMBER, windows_build=$WIN_BUILD)"
 
   android:
     name: Android APK
     needs: meta
+    if: github.event_name == 'push' || needs.meta.outputs.target == 'all' || needs.meta.outputs.target == 'flutter' || needs.meta.outputs.target == 'android'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -163,6 +185,7 @@ jobs:
   windows:
     name: Windows installer (WinUI client)
     needs: meta
+    if: github.event_name == 'push' || needs.meta.outputs.target == 'all' || needs.meta.outputs.target == 'windows'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -222,6 +245,7 @@ jobs:
   linux:
     name: Linux packages (.tar.gz, .deb, .rpm)
     needs: meta
+    if: github.event_name == 'push' || needs.meta.outputs.target == 'all' || needs.meta.outputs.target == 'flutter' || needs.meta.outputs.target == 'linux'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

@@ -1,6 +1,6 @@
 # 开发、测试与发布
 
-下面命令从仓库根目录开始。CI 与发布元数据阶段使用 `scripts/check-versions.py` 核对 Go、Flutter、设备版本标签、Xcode、DMG 脚本和 Windows 的版本一致性，并核对 Flutter/Xcode build number。版本以各组件版本文件为准；目前为 0.99.9，Flutter build number 为 111。改版本时保留历史版本比较测试中的旧样本。
+下面命令从仓库根目录开始。CI 与发布元数据阶段使用 `scripts/check-versions.py` 核对 Go、Flutter、设备版本标签、Xcode、DMG 脚本和 Windows 的主版本与代号一致性，并分别核对各平台内部的 build number 一致性（Flutter / macOS / Windows 各自独立递增）。每次编译（包括本地打手机测试包、单独打包 Mac/Windows/Linux）或打包发布前，对应平台 build number 均须 `+1`：使用各端打包脚本本地运行默认自动 `+1`（CI 环境下自动跳过），直接执行 `flutter build` / `xcodebuild` / `dotnet build` 前先运行 `python3 scripts/bump-build.py <flutter|mac|windows|all>`。版本以各组件版本文件为准；改版本时保留历史版本比较测试中的旧样本。
 
 ## 本地开发
 
@@ -33,7 +33,7 @@ flutter build apk --debug
 
 Windows 使用 Windows、.NET 10 与 Windows App SDK 2.2 对应的桌面构建环境。
 
-Android 图标入口使用 `activity-alias`。本机 Flutter 3.44.3 的源码和 APK Manifest 解析器均只查找 `activity`，`flutter run` 可能报找不到启动入口，`--use-application-binary` 也不能绕过。调试时先 `flutter build apk --debug`，再 `adb install -r build/app/outputs/flutter-apk/app-debug.apk`，用 `adb shell am start -n com.micago.message.mica_go/.MainActivity` 启动，然后 `flutter attach`。不要为绕过工具限制增加第二个桌面图标。此处启动与 attach 步骤仍需连接安卓设备执行验证。
+Android 图标入口使用 `activity-alias`。本机 Flutter 3.44.3 的源码和 APK Manifest 解析器均只查找 `activity`，`flutter run` 可能报找不到启动入口，`--use-application-binary` 也不能绕过。手机实机测试时优先直接运行 `./MicaGoFlutterClient/scripts/build-release.sh android --debug`（或 Release 版，脚本会自动将 Flutter build 号 `+1`；若手跑 `flutter build apk`，先执行 `python3 scripts/bump-build.py flutter`），再 `adb install -r build/app/outputs/flutter-apk/app-debug.apk`，用 `adb shell am start -n com.micago.message.mica_go/.MainActivity` 启动，然后 `flutter attach`。不要为绕过工具限制增加第二个桌面图标。此处启动与 attach 步骤仍需连接安卓设备执行验证。
 
 ```powershell
 dotnet run --project MicaGoWindowsClient/tests/micaGO.Core.ContractTests -c Release
@@ -58,7 +58,7 @@ micaGO Companion 的针对性检查在 [scripts](../MicaGoServer/micago-mac-comp
 
 ## Mac 发布
 
-使用现有 [package-dmg.sh](../MicaGoServer/micago-mac-companion/scripts/package-dmg.sh) 与 `create-dmg`。本地包默认使用 ad-hoc 签名并注入 Automation entitlements；公开包需 Developer ID 签名、公证、staple 和 Sparkle 签名。
+使用现有 [package-dmg.sh](../MicaGoServer/micago-mac-companion/scripts/package-dmg.sh) 与 `create-dmg`。本地运行默认在构建前自动将 macOS（`project.pbxproj` 与 Go `version.go`）build 号 `+1`（如已在提交中提前改好 build 号，传 `BUMP_BUILD=0` 跳过）。本地包默认使用 ad-hoc 签名并注入 Automation entitlements；公开包需 Developer ID 签名、公证、staple 和 Sparkle 签名。
 
 ```sh
 brew install create-dmg
@@ -66,7 +66,7 @@ cd MicaGoServer/micago-mac-companion
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 APPLE_TEAM_ID="TEAMID" \
 NOTARIZE=1 NOTARY_KEYCHAIN_PROFILE="micaGO-notary" \
-VERSION=0.99.9 scripts/package-dmg.sh
+scripts/package-dmg.sh
 ```
 
 公证凭据预先由 `notarytool store-credentials` 放入钥匙串；不要把密码和私钥写进文档或 shell 历史。Sparkle EdDSA 私钥也由发布环境安全提供。
@@ -81,9 +81,17 @@ Sparkle 是唯一更新引擎。发布前用签名旧版到新版做更新检查
 
 ## Android、Linux 与 Windows 发布
 
-Android release 构建使用有效的 release keystore；密钥由发布环境提供。发布包按 ABI 拆分输出 `app-arm64-v8a-release.apk` 与 `app-armeabi-v7a-release.apk`（`flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --split-debug-info=build/app/outputs/symbols`），跳过 `x86_64` 并剔除桌面专用 `libsqlite3.so`。Linux 在 `ubuntu-24.04` 环境构建（需 glibc 2.38+），同时打包便携 `micaGO-<version>-Linux.tar.gz`，并使用 `nfpm` 配合 [nfpm.yaml](../MicaGoFlutterClient/linux/packaging/nfpm.yaml) 生成 `micaGO-<version>-Linux-amd64.deb` 与 `micaGO-<version>-Linux-x86_64.rpm`，不用 macOS 的构建结果代替。Arch Linux 的 `micago-bin` 配方位于 [PKGBUILD](../MicaGoFlutterClient/linux/packaging/aur/PKGBUILD)，公开 Release 发布后可运行 `MicaGoFlutterClient/linux/packaging/aur/update-pkgbuild.sh <version>` 自动更新版本号与 `SHA256SUMS` 校验值并生成 `.SRCINFO`，再推送到 AUR 仓库。
+Android release 构建使用有效的 release keystore；密钥由发布环境提供。本地单独编译 Android 或 Linux 可直接用 [build-release.sh](../MicaGoFlutterClient/scripts/build-release.sh)（本地运行默认先将 Flutter build 号 `+1`，传 `BUMP_BUILD=0` 跳过）：
 
-Windows ZIP 使用已有脚本，安装器包装同一份 ZIP 内容：
+```sh
+./MicaGoFlutterClient/scripts/build-release.sh android          # 拆分 ABI Release APK
+./MicaGoFlutterClient/scripts/build-release.sh android --debug  # Debug APK
+./MicaGoFlutterClient/scripts/build-release.sh linux            # Linux Release bundle
+```
+
+发布包按 ABI 拆分输出 `app-arm64-v8a-release.apk` 与 `app-armeabi-v7a-release.apk`（`flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm --split-debug-info=build/app/outputs/symbols`），跳过 `x86_64` 并剔除桌面专用 `libsqlite3.so`。Linux 在 `ubuntu-24.04` 环境构建（需 glibc 2.38+），同时打包便携 `micaGO-<version>-Linux.tar.gz`，并使用 `nfpm` 配合 [nfpm.yaml](../MicaGoFlutterClient/linux/packaging/nfpm.yaml) 生成 `micaGO-<version>-Linux-amd64.deb` 与 `micaGO-<version>-Linux-x86_64.rpm`，不用 macOS 的构建结果代替。Arch Linux 的 `micago-bin` 配方位于 [PKGBUILD](../MicaGoFlutterClient/linux/packaging/aur/PKGBUILD)，公开 Release 发布后可运行 `MicaGoFlutterClient/linux/packaging/aur/update-pkgbuild.sh <version>` 自动更新版本号与 `SHA256SUMS` 校验值并生成 `.SRCINFO`，再推送到 AUR 仓库。
+
+Windows ZIP 使用已有脚本，安装器包装同一份 ZIP 内容（本地运行默认先将 `Directory.Build.props` 中的 `MicaGoBuildNumber` `+1`，传 `-NoBumpBuild` 或在 `CI=true` 环境下跳过）：
 
 ```powershell
 ./MicaGoWindowsClient/scripts/package-release-x64.ps1
@@ -96,7 +104,7 @@ ZIP 在 `MicaGoWindowsClient/artifacts/micaGO-release-x64.zip`；安装器需要
 
 ## GitHub Release
 
-[release.yml](../.github/workflows/release.yml) 在版本标签触发时构建产物并创建 draft；手动运行可只生成 artifacts。逐个查看 job 和实际附件，不以 workflow 名字推断发布完成。发布工作流只生成 Android、Windows 和 Linux 产物，已移除不受支持的 iOS 未签名 IPA。Windows 发布 EXE 安装器，安装器脚本内部生成 ZIP 后封装，上传文件名为 `micaGO-<version>-Windows.exe`。SHA256SUMS 从本次最终上传附件生成并核验；它不包含后续手工添加的 Mac 签名产物。已有草稿时保留现有附件，新构建从 Actions 下载后手动核验和替换。已有正式 Release 时发布步骤失败。
+[release.yml](../.github/workflows/release.yml) 在版本标签触发时构建全平台产物并创建 draft；手动触发（`workflow_dispatch`）支持选择 `target`（`all` / `flutter` / `android` / `linux` / `windows`，例如 `gh workflow run release.yml -f target=windows` 或 `-f target=flutter`）单独编译指定平台产物而不创建 Release。逐个查看 job 和实际附件，不以 workflow 名字推断发布完成。发布工作流只生成 Android、Windows 和 Linux 产物，已移除不受支持的 iOS 未签名 IPA。Windows 发布 EXE 安装器，安装器脚本内部生成 ZIP 后封装，上传文件名为 `micaGO-<version>-Windows.exe`。SHA256SUMS 从本次最终上传附件生成并核验；它不包含后续手工添加的 Mac 签名产物。已有草稿时保留现有附件，新构建从 Actions 下载后手动核验和替换。已有正式 Release 时发布步骤失败。
 
 独立的 [ci.yml](../.github/workflows/ci.yml) 在分支 push 和 PR 上执行 Go vet/test、micaGO Companion API/配对脚本检查及 Flutter analyze/test/Linux 构建。Mac 和后端不在 release.yml 中打包，公开 Mac 产物继续本地签名、公证。Action 使用固定提交 SHA，Android 签名 secrets 仅在配置签名的步骤注入，构建后清理签名文件。分支保护是否要求这些检查通过由仓库规则配置决定。
 

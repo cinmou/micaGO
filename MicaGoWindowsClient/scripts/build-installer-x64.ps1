@@ -1,6 +1,7 @@
 param(
     [string]$Configuration = "Release",
-    [string]$Compiler = ""
+    [string]$Compiler = "",
+    [switch]$NoBumpBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,7 +12,7 @@ $artifacts = Join-Path $clientRoot "artifacts"
 $installerScript = Join-Path $clientRoot "installer\micaGO-x64.iss"
 $propsPath = Join-Path $clientRoot "Directory.Build.props"
 
-& $packageScript -Configuration $Configuration
+& $packageScript -Configuration $Configuration -NoBumpBuild:$NoBumpBuild
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path -LiteralPath $archive)) { throw "Release archive was not produced at $archive" }
 
