@@ -92,6 +92,8 @@ try {await CredentialSessionTests.RunAsync();Console.WriteLine("PASS terminal cr
 catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL credential rejection: {exception.Message}");}
 try { await NotificationReplyTests.RunAsync(); Console.WriteLine("PASS notification reply scope, ordinary send and uncertain delivery"); }
 catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL notification reply: {exception.Message}");}
+try { await PoorNetworkRecoveryTests.RunAsync(); Console.WriteLine("PASS poor-network sync isolation, probe timeouts, 401 propagation and chaos recovery"); }
+catch(Exception exception){failures++;Console.Error.WriteLine($"FAIL poor-network recovery: {exception.Message}");}
 
 return failures == 0 ? 0 : 1;
 
