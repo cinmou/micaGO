@@ -225,8 +225,7 @@ class AppController extends ChangeNotifier {
     _refresh.dispose();
     unawaited(_applyKeepAlive(false));
     ws.disconnect();
-    _api?.close();
-    _api = null;
+    _closeAllApis();
     _redeemedInvitationCode = null;
     _redeemedProfile = null;
     notifyListeners();
@@ -345,6 +344,75 @@ class AppController extends ChangeNotifier {
   }
 
   StreamSubscription<WsEvent>? _connSub;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  Timer? _connectivityDebounceTimer;
+  String? _lastConnectivitySignature;
+  bool _connectivityInitStarted = false;
+
+  void _startConnectivityMonitoring() {
+    if (_disposed || _connectivityInitStarted || _connectivitySub != null) {
+      return;
+    }
+    _connectivityInitStarted = true;
+    unawaited(() async {
+      try {
+        final connectivity = Connectivity();
+        final initial = await connectivity.checkConnectivity();
+        if (_disposed) return;
+        _lastConnectivitySignature = _connectivitySignature(initial);
+        _connectivitySub = connectivity.onConnectivityChanged.listen(
+          _onConnectivityChanged,
+          onError: (Object _) {},
+        );
+      } catch (_) {
+        // Platform channel unavailable (e.g. headless unit/widget tests).
+      }
+    }());
+  }
+
+  String _connectivitySignature(List<ConnectivityResult> results) {
+    final active =
+        results
+            .where((r) => r != ConnectivityResult.none)
+            .map((r) => r.name)
+            .toSet()
+            .toList()
+          ..sort();
+    return active.join(',');
+  }
+
+  void _onConnectivityChanged(List<ConnectivityResult> results) {
+    if (_disposed || tokenRejected.value || !hasProfile) return;
+    final signature = _connectivitySignature(results);
+    final previous = _lastConnectivitySignature;
+    _lastConnectivitySignature = signature;
+    if (previous == null || signature == previous || signature.isEmpty) return;
+    if (!_foreground) return;
+    _connectivityDebounceTimer?.cancel();
+    _connectivityDebounceTimer = Timer(const Duration(milliseconds: 600), () {
+      if (_disposed || tokenRejected.value || !hasProfile || !_foreground) {
+        return;
+      }
+      unawaited(_handleNetworkHandoff(previous, signature));
+    });
+  }
+
+  Future<void> _handleNetworkHandoff(String from, String to) async {
+    _logConnectionSelection('network handoff $from -> $to');
+    if (ws.status == WsStatus.connected) {
+      final alive = await _checkRetainedConnection();
+      if (_disposed || tokenRejected.value || !hasProfile) return;
+      if (alive) {
+        // Still reachable, but check whether a better route (e.g. LAN/VPN vs
+        // cellular public) is now preferred or whether any messages arrived.
+        unawaited(catchUp(reason: 'network-handoff', minInterval: Duration.zero));
+        return;
+      }
+    }
+    if (ws.status != WsStatus.connecting) {
+      await selectReachableCandidate(reason: 'network-handoff');
+    }
+  }
 
   // C31: whether the app is currently foregrounded. Drives notification dedup —
   // a realtime message that arrives while foregrounded is shown by the UI, not as
@@ -357,11 +425,18 @@ class AppController extends ChangeNotifier {
   int get foregroundGeneration => _foregroundGeneration;
   bool get isForegroundRecovering => _foregroundRecovering;
 
+  bool isTransientGatewayError(ApiException error) =>
+      error.code == 'timeout' ||
+      error.code == 'network_error' ||
+      error.statusCode == 502 ||
+      error.statusCode == 503 ||
+      error.statusCode == 504;
+
   bool suppressReadFailure(
     ApiException error, {
     required int requestGeneration,
   }) =>
-      (error.code == 'timeout' || error.code == 'network_error') &&
+      isTransientGatewayError(error) &&
       (!_foreground ||
           _foregroundRecovering ||
           requestGeneration != _foregroundGeneration ||
@@ -1321,6 +1396,7 @@ class AppController extends ChangeNotifier {
   /// actually fails.
   Future<bool> connectForeground({required String reason}) {
     if (!hasProfile) return Future.value(false);
+    _startConnectivityMonitoring();
     return selectReachableCandidate(reason: reason);
   }
 
@@ -1357,9 +1433,14 @@ class AppController extends ChangeNotifier {
     );
     _logConnectionSelection('all candidates: ${allCandidates.join(' | ')}');
 
+    final singleCandidate = allCandidates.length == 1;
     final failures = <_CandidateProbeResult>[];
     if (chosen != null) {
-      final result = await _probeCandidate(profile, chosen);
+      final result = await _probeCandidate(
+        profile,
+        chosen,
+        singleCandidate: singleCandidate,
+      );
       failures.add(result);
       if (epoch != _selectionEpoch) return false;
       if (result.ok) {
@@ -1394,9 +1475,17 @@ class AppController extends ChangeNotifier {
         }
         result = lanRun.length > 1
             ? await _probeLanRun(profile, lanRun)
-            : await _probeCandidate(profile, lanRun.single);
+            : await _probeCandidate(
+                profile,
+                lanRun.single,
+                singleCandidate: singleCandidate,
+              );
       } else {
-        result = await _probeCandidate(profile, candidate);
+        result = await _probeCandidate(
+          profile,
+          candidate,
+          singleCandidate: singleCandidate,
+        );
         i++;
       }
       if (epoch != _selectionEpoch ||
@@ -1514,19 +1603,28 @@ class AppController extends ChangeNotifier {
 
   Future<_CandidateProbeResult> _probeCandidate(
     ConnectionProfile profile,
-    ConnectionCandidate candidate,
-  ) async {
+    ConnectionCandidate candidate, {
+    bool singleCandidate = false,
+  }) async {
     _logConnectionSelection(
       'checking ${candidate.label}: ${candidate.baseUrl}',
     );
     _probingRoutes.add(candidate.baseUrl);
-    notifyListeners();
+    if (!_disposed) notifyListeners();
     final elapsed = Stopwatch()..start();
+    // Direct LAN fails fast (4s) when another route exists, while public
+    // tunnels, VPNs, and single-route setups allow 8s for high-latency cellular.
+    final probeTimeout =
+        (candidate.kind != ConnectionCandidateKind.lan ||
+            candidate.vpn == true ||
+            singleCandidate)
+        ? const Duration(seconds: 8)
+        : const Duration(seconds: 4);
     final client = ApiClient(
       baseUrl: candidate.baseUrl,
       token: profile.token,
       tlsFingerprint: profile.pinFor(candidate.baseUrl),
-      timeout: const Duration(seconds: 4),
+      timeout: probeTimeout,
     );
     try {
       final healthy = await client.health();
@@ -1537,17 +1635,23 @@ class AppController extends ChangeNotifier {
           '${candidate.label} health=true auth=true '
           '${elapsed.elapsedMilliseconds}ms',
         );
-        _recordRouteProbe(candidate, reachable: true, latency: elapsed.elapsed);
+        if (!_disposed) {
+          _recordRouteProbe(candidate, reachable: true, latency: elapsed.elapsed);
+        }
         return _CandidateProbeResult.ok(candidate, elapsed.elapsed);
       }
       elapsed.stop();
       _logConnectionSelection('${candidate.label} health=false');
-      _recordRouteProbe(candidate, reachable: false);
+      if (!_disposed) {
+        _recordRouteProbe(candidate, reachable: false);
+      }
       return _CandidateProbeResult.failed(candidate, elapsed.elapsed);
     } catch (error) {
       elapsed.stop();
       _logConnectionSelection('${candidate.label} failed: $error');
-      _recordRouteProbe(candidate, reachable: false);
+      if (!_disposed) {
+        _recordRouteProbe(candidate, reachable: false);
+      }
       return _CandidateProbeResult.failed(
         candidate,
         elapsed.elapsed,
@@ -1581,46 +1685,104 @@ class AppController extends ChangeNotifier {
     unawaited(catchUp(reason: reason, minInterval: Duration.zero));
   }
 
+  bool _catchUpRerunQueued = false;
+  bool _catchUpRerunForce = false;
+  String? _catchUpRerunReason;
+
   Future<void> catchUp({
     required String reason,
     Duration minInterval = const Duration(seconds: 4),
   }) async {
+    if (_disposed || tokenRejected.value) return;
     final api = _api;
-    if (api == null || _catchUpInFlight) return;
+    if (api == null) return;
+    if (_catchUpInFlight) {
+      // Never drop a post-reconnect or notification-tap catchUp behind an
+      // older slow/failing run: coalesce and re-execute once the in-flight pass
+      // finishes.
+      _catchUpRerunQueued = true;
+      if (minInterval == Duration.zero) _catchUpRerunForce = true;
+      _catchUpRerunReason = reason;
+      return;
+    }
     final last = _lastCatchUpSyncAt;
     if (last != null && DateTime.now().difference(last) < minInterval) {
       return;
     }
     _catchUpInFlight = true;
     try {
-      await chatPreferences.sync();
-      await messagePreferences.sync();
-      await readState.sync();
-      unawaited(
+      // C21: pull delta FIRST in its own isolated step. Push notifications are
+      // only dispatched after relay.db already has the message, so delta must
+      // never be blocked or skipped if preferences, read-state, or /sync/now
+      // time out or return 502/504 on poor networks.
+      final firstDeltaOk = await _runDeltaSyncInternal(reason: reason);
+      if (_disposed || tokenRejected.value || !identical(api, _api)) {
+        if (!_disposed && !tokenRejected.value && _api != null) {
+          _catchUpRerunQueued = true;
+          _catchUpRerunForce = true;
+          _catchUpRerunReason = '$reason:api-changed';
+        }
+        return;
+      }
+
+      // Run preference/read-state/contact syncs independently so a transient
+      // failure in one never aborts the rest of catch-up.
+      await Future.wait<void>([
+        chatPreferences.sync().catchError((Object _) {}),
+        messagePreferences.sync().catchError((Object _) {}),
+        readState.sync().catchError((Object _) {}),
         (onServerContactsSyncRequested?.call() ?? Future<void>.value())
             .catchError((Object _) {}),
-      );
-      final cursor = realtimeDiagnostics.lastAppliedEventCursor;
-      realtimeDiagnostics.lastCatchUpCursor = cursor;
-      await cache.writeMetadata('last_catch_up_cursor', cursor ?? '');
-      final count = await api.syncNow();
-      realtimeDiagnostics.lastCatchUpResultCount = count;
-      _lastCatchUpSyncAt = DateTime.now();
-      await cache.writeMetadata(
-        'last_catch_up_time',
-        _lastCatchUpSyncAt!.millisecondsSinceEpoch.toString(),
-      );
-      await cache.writeMetadata('last_catch_up_result_count', '$count');
-      notifyListeners();
-      // C21: after the server relay refresh, pull any messages we missed via the
-      // delta cursor — the correctness path that guarantees nothing is lost while
-      // disconnected/backgrounded, independent of WebSocket events.
-      await runDeltaSync(reason: reason);
+      ]);
+      if (_disposed || tokenRejected.value || !identical(api, _api)) return;
+
+      var postSyncDeltaOk = firstDeltaOk;
+      try {
+        final cursor = realtimeDiagnostics.lastAppliedEventCursor;
+        realtimeDiagnostics.lastCatchUpCursor = cursor;
+        await cache.writeMetadata('last_catch_up_cursor', cursor ?? '');
+        final count = await api.syncNow();
+        if (_disposed || tokenRejected.value || !identical(api, _api)) return;
+        realtimeDiagnostics.lastCatchUpResultCount = count;
+        await cache.writeMetadata('last_catch_up_result_count', '$count');
+        if (count > 0 || !firstDeltaOk) {
+          postSyncDeltaOk = await _runDeltaSyncInternal(
+            reason: '$reason:post-sync',
+          );
+        }
+      } catch (_) {
+        // /api/sync/now is best-effort; delta already ran above.
+      }
+
+      if (postSyncDeltaOk && !_disposed && !tokenRejected.value) {
+        _lastCatchUpSyncAt = DateTime.now();
+        await cache.writeMetadata(
+          'last_catch_up_time',
+          _lastCatchUpSyncAt!.millisecondsSinceEpoch.toString(),
+        );
+        if (!_disposed) notifyListeners();
+      }
     } catch (_) {
       // Foreground catch-up is opportunistic; normal REST loads still surface
       // actionable errors in the views that requested data.
     } finally {
       _catchUpInFlight = false;
+      if (_catchUpRerunQueued &&
+          !_disposed &&
+          !tokenRejected.value &&
+          _api != null) {
+        final nextReason = _catchUpRerunReason ?? reason;
+        final force = _catchUpRerunForce;
+        _catchUpRerunQueued = false;
+        _catchUpRerunForce = false;
+        _catchUpRerunReason = null;
+        unawaited(
+          catchUp(
+            reason: nextReason,
+            minInterval: force ? Duration.zero : const Duration(seconds: 4),
+          ),
+        );
+      }
     }
   }
 
@@ -1628,6 +1790,10 @@ class AppController extends ChangeNotifier {
 
   int? _syncCursor; // persistent; -1/null seeds to "now" on first run
   bool _deltaInFlight = false;
+  bool _deltaRerunQueued = false;
+  String? _deltaRerunReason;
+  Timer? _deltaRetryTimer;
+  int _deltaRetryAttempt = 0;
   final StreamController<MessageModel> _deltaController =
       StreamController<MessageModel>.broadcast();
 
@@ -1677,12 +1843,24 @@ class AppController extends ChangeNotifier {
   /// cache + open views, paging until caught up. Idempotent and safe to call on
   /// reconnect, resume, startup, and the fallback poll.
   Future<void> runDeltaSync({required String reason}) async {
+    await _runDeltaSyncInternal(reason: reason);
+  }
+
+  Future<bool> _runDeltaSyncInternal({required String reason}) async {
+    if (_disposed || tokenRejected.value) return false;
     final api = this.api;
     final expectedToken = profile?.token;
-    if (api == null || _deltaInFlight) return;
+    if (api == null) return false;
+    if (_deltaInFlight) {
+      _deltaRerunQueued = true;
+      _deltaRerunReason = reason;
+      return false;
+    }
     _deltaInFlight = true;
+    var succeeded = false;
     final freshForegroundAlerts = <(MessageModel, String)>[];
     bool sessionValid() =>
+        !_disposed &&
         !tokenRejected.value &&
         this.api != null &&
         profile?.token == expectedToken;
@@ -1690,18 +1868,18 @@ class AppController extends ChangeNotifier {
       _syncCursor ??= int.tryParse(
         await cache.readMetadata('sync_cursor') ?? '',
       );
-      if (!sessionValid()) return;
+      if (!sessionValid()) return false;
       var guard = 0;
       while (guard++ < 20) {
         final delta = await api.fetchDelta(since: _syncCursor);
-        if (!sessionValid()) return;
+        if (!sessionValid()) return false;
         for (final msg in delta.messages) {
-          if (!sessionValid()) return;
+          if (!sessionValid()) return false;
           final chatGuid = msg.chatGuid;
           if (chatGuid != null && chatGuid.isNotEmpty) {
             final isNew =
                 msg.guid.isEmpty || !await cache.hasMessage(chatGuid, msg.guid);
-            if (!sessionValid()) return;
+            if (!sessionValid()) return false;
             await cache.upsertMessage(chatGuid, msg);
             // C47: ingestion only ever lights (or leaves) the unread dot — it
             // never advances another party's read watermark. Marking a chat read
@@ -1725,9 +1903,9 @@ class AppController extends ChangeNotifier {
               freshForegroundAlerts.add((msg, chatGuid));
             }
           }
-          _deltaController.add(msg);
+          if (!_deltaController.isClosed) _deltaController.add(msg);
         }
-        if (!sessionValid()) return;
+        if (!sessionValid()) return false;
         final advanced = delta.cursor != _syncCursor;
         _syncCursor = delta.cursor;
         await cache.writeMetadata('sync_cursor', '${delta.cursor}');
@@ -1735,10 +1913,25 @@ class AppController extends ChangeNotifier {
         if (!delta.hasMore) break;
         if (!advanced) break; // safety: never loop on a non-advancing cursor
       }
+      succeeded = true;
+      _deltaRetryAttempt = 0;
+      _deltaRetryTimer?.cancel();
+      _deltaRetryTimer = null;
     } catch (_) {
-      // Opportunistic; the next trigger retries.
+      // If the socket is connected (so fallback polling is off), schedule a
+      // bounded short retry so a transient delta failure cannot leave messages
+      // permanently missed until the next manual action.
+      if (sessionValid() && ws.status == WsStatus.connected) {
+        _scheduleDeltaRetry(reason);
+      }
     } finally {
       _deltaInFlight = false;
+      if (_deltaRerunQueued && sessionValid()) {
+        final nextReason = _deltaRerunReason ?? reason;
+        _deltaRerunQueued = false;
+        _deltaRerunReason = null;
+        unawaited(runDeltaSync(reason: nextReason));
+      }
     }
     // C75: one in-app banner for the whole sync — the newest message. A
     // backlog (resume, reconnect, first sync) previously raised a banner per
@@ -1750,6 +1943,19 @@ class AppController extends ChangeNotifier {
       final newest = freshForegroundAlerts.last;
       unawaited(_maybeEmitForegroundMessage(newest.$1, newest.$2));
     }
+    return succeeded;
+  }
+
+  void _scheduleDeltaRetry(String reason) {
+    const delays = [2, 5, 10];
+    if (_deltaRetryTimer != null || _deltaRetryAttempt >= delays.length) return;
+    final delay = Duration(seconds: delays[_deltaRetryAttempt]);
+    _deltaRetryAttempt++;
+    _deltaRetryTimer = Timer(delay, () {
+      _deltaRetryTimer = null;
+      if (_disposed || tokenRejected.value || _api == null) return;
+      unawaited(runDeltaSync(reason: '$reason:retry'));
+    });
   }
 
   /// C75: recomputes connection health and (de)arms the single problem
@@ -1821,8 +2027,8 @@ class AppController extends ChangeNotifier {
     _updateConnectionHealth();
 
     if (ws.status == WsStatus.connected) {
-      unawaited(refreshServerUrls());
-      unawaited(_handleWebSocketReconnect());
+      unawaited(refreshServerUrls().catchError((Object _) {}));
+      unawaited(_handleWebSocketReconnect().catchError((Object _) {}));
     } else if (ws.status == WsStatus.failed ||
         ws.status == WsStatus.disconnected) {
       _logConnectionSelection(
@@ -1836,27 +2042,31 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _handleWebSocketReconnect() async {
+    if (_disposed || tokenRejected.value) return;
     realtimeDiagnostics.lastReconnectAt = DateTime.now();
     realtimeDiagnostics.reconnectCount++;
     realtimeDiagnostics.lastReconnectReason = 'websocket_connected';
     _realtimeCatchingUp = true;
-    await cache.writeMetadata(
-      'last_reconnect_at',
-      realtimeDiagnostics.lastReconnectAt!.millisecondsSinceEpoch.toString(),
-    );
-    await cache.writeMetadata(
-      'reconnect_count',
-      '${realtimeDiagnostics.reconnectCount}',
-    );
-    await cache.writeMetadata('last_reconnect_reason', 'websocket_connected');
-    notifyListeners();
-    unawaited(_registerDeviceIfPossible());
-    unawaited(refreshSyncSettings());
     try {
+      await cache.writeMetadata(
+        'last_reconnect_at',
+        realtimeDiagnostics.lastReconnectAt!.millisecondsSinceEpoch.toString(),
+      );
+      if (_disposed) return;
+      await cache.writeMetadata(
+        'reconnect_count',
+        '${realtimeDiagnostics.reconnectCount}',
+      );
+      if (_disposed) return;
+      await cache.writeMetadata('last_reconnect_reason', 'websocket_connected');
+      if (_disposed) return;
+      notifyListeners();
+      unawaited(_registerDeviceIfPossible());
+      unawaited(refreshSyncSettings());
       await catchUp(reason: 'websocket', minInterval: Duration.zero);
     } finally {
       _realtimeCatchingUp = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -1960,6 +2170,8 @@ class AppController extends ChangeNotifier {
   bool _registerInFlight = false;
   bool _registerRerunQueued = false;
   String? _lastRegisterResult;
+  String? _lastSuccessfulRegisterKey;
+  DateTime? _lastSuccessfulRegisterAt;
 
   /// Human-readable summary of the last device-registration attempt (for the
   /// debug diagnostics panel). Never contains the token.
@@ -1968,7 +2180,7 @@ class AppController extends ChangeNotifier {
   String _recordRegister(String summary) {
     _lastRegisterResult = '${DateTime.now().toIso8601String()} $summary';
     _logConnectionSelection('device register: $summary');
-    notifyListeners();
+    if (!_disposed) notifyListeners();
     return _lastRegisterResult!;
   }
 
@@ -1977,7 +2189,8 @@ class AppController extends ChangeNotifier {
   Future<String> _resolveDeviceName() async =>
       _deviceName ??= await resolveDeviceName();
 
-  Future<String> _registerDeviceIfPossible() async {
+  Future<String> _registerDeviceIfPossible({bool force = false}) async {
+    if (_disposed) return _lastRegisterResult ?? 'disposed';
     if (_registerInFlight) {
       _registerRerunQueued = true;
       return _lastRegisterResult ?? 'queued behind registration';
@@ -1987,11 +2200,21 @@ class AppController extends ChangeNotifier {
     if (profile == null || candidate == null || !_serverReachable) {
       return _recordRegister('waiting for a verified connection');
     }
+    final regKey =
+        '${candidate.baseUrl}|${profile.deviceId}|$_pushProvider|${_pushToken ?? ''}|$_pushEnabled|$_keepAliveEnabled';
+    if (!force &&
+        _lastSuccessfulRegisterKey == regKey &&
+        _lastSuccessfulRegisterAt != null &&
+        DateTime.now().difference(_lastSuccessfulRegisterAt!) <
+            const Duration(seconds: 5)) {
+      return _lastRegisterResult ?? 'OK ${candidate.label} ${candidate.baseUrl}';
+    }
     _registerInFlight = true;
     ApiClient? client;
     try {
       final name = await _resolveDeviceName();
-      if (_profile?.token != profile.token ||
+      if (_disposed ||
+          _profile?.token != profile.token ||
           _activeCandidate?.baseUrl != candidate.baseUrl) {
         return _recordRegister('registration superseded');
       }
@@ -2018,11 +2241,14 @@ class AppController extends ChangeNotifier {
       );
       for (var attempt = 1; ; attempt++) {
         final result = await client.registerDevice(body);
-        if (_profile?.token != profile.token ||
+        if (_disposed ||
+            _profile?.token != profile.token ||
             _activeCandidate?.baseUrl != candidate.baseUrl) {
           return _recordRegister('registration superseded');
         }
         if (result.status == 200) {
+          _lastSuccessfulRegisterKey = regKey;
+          _lastSuccessfulRegisterAt = DateTime.now();
           _startDeviceHeartbeat();
           return _recordRegister('OK ${candidate.label} ${candidate.baseUrl}');
         }
@@ -2032,7 +2258,8 @@ class AppController extends ChangeNotifier {
           );
         }
         await Future<void>.delayed(const Duration(seconds: 1));
-        if (_profile?.token != profile.token ||
+        if (_disposed ||
+            _profile?.token != profile.token ||
             _activeCandidate?.baseUrl != candidate.baseUrl) {
           return _recordRegister('registration superseded');
         }
@@ -2040,14 +2267,14 @@ class AppController extends ChangeNotifier {
     } finally {
       client?.close();
       _registerInFlight = false;
-      if (_registerRerunQueued) {
+      if (_registerRerunQueued && !_disposed) {
         _registerRerunQueued = false;
         unawaited(_registerDeviceIfPossible());
       }
     }
   }
 
-  Future<String> registerDeviceNow() => _registerDeviceIfPossible();
+  Future<String> registerDeviceNow() => _registerDeviceIfPossible(force: true);
 
   /// Read-only connection and cache diagnostics. Never includes credentials.
   Future<String> connectionDiagnostics() async {
@@ -2707,6 +2934,36 @@ class AppController extends ChangeNotifier {
     clearChatNotification?.call(chatGuid);
   }
 
+  /// Notification tap entry point: opens the conversation and actively pulls
+  /// missed messages (verifying connection liveness even when the app resumed
+  /// via `inactive -> resumed` without passing through `paused`).
+  void onNotificationOpened(String chatGuid) {
+    requestOpenChat(chatGuid);
+    if (!hasProfile || _disposed) return;
+    unawaited(_recoverAfterNotificationTap(chatGuid));
+  }
+
+  Future<void> _recoverAfterNotificationTap(String chatGuid) async {
+    if (_disposed || !hasProfile) return;
+    if (ws.status != WsStatus.connected) {
+      onResume(wasBackgrounded: true);
+      return;
+    }
+    final ok = await _runDeltaSyncInternal(reason: 'notification-tap:$chatGuid');
+    if (_disposed || !hasProfile) return;
+    if (!ok && ws.status == WsStatus.connected) {
+      final alive = await _checkRetainedConnection();
+      if (_disposed || !hasProfile) return;
+      if (!alive) {
+        await selectReachableCandidate(reason: 'notification-tap-recover');
+        return;
+      }
+    }
+    unawaited(
+      catchUp(reason: 'notification-tap:$chatGuid', minInterval: Duration.zero),
+    );
+  }
+
   void clearPendingOpenChat() => pendingOpenChat.value = null;
 
   /// Whether the realtime WebSocket is currently connected. Used by the push
@@ -2900,8 +3157,7 @@ class AppController extends ChangeNotifier {
     connectionHealthy.value = false;
     _refresh.dispose();
     unawaited(_applyKeepAlive(false));
-    _api?.close();
-    _api = null;
+    _closeAllApis();
     ws.disconnect();
     notifyListeners();
     final clearMedia = MediaCache.instance.clear();
@@ -2967,26 +3223,74 @@ class AppController extends ChangeNotifier {
       );
   }
 
-  void _rebuildApi() {
+  final List<ApiClient> _retiringApis = [];
+  final List<Timer> _retiringApiTimers = [];
+
+  void _retireApi(ApiClient old) {
+    _retiringApis.add(old);
+    late final Timer timer;
+    timer = Timer(const Duration(seconds: 30), () {
+      _retiringApiTimers.remove(timer);
+      if (_retiringApis.remove(old)) {
+        old.close();
+      }
+    });
+    _retiringApiTimers.add(timer);
+  }
+
+  void _closeAllApis() {
     _api?.close();
+    _api = null;
+    for (final timer in _retiringApiTimers) {
+      timer.cancel();
+    }
+    _retiringApiTimers.clear();
+    for (final old in _retiringApis) {
+      old.close();
+    }
+    _retiringApis.clear();
+  }
+
+  void _rebuildApi() {
     final profile = _profile;
     final candidate = profile == null
         ? null
         : (_activeCandidate ??
               connectionCandidatesForProfile(profile).firstOrNull);
     _activeCandidate = candidate;
-    _api = profile != null && candidate != null && profile.token.isNotEmpty
-        ? ApiClient(
-            baseUrl: candidate.baseUrl,
-            token: profile.token,
-            tlsFingerprint: profile.pinFor(candidate.baseUrl),
-            onUnauthorized: () {
-              if (_serverReachable && _api?.baseUrl == candidate.baseUrl) {
-                rejectCredential(profile);
-              }
-            },
-          )
-        : null;
+    if (profile == null || candidate == null || profile.token.isEmpty) {
+      _closeAllApis();
+      return;
+    }
+    final pin = profile.pinFor(candidate.baseUrl);
+    final existing = _api;
+    if (existing != null &&
+        existing.baseUrl == candidate.baseUrl &&
+        existing.token == profile.token &&
+        existing.tlsFingerprint == pin) {
+      // Same verified route and credential: keep the existing client so
+      // in-flight sends, uploads, and history reads are never aborted.
+      return;
+    }
+    if (existing != null) {
+      if (existing.token != profile.token) {
+        existing.close();
+      } else {
+        // Switching routes with the same valid credential: let in-flight
+        // requests finish gracefully instead of tearing down their sockets.
+        _retireApi(existing);
+      }
+    }
+    _api = ApiClient(
+      baseUrl: candidate.baseUrl,
+      token: profile.token,
+      tlsFingerprint: pin,
+      onUnauthorized: () {
+        if (_serverReachable && _api?.baseUrl == candidate.baseUrl) {
+          rejectCredential(profile);
+        }
+      },
+    );
   }
 
   void _logConnectionSelection(String message) {
@@ -3001,6 +3305,9 @@ class AppController extends ChangeNotifier {
     messagePreferences.dispose();
     _heartbeatTimer?.cancel();
     _connectionProblemTimer?.cancel();
+    _connectivityDebounceTimer?.cancel();
+    _deltaRetryTimer?.cancel();
+    unawaited(_connectivitySub?.cancel());
     unawaited(_connSub?.cancel());
     _refresh.dispose();
     unawaited(_deltaController.close());
@@ -3009,7 +3316,7 @@ class AppController extends ChangeNotifier {
     unawaited(_foregroundAlertController.close());
     ws.removeListener(_onWebSocketStatusChanged);
     ws.dispose();
-    _api?.close();
+    _closeAllApis();
     connectionProblemConfirmed.dispose();
     tokenRejected.dispose();
     connectionHealthy.dispose();

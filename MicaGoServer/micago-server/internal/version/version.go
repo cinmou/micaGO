@@ -14,7 +14,7 @@ import (
 var Version = "v1.0.1"
 
 // BuildNumber is the monotonic build number aligned with Flutter, macOS Companion, and Windows.
-var BuildNumber = 127
+var BuildNumber = 128
 
 // Codename is the release codename shared across server, Web UI, and clients.
 var Codename = "Phlogopite"

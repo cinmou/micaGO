@@ -164,3 +164,127 @@ func TestHubConcurrentBroadcastAddRemoveAndDisconnect(t *testing.T) {
 	cancel()
 	readerWG.Wait()
 }
+
+func TestHubBroadcastDoesNotBlockOnStalledClient(t *testing.T) {
+	hub := NewHub()
+	defer hub.Close()
+
+	ln := newPipeListener()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), func() {})
+	}))
+	srv.Listener = ln
+	srv.Start()
+	defer srv.Close()
+
+	httpClient := &http.Client{Transport: &http.Transport{DialContext: ln.DialContext}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	healthy, _, err := websocket.Dial(ctx, "ws://pipe/ws?device=healthy", &websocket.DialOptions{HTTPClient: httpClient})
+	if err != nil {
+		t.Fatalf("dial healthy: %v", err)
+	}
+	defer healthy.CloseNow()
+
+	received := make(chan []byte, 4)
+	go func() {
+		for {
+			_, data, err := healthy.Read(ctx)
+			if err != nil {
+				return
+			}
+			received <- data
+		}
+	}()
+
+	stalled, _, err := websocket.Dial(ctx, "ws://pipe/ws?device=stalled", &websocket.DialOptions{HTTPClient: httpClient})
+	if err != nil {
+		t.Fatalf("dial stalled: %v", err)
+	}
+	defer stalled.CloseNow()
+
+	start := time.Now()
+	if err := hub.Broadcast(ctx, Event{Type: "message:new", Data: map[string]any{"guid": "m1"}}); err != nil {
+		t.Fatalf("broadcast failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("broadcast blocked on stalled client for %v", elapsed)
+	}
+
+	select {
+	case <-received:
+	case <-time.After(time.Second):
+		t.Fatal("healthy client did not receive broadcast promptly")
+	}
+}
+
+func TestHubEvictsStalledClientWhenQueueFillsAndDeliversAllToHealthy(t *testing.T) {
+	hub := NewHub()
+	defer hub.Close()
+
+	ln := newPipeListener()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), func() {})
+	}))
+	srv.Listener = ln
+	srv.Start()
+	defer srv.Close()
+
+	httpClient := &http.Client{Transport: &http.Transport{DialContext: ln.DialContext}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	healthy, _, err := websocket.Dial(ctx, "ws://pipe/ws?device=healthy", &websocket.DialOptions{HTTPClient: httpClient})
+	if err != nil {
+		t.Fatalf("dial healthy: %v", err)
+	}
+	defer healthy.CloseNow()
+
+	const totalEvents = clientSendQueueSize + 20
+	received := make(chan []byte, totalEvents+1)
+	go func() {
+		for {
+			_, data, err := healthy.Read(ctx)
+			if err != nil {
+				return
+			}
+			received <- data
+		}
+	}()
+
+	stalled, _, err := websocket.Dial(ctx, "ws://pipe/ws?device=stalled", &websocket.DialOptions{HTTPClient: httpClient})
+	if err != nil {
+		t.Fatalf("dial stalled: %v", err)
+	}
+	defer stalled.CloseNow()
+
+	// Warm up one event so the healthy client's reader goroutine is actively draining.
+	if err := hub.Broadcast(ctx, Event{Type: "message:new", Data: map[string]any{"warmup": true}}); err != nil {
+		t.Fatalf("warmup broadcast failed: %v", err)
+	}
+	select {
+	case <-received:
+	case <-time.After(time.Second):
+		t.Fatal("healthy client did not receive warmup event")
+	}
+
+	start := time.Now()
+	for i := 0; i < totalEvents; i++ {
+		if err := hub.Broadcast(ctx, Event{Type: "message:new", Data: map[string]any{"n": i}}); err != nil {
+			t.Fatalf("broadcast %d failed: %v", i, err)
+		}
+		select {
+		case <-received:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("healthy client did not receive event %d/%d", i, totalEvents)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("burst broadcast with stalled client took too long: %v", elapsed)
+	}
+
+	if got := hub.ClientCount(); got != 1 {
+		t.Fatalf("expected stalled client to be evicted leaving 1 healthy client, got %d", got)
+	}
+}

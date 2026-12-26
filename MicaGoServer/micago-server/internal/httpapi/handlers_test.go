@@ -936,8 +936,8 @@ func TestSendTextSkipsErrorCheckWhenCapabilityOff(t *testing.T) {
 	if finder.calls != 0 {
 		t.Fatalf("error finder must NOT be called when SendError capability is off, got %d calls", finder.calls)
 	}
-	if !strings.Contains(rec.Body.String(), "send_failed") {
-		t.Fatalf("expected send_failed (canceled), got: %s", rec.Body.String())
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "sent_unconfirmed") {
+		t.Fatalf("expected 202 sent_unconfirmed when canceled after AppleScript, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1084,4 +1084,85 @@ func contains(items []string, want string) bool {
 		}
 	}
 	return false
+}
+
+type recordingBroadcaster struct {
+	events []realtime.Event
+}
+
+func (r *recordingBroadcaster) Broadcast(_ context.Context, event realtime.Event) error {
+	r.events = append(r.events, event)
+	return nil
+}
+
+func TestSendTextPreservesPendingForLateReconcileOnClientDisconnect(t *testing.T) {
+	pending := micasend.NewPendingSendManager()
+	events := &recordingBroadcaster{}
+	handlers := NewHandlers(
+		&stubQueries{},
+		log.New(io.Discard, "", 0),
+		&SendDependencies{
+			Pending: pending,
+			Sender:  noopSender{},
+			Events:  events,
+		},
+		nil,
+		"",
+		&stubDeviceStore{},
+		stubNotifier{},
+		config.Config{HTTPAddr: "127.0.0.1:3000"},
+		StatusDeps{},
+	)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/chats/chat-guid/send",
+		strings.NewReader(`{"tempGuid":"tmp-disconnect-1","message":"Important message"}`),
+	).WithContext(ctx)
+	req.SetPathValue("guid", "chat-guid")
+	rec := httptest.NewRecorder()
+
+	handlers.SendText(rec, req)
+
+	if !pending.Has("tmp-disconnect-1") {
+		t.Fatal("expected pending send to remain registered as sent_unconfirmed for late reconciliation after AppleScript succeeded")
+	}
+	var sawRecoverable bool
+	for _, ev := range events.events {
+		if ev.Type != "send:error" {
+			continue
+		}
+		data, _ := ev.Data.(map[string]any)
+		if data["code"] == "send_failed" {
+			t.Fatalf("must not broadcast non-recoverable send_failed after AppleScript succeeded: %#v", data)
+		}
+		if data["recoverable"] == true && data["state"] == string(micasend.StatusSentUnconfirmed) {
+			sawRecoverable = true
+		}
+	}
+	if !sawRecoverable {
+		t.Fatalf("expected recoverable sent_unconfirmed broadcast, got %#v", events.events)
+	}
+
+	// Late reconciliation: when chat.db writes the outgoing row later,
+	// ReconcileMessages must match the preserved tempGuid and claim the message GUID.
+	nowMs := time.Now().UnixMilli()
+	matches := pending.ReconcileMessages([]micasend.ReconcileCandidate{
+		{
+			GUID:        "srv-late-msg-1",
+			ChatGUID:    "chat-guid",
+			Text:        "Important message",
+			DateCreated: &nowMs,
+			IsFromMe:    true,
+		},
+	}, time.Now())
+	if len(matches) != 1 || matches[0].TempGUID != "tmp-disconnect-1" || matches[0].MatchedGUID != "srv-late-msg-1" {
+		t.Fatalf("expected late reconciliation to match tmp-disconnect-1 -> srv-late-msg-1, got %#v", matches)
+	}
+	if _, claimed := pending.ClaimedSnapshot()["srv-late-msg-1"]; !claimed {
+		t.Fatal("expected reconciled server GUID to be recorded in ClaimedSnapshot")
+	}
 }

@@ -32,6 +32,7 @@ class ThreadController extends ChangeNotifier {
     required this.chatGuid,
     Set<String> mergedGuids = const {},
   }) : mergedGuids = {...mergedGuids}..remove(chatGuid) {
+    _lastConnectionHealthy = app.connectionHealthy.value;
     app.tokenRejected.addListener(_onAuthChanged);
     app.addListener(_onConnectionRecovered);
     app.connectionHealthy.addListener(_onConnectionRecovered);
@@ -40,22 +41,53 @@ class ThreadController extends ChangeNotifier {
   void _onAuthChanged() {
     if (!app.tokenRejected.value || _disposed) return;
     _reloadDebounce?.cancel();
+    _transientRetryTimer?.cancel();
+    _transientRetryTimer = null;
     _col.clear();
     error = null;
     notifyListeners();
   }
 
   bool _waitingForRecovery = false;
+  bool _hadServerLoad = false;
+  bool _lastConnectionHealthy = false;
+  Timer? _transientRetryTimer;
+  int _transientRetryAttempt = 0;
+
   void _onConnectionRecovered() {
-    if (_disposed ||
-        !_waitingForRecovery ||
-        !app.isForeground ||
-        app.isForegroundRecovering ||
-        !app.connectionHealthy.value) {
+    if (_disposed) return;
+    final healthy = app.connectionHealthy.value;
+    final recoveredEdge = !_lastConnectionHealthy && healthy;
+    _lastConnectionHealthy = healthy;
+    if (!app.isForeground || app.isForegroundRecovering || !healthy) {
+      return;
+    }
+    if (!_waitingForRecovery && !recoveredEdge && _hadServerLoad) {
+      return;
+    }
+    if (!_waitingForRecovery && !recoveredEdge && app.api == null) {
       return;
     }
     _waitingForRecovery = false;
+    _transientRetryTimer?.cancel();
+    _transientRetryTimer = null;
     unawaited(load(showSpinner: false));
+  }
+
+  void _scheduleTransientRetry() {
+    const delays = [1500, 4000];
+    if (_disposed ||
+        _transientRetryTimer != null ||
+        _transientRetryAttempt >= delays.length) {
+      return;
+    }
+    final delay = Duration(milliseconds: delays[_transientRetryAttempt]);
+    _transientRetryAttempt++;
+    _transientRetryTimer = Timer(delay, () {
+      _transientRetryTimer = null;
+      if (_disposed || !app.isForeground || app.tokenRejected.value) return;
+      unawaited(load(showSpinner: false));
+    });
   }
 
   /// Every chat guid rendered by this thread (primary + merged routes).
@@ -199,6 +231,7 @@ class ThreadController extends ChangeNotifier {
   Future<void> _loadInner({required bool showSpinner}) async {
     final api = app.api;
     if (api == null) {
+      _waitingForRecovery = true;
       final cached = await _cachedThreadMessages();
       if (_disposed) return;
       if (cached.isNotEmpty) {
@@ -257,14 +290,19 @@ class ThreadController extends ChangeNotifier {
       _sweepAttachmentSendBookkeeping();
       state = _col.isEmpty ? ThreadState.empty : ThreadState.loaded;
       error = null;
+      _hadServerLoad = true;
       _waitingForRecovery = false;
+      _transientRetryAttempt = 0;
+      _transientRetryTimer?.cancel();
+      _transientRetryTimer = null;
     } on ApiException catch (e) {
       if (_disposed) return;
+      final transient = app.isTransientGatewayError(e);
       final suppressed = app.suppressReadFailure(
         e,
         requestGeneration: generation,
       );
-      _waitingForRecovery = suppressed;
+      _waitingForRecovery = suppressed || transient;
       state = _col.isEmpty
           ? (suppressed ? ThreadState.loading : ThreadState.error)
           : ThreadState.loaded;
@@ -272,6 +310,14 @@ class ThreadController extends ChangeNotifier {
       if (suppressed && generation != app.foregroundGeneration) {
         // Run after AsyncCache releases this failed request.
         Timer.run(_onConnectionRecovered);
+      } else if (transient &&
+          app.isForeground &&
+          !app.isForegroundRecovering &&
+          app.connectionHealthy.value) {
+        // Connection looks healthy now (e.g. transient 502/504 or stale load
+        // that timed out after resume finished): auto-retry so cached rows
+        // never stay permanently stale.
+        _scheduleTransientRetry();
       }
     }
     _notify();
@@ -963,6 +1009,7 @@ class ThreadController extends ChangeNotifier {
     app.messagePreferences.removeListener(_onMessageVisibilityChanged);
     _disposed = true;
     _reloadDebounce?.cancel();
+    _transientRetryTimer?.cancel();
     _wsSub?.cancel();
     _deltaSub?.cancel();
     for (final n in _uploadProgress.values) {

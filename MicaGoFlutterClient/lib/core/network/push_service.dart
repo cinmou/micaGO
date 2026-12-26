@@ -5,6 +5,7 @@ import '../storage/local_cache_store.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -13,9 +14,11 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../app_controller.dart';
 import '../l10n/app_localizations.dart';
+import '../models/connection_profile.dart';
 import '../../features/chats/models/message_model.dart';
 import '../storage/secure_store.dart';
 import 'api_client.dart';
+import 'connection_candidate.dart';
 import 'notification_contact_cache.dart';
 import 'notification_display.dart';
 import 'push_logic.dart';
@@ -444,14 +447,17 @@ class PushService {
     unawaited(app.runDeltaSync(reason: 'fcm-foreground'));
   }
 
-  // Tap (from background or terminated): delta-sync FIRST so we don't show stale
-  // content, then ask the shell to open the conversation.
+  // Tap (from background or terminated): open the conversation and actively
+  // verify connection + run delta catch-up so stale cache is never shown.
   void _onNotificationTap(RemoteMessage message) {
     if (_disposed || !app.hasProfile || transportInUse != 'fcm') return;
     app.noteNotificationSource('FCM');
-    unawaited(app.runDeltaSync(reason: 'fcm-tap'));
     final chatGuid = pushChatGuid(message.data);
-    if (chatGuid != null) app.requestOpenChat(chatGuid);
+    if (chatGuid != null) {
+      app.onNotificationOpened(chatGuid);
+    } else {
+      unawaited(app.runDeltaSync(reason: 'fcm-tap'));
+    }
   }
 
   /// Brings up local notifications exactly once and wires the keep-alive
@@ -579,7 +585,7 @@ class PushService {
     if (isLinuxDesktop && !app.tokenRejected.value) {
       unawaited(LinuxDesktop.show().catchError((Object _) {}));
     }
-    if (guid?.isNotEmpty == true) app.requestOpenChat(guid!);
+    if (guid?.isNotEmpty == true) app.onNotificationOpened(guid!);
   }
 }
 
@@ -800,13 +806,20 @@ Future<String> handleNotificationReply(
   String payload,
   String text, {
   AppController? app,
+  @visibleForTesting SecureStore? storeOverride,
+  @visibleForTesting FlutterLocalNotificationsPlugin? pluginOverride,
 }) async {
-  final result = await sendNotificationReply(payload, text, app: app);
+  final result = await sendNotificationReply(
+    payload,
+    text,
+    app: app,
+    storeOverride: storeOverride,
+  );
   final guid = NotificationTarget.parse(payload)?.chatGuid;
   if (guid == null) return result;
-  final plugin = FlutterLocalNotificationsPlugin();
+  final plugin = pluginOverride ?? FlutterLocalNotificationsPlugin();
   try {
-    if (app == null) {
+    if (app == null && pluginOverride == null) {
       await plugin.initialize(
         const InitializationSettings(
           android: AndroidInitializationSettings(
@@ -818,12 +831,16 @@ Future<String> handleNotificationReply(
       );
     }
     if (result == 'reply sent') {
-      await cancelNotificationThrough(payload);
-      await plugin.cancel(notificationIdForMessage('reply-status:$guid'));
+      try {
+        await cancelNotificationThrough(payload);
+      } catch (_) {}
+      try {
+        await plugin.cancel(notificationIdForMessage('reply-status:$guid'));
+      } catch (_) {}
     } else {
       final strings = app != null
           ? MicaLocalizations.current
-          : await _resolveNotificationStrings(SecureStore());
+          : await _resolveNotificationStrings(storeOverride ?? SecureStore());
       final message = result == 'reply pending'
           ? strings.t('notif.replyPending')
           : result == 'reply rejected'
@@ -854,11 +871,13 @@ Future<String> sendNotificationReply(
   String payload,
   String text, {
   AppController? app,
+  @visibleForTesting SecureStore? storeOverride,
 }) async {
   if (cleanReplyText(text) == null) return 'reply failed';
   return _withNotificationSession(
     NotificationTarget.parse(payload),
     app: app,
+    storeOverride: storeOverride,
     action: (api, chatGuid) async {
       await api.sendText(
         chatGuid: chatGuid,
@@ -877,6 +896,8 @@ Future<String> sendNotificationReply(
 Future<String> markNotificationRead(
   String payload, {
   AppController? app,
+  @visibleForTesting SecureStore? storeOverride,
+  @visibleForTesting LocalCacheStore? cacheOverride,
 }) async {
   final target = NotificationTarget.parse(payload);
   final through = target?.readThrough;
@@ -884,6 +905,7 @@ Future<String> markNotificationRead(
   return _withNotificationSession(
     target,
     app: app,
+    storeOverride: storeOverride,
     kind: 'read',
     action: (api, chatGuid) async {
       final snapshot = await api.getReadState();
@@ -918,7 +940,7 @@ Future<String> markNotificationRead(
       if (reply['serverId'] != snapshot['serverId'] || !acknowledged) {
         throw StateError('Read position was not acknowledged');
       }
-      final cache = app?.cache ?? _notificationCache;
+      final cache = cacheOverride ?? app?.cache ?? _notificationCache;
       if (app != null && !identical(app.api, api)) {
         throw StateError('Connection changed');
       }
@@ -937,9 +959,32 @@ Future<String> markNotificationRead(
   );
 }
 
+Future<List<ConnectionCandidate>> _orderedBackgroundCandidates(
+  ConnectionProfile profile,
+) async {
+  final candidates = connectionCandidatesForProfile(profile);
+  if (candidates.length < 2) return candidates;
+  if (profile.mode != ConnectionMode.auto &&
+      profile.mode != ConnectionMode.lanFirst) {
+    return candidates;
+  }
+  try {
+    final results = await Connectivity().checkConnectivity();
+    final cellular =
+        results.contains(ConnectivityResult.mobile) &&
+        !results.contains(ConnectivityResult.wifi) &&
+        !results.contains(ConnectivityResult.ethernet);
+    if (cellular) return cellularCandidates(candidates);
+  } catch (_) {
+    // Headless/background fallback when connectivity plugin isn't available.
+  }
+  return candidates;
+}
+
 Future<String> _withNotificationSession(
   NotificationTarget? target, {
   AppController? app,
+  SecureStore? storeOverride,
   required String kind,
   required Future<void> Function(ApiClient, String) action,
 }) async {
@@ -951,8 +996,7 @@ Future<String> _withNotificationSession(
       deviceId.isEmpty) {
     return '$kind failed';
   }
-  final store = app?.store ?? SecureStore();
-  ApiClient? backgroundApi;
+  final store = storeOverride ?? app?.store ?? SecureStore();
   try {
     if (await store.readValue(AppController.rejectedCredentialKey) == '1') {
       return '$kind rejected';
@@ -960,15 +1004,59 @@ Future<String> _withNotificationSession(
     final profile = app == null ? await store.loadProfile() : app.profile;
     if (profile == null || !profile.isComplete) return '$kind rejected';
     if (profile.deviceId != deviceId) return '$kind failed';
-    final api =
-        app?.api ??
-        (backgroundApi = ApiClient(
-          baseUrl: profile.effectiveBaseUrl,
-          token: profile.token,
-          tlsFingerprint: profile.pinFor(profile.effectiveBaseUrl),
-        ));
-    await action(api, chatGuid);
-    return kind == 'reply' ? 'reply sent' : 'read saved';
+
+    // Foreground with an active ApiClient uses the verified session directly.
+    final liveApi = app?.api;
+    if (liveApi != null) {
+      await action(liveApi, chatGuid);
+      return kind == 'reply' ? 'reply sent' : 'read saved';
+    }
+
+    // Background isolate (no live AppController): try candidate routes safely.
+    // Replies ONLY fall back on pre-connect failures (`confirmedUnsent == true`)
+    // so a message can never be sent twice. Mark-as-read is idempotent and may
+    // fall back across transient transport/gateway errors as well.
+    final candidates = await _orderedBackgroundCandidates(profile);
+    ApiException? lastError;
+    for (var i = 0; i < candidates.length; i++) {
+      final candidate = candidates[i];
+      final hasMore = i + 1 < candidates.length;
+      final backgroundApi = ApiClient(
+        baseUrl: candidate.baseUrl,
+        token: profile.token,
+        tlsFingerprint: profile.pinFor(candidate.baseUrl),
+        timeout:
+            (candidate.kind == ConnectionCandidateKind.lan &&
+                !candidate.isVpn &&
+                hasMore)
+            ? const Duration(seconds: 4)
+            : const Duration(seconds: 12),
+      );
+      try {
+        await action(backgroundApi, chatGuid);
+        return kind == 'reply' ? 'reply sent' : 'read saved';
+      } on ApiException catch (e) {
+        if (e.code == 'unauthorized') {
+          return '$kind rejected';
+        }
+        lastError = e;
+        final canTryNext =
+            hasMore &&
+            (kind == 'reply'
+                ? e.confirmedUnsent
+                : (e.confirmedUnsent ||
+                      e.code == 'timeout' ||
+                      e.code == 'network_error' ||
+                      e.statusCode == 502 ||
+                      e.statusCode == 503 ||
+                      e.statusCode == 504));
+        if (!canTryNext) rethrow;
+      } finally {
+        backgroundApi.close();
+      }
+    }
+    if (lastError != null) throw lastError;
+    return '$kind failed';
   } on ApiException catch (e) {
     if (e.code == 'unauthorized') {
       // Foreground credential rejection belongs to the verified API session.
@@ -982,7 +1070,5 @@ Future<String> _withNotificationSession(
         : '$kind failed';
   } catch (_) {
     return '$kind failed';
-  } finally {
-    backgroundApi?.close();
   }
 }

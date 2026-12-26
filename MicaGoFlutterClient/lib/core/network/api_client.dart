@@ -695,7 +695,9 @@ class ApiClient {
       _uri('/api/chats/${Uri.encodeComponent(chatGuid)}/send'),
       headers: _jsonHeaders,
       body: jsonEncode({'tempGuid': tempGuid, 'message': message}),
-      requestTimeout: const Duration(seconds: 20),
+      // Exceed the server's 20s confirmation window so high-latency clients
+      // receive the server's 200 or 202 response instead of racing at 20s.
+      requestTimeout: const Duration(seconds: 28),
       accepted: const {200, 202},
     );
     if (res.statusCode == 202) {

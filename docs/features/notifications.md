@@ -51,7 +51,7 @@ Android 使用系统 `MessagingStyle`，按会话叠放消息，发送者用 `Pe
 
 ## 回复和标读
 
-通知操作只携带聊天路线、设备 ID 和必要时间，不携带凭据。后台执行前重新校验当前配对。Flutter 的点击、回复和标读共用 `NotificationTarget` 解析路线、设备身份与标读截止时间。系统里仍保留的旧通知可以按聊天路线打开页面；回复和标读必须携带与当前配对匹配的设备 ID，标读还要求有效的原始消息时间。
+通知操作只携带聊天路线、设备 ID 和必要时间，不携带凭据。后台执行前重新校验当前配对。Flutter 的点击、回复和标读共用 `NotificationTarget` 解析路线、设备身份与标读截止时间。点击本地或推送通知打开会话时，客户端会立即触发增量补拉并在连接异常时校验活性与重连（即使应用仅从下拉通知栏 `inactive -> resumed` 返回）。系统里仍保留的旧通知可以按聊天路线打开页面；回复和标读必须携带与当前配对匹配的设备 ID，标读还要求有效的原始消息时间。
 
 回复是普通新消息。结果不确定时不能自动重发。Android 设置 → 通知提供「通知快捷回复」开关（默认开启）与最多 4 条自定义快捷回复；开启时通知回复动作启用系统智能回复（`allowGeneratedReplies`）并在 `RemoteInput` 中填充自定义或按当前语言回退的预设选项（前后台通知均生效），供手机和 Wear OS 等手表一键或语音回复；关闭时通知不再附带回复动作。标读只处理通知包含的原始消息截止点，成功后仍要保留新到的通知，见[未读](unread.md)。
 
@@ -63,6 +63,6 @@ Android 使用系统 `MessagingStyle`，按会话叠放消息，发送者用 `Pe
 
 - 服务端：[notify](../../MicaGoServer/micago-server/internal/notify)、[notification_status_test.go](../../MicaGoServer/micago-server/internal/httpapi/notification_status_test.go)。
 - Flutter：[push_service.dart](../../MicaGoFlutterClient/lib/core/network/push_service.dart)、[notification_display.dart](../../MicaGoFlutterClient/lib/core/network/notification_display.dart)、[micago_conversations](../../MicaGoFlutterClient/packages/micago_conversations)。
-- 测试：[notification_display_test.dart](../../MicaGoFlutterClient/test/notification_display_test.dart)、[notification_reply_test.dart](../../MicaGoFlutterClient/test/notification_reply_test.dart)、[通知相关测试目录](../../MicaGoFlutterClient/test)。
+- 测试：[notification_display_test.dart](../../MicaGoFlutterClient/test/notification_display_test.dart)、[notification_reply_test.dart](../../MicaGoFlutterClient/test/notification_reply_test.dart)、[notification_quick_reply_e2e_test.dart](../../MicaGoFlutterClient/test/notification_quick_reply_e2e_test.dart)、[通知相关测试目录](../../MicaGoFlutterClient/test)。
 
 实机要检查后台、锁屏、冷启动、头像、展开、点击定位、回复、标读和撤销配对。FCM 接口返回成功只说明请求被接收，不代表手机已经显示通知。

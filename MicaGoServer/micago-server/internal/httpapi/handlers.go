@@ -978,6 +978,29 @@ func (h *Handlers) SendText(w http.ResponseWriter, r *http.Request) {
 		}
 		match, err := h.queries.FindOutgoingMessageMatch(r.Context(), guid, pending.NormalizedMessage, pending.SentAtUnixMilli, excluded)
 		if err != nil {
+			if r.Context().Err() != nil {
+				const cancelMsg = "client disconnected after AppleScript accepted the send; keeping pending confirmation for late reconciliation"
+				h.logSend(req.TempGUID, "client disconnected during confirmation", r.Context().Err().Error())
+				h.send.Pending.MarkSentUnconfirmed(req.TempGUID, "client_disconnected", lateReconciliationWindow)
+				removePendingOnReturn = false
+				h.broadcastSendErrorDetails(r.Context(), req.TempGUID, guid, "send_confirmation_timeout", cancelMsg, map[string]any{
+					"tempGuid":             req.TempGUID,
+					"chatGuid":             guid,
+					"text":                 req.Message,
+					"recoverable":          true,
+					"appleScriptSucceeded": true,
+					"state":                string(micasend.StatusSentUnconfirmed),
+				})
+				writeJSON(w, http.StatusAccepted, map[string]any{
+					"tempGuid":    req.TempGUID,
+					"chatGuid":    guid,
+					"text":        req.Message,
+					"state":       string(micasend.StatusSentUnconfirmed),
+					"recoverable": true,
+					"message":     cancelMsg,
+				})
+				return
+			}
 			h.logInternal("find outgoing message match", err)
 			writeInternalError(w)
 			return
@@ -1014,9 +1037,26 @@ func (h *Handlers) SendText(w http.ResponseWriter, r *http.Request) {
 
 		select {
 		case <-r.Context().Done():
-			h.send.Pending.Reject(req.TempGUID, "canceled")
-			h.broadcastSendError(r.Context(), req.TempGUID, guid, "send_failed", "request canceled")
-			writeAPIError(w, http.StatusInternalServerError, "send_failed", "request canceled")
+			const cancelMsg = "client disconnected after AppleScript accepted the send; keeping pending confirmation for late reconciliation"
+			h.logSend(req.TempGUID, "client disconnected during confirmation", r.Context().Err().Error())
+			h.send.Pending.MarkSentUnconfirmed(req.TempGUID, "client_disconnected", lateReconciliationWindow)
+			removePendingOnReturn = false
+			h.broadcastSendErrorDetails(r.Context(), req.TempGUID, guid, "send_confirmation_timeout", cancelMsg, map[string]any{
+				"tempGuid":             req.TempGUID,
+				"chatGuid":             guid,
+				"text":                 req.Message,
+				"recoverable":          true,
+				"appleScriptSucceeded": true,
+				"state":                string(micasend.StatusSentUnconfirmed),
+			})
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"tempGuid":    req.TempGUID,
+				"chatGuid":    guid,
+				"text":        req.Message,
+				"state":       string(micasend.StatusSentUnconfirmed),
+				"recoverable": true,
+				"message":     cancelMsg,
+			})
 			return
 		case <-time.After(500 * time.Millisecond):
 		}

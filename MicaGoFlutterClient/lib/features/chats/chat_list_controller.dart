@@ -17,10 +17,33 @@ class ChatListController extends ChangeNotifier {
   final AppController app;
 
   ChatListController(this.app) {
+    _lastConnectionHealthy = app.connectionHealthy.value;
     app.tokenRejected.addListener(_onAuthChanged);
     app.pinnedChatsVersion.addListener(_onPinnedChanged);
+    app.connectionHealthy.addListener(_onConnectionRecovered);
+    app.addListener(_onConnectionRecovered);
   }
   bool _disposed = false;
+  bool _started = false;
+  bool _serverLoadedOnce = false;
+  bool _lastLoadFailed = false;
+  bool _lastConnectionHealthy = false;
+
+  void _onConnectionRecovered() {
+    if (_disposed || !_started || app.tokenRejected.value) return;
+    final healthy = app.connectionHealthy.value;
+    final recoveredEdge = !_lastConnectionHealthy && healthy;
+    _lastConnectionHealthy = healthy;
+    if (!healthy ||
+        app.api == null ||
+        !app.isForeground ||
+        app.isForegroundRecovering) {
+      return;
+    }
+    if (_lastLoadFailed || !_serverLoadedOnce || recoveredEdge) {
+      _scheduleServerReload();
+    }
+  }
   void _onPinnedChanged() {
     if (_disposed) return;
     unawaited(_reloadFromCache());
@@ -70,6 +93,7 @@ class ChatListController extends ChangeNotifier {
   int _loadGeneration = 0;
 
   void startRealtime() {
+    _started = true;
     _wsSub ??= app.ws.events.listen(_onWsEvent);
     // Delta catch-up is already applied to the cache by AppController. The chat
     // list only needs a lightweight cache refresh here; doing another upsert per
@@ -96,8 +120,10 @@ class ChatListController extends ChangeNotifier {
   /// Loads the chat list. [showSpinner] controls whether to flip into the
   /// loading state (false for a silent pull-to-refresh).
   Future<void> load({bool showSpinner = true}) async {
+    _started = true;
     final api = app.api;
     if (api == null) {
+      _lastLoadFailed = true;
       final cached = await app.cache.listChats(includeDebug: includeDebug);
       chats = cached;
       state = cached.isEmpty ? ChatListState.error : ChatListState.loaded;
@@ -138,8 +164,11 @@ class ChatListController extends ChangeNotifier {
       chats = cached.where((c) => live.contains(c.guid)).toList();
       state = chats.isEmpty ? ChatListState.empty : ChatListState.loaded;
       error = null;
+      _serverLoadedOnce = true;
+      _lastLoadFailed = false;
     } on ApiException catch (e) {
       if (_disposed || generation != _loadGeneration) return;
+      _lastLoadFailed = true;
       final cached = await app.cache.listChats(includeDebug: includeDebug);
       if (cached.isNotEmpty) {
         chats = cached;
@@ -249,7 +278,14 @@ class ChatListController extends ChangeNotifier {
   }
 
   Future<void> _reloadFromCache() async {
-    chats = await app.cache.listChats(includeDebug: includeDebug);
+    final cached = await app.cache.listChats(includeDebug: includeDebug);
+    if (_disposed) return;
+    if (cached.isEmpty &&
+        (state == ChatListState.error ||
+            (_lastLoadFailed && !_serverLoadedOnce))) {
+      return;
+    }
+    chats = cached;
     state = chats.isEmpty ? ChatListState.empty : ChatListState.loaded;
     error = null;
     notifyListeners();
@@ -322,6 +358,8 @@ class ChatListController extends ChangeNotifier {
     _disposed = true;
     app.tokenRejected.removeListener(_onAuthChanged);
     app.pinnedChatsVersion.removeListener(_onPinnedChanged);
+    app.connectionHealthy.removeListener(_onConnectionRecovered);
+    app.removeListener(_onConnectionRecovered);
     _reloadDebounce?.cancel();
     _wsSub?.cancel();
     _deltaSub?.cancel();

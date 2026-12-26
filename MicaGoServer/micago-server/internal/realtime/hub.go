@@ -14,14 +14,32 @@ import (
 	"nhooyr.io/websocket"
 )
 
+const (
+	clientSendQueueSize = 256
+	clientWriteTimeout  = 5 * time.Second
+)
+
+type hubClient struct {
+	session ClientSession
+	send    chan []byte
+	done    chan struct{}
+	once    sync.Once
+}
+
+func (c *hubClient) stop() {
+	c.once.Do(func() {
+		close(c.done)
+	})
+}
+
 type Hub struct {
 	mu      sync.Mutex
-	clients map[*websocket.Conn]ClientSession
+	clients map[*websocket.Conn]*hubClient
 }
 
 func NewHub() *Hub {
 	return &Hub{
-		clients: make(map[*websocket.Conn]ClientSession),
+		clients: make(map[*websocket.Conn]*hubClient),
 	}
 }
 
@@ -55,16 +73,36 @@ func (h *Hub) ServeAuthorized(w http.ResponseWriter, r *http.Request, deviceID s
 	}
 	session := sessionFromRequest(r)
 	session.DeviceID = deviceID
-	h.add(conn, session)
+	entry := h.add(conn, session)
 	admitted()
 	defer h.remove(conn)
 	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	go h.writeLoop(conn, entry)
 
 	for {
 		if _, _, err := conn.Read(r.Context()); err != nil {
 			return
 		}
 		h.touch(conn)
+	}
+}
+
+func (h *Hub) writeLoop(conn *websocket.Conn, entry *hubClient) {
+	for {
+		select {
+		case <-entry.done:
+			return
+		case payload := <-entry.send:
+			writeCtx, cancel := context.WithTimeout(context.Background(), clientWriteTimeout)
+			err := conn.Write(writeCtx, websocket.MessageText, payload)
+			cancel()
+			if err != nil {
+				h.remove(conn)
+				_ = conn.CloseNow()
+				return
+			}
+		}
 	}
 }
 
@@ -75,31 +113,31 @@ func (h *Hub) Broadcast(ctx context.Context, event Event) error {
 	}
 
 	h.mu.Lock()
-	clients := make([]*websocket.Conn, 0, len(h.clients))
-	for conn := range h.clients {
-		clients = append(clients, conn)
+	type target struct {
+		conn  *websocket.Conn
+		entry *hubClient
+	}
+	targets := make([]target, 0, len(h.clients))
+	for conn, entry := range h.clients {
+		targets = append(targets, target{conn: conn, entry: entry})
 	}
 	h.mu.Unlock()
 
-	if len(clients) == 0 {
+	if len(targets) == 0 {
 		return nil
 	}
 
-	var wg sync.WaitGroup
-	for _, conn := range clients {
-		wg.Add(1)
-		go func(c *websocket.Conn) {
-			defer wg.Done()
-			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err := c.Write(writeCtx, websocket.MessageText, payload)
-			cancel()
-			if err != nil {
-				h.remove(c)
-				_ = c.Close(websocket.StatusInternalError, "write failed")
-			}
-		}(conn)
+	for _, t := range targets {
+		select {
+		case <-t.entry.done:
+			continue
+		case t.entry.send <- payload:
+		default:
+			// Slow or stalled client: evict without blocking other clients or the sync loop.
+			h.remove(t.conn)
+			_ = t.conn.CloseNow()
+		}
 	}
-	wg.Wait()
 
 	return nil
 }
@@ -107,10 +145,11 @@ func (h *Hub) Broadcast(ctx context.Context, event Event) error {
 func (h *Hub) Close() {
 	h.mu.Lock()
 	clients := make([]*websocket.Conn, 0, len(h.clients))
-	for conn := range h.clients {
+	for conn, entry := range h.clients {
+		entry.stop()
 		clients = append(clients, conn)
 	}
-	h.clients = make(map[*websocket.Conn]ClientSession)
+	h.clients = make(map[*websocket.Conn]*hubClient)
 	h.mu.Unlock()
 
 	for _, conn := range clients {
@@ -118,16 +157,28 @@ func (h *Hub) Close() {
 	}
 }
 
-func (h *Hub) add(conn *websocket.Conn, session ClientSession) {
+func (h *Hub) add(conn *websocket.Conn, session ClientSession) *hubClient {
+	entry := &hubClient{
+		session: session,
+		send:    make(chan []byte, clientSendQueueSize),
+		done:    make(chan struct{}),
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.clients[conn] = session
+	h.clients[conn] = entry
+	return entry
 }
 
 func (h *Hub) remove(conn *websocket.Conn) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	delete(h.clients, conn)
+	entry, ok := h.clients[conn]
+	if ok {
+		delete(h.clients, conn)
+	}
+	h.mu.Unlock()
+	if ok {
+		entry.stop()
+	}
 }
 
 func (h *Hub) ClientCount() int {
@@ -140,8 +191,8 @@ func (h *Hub) Clients() []ClientSession {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	sessions := make([]ClientSession, 0, len(h.clients))
-	for _, session := range h.clients {
-		sessions = append(sessions, session)
+	for _, entry := range h.clients {
+		sessions = append(sessions, entry.session)
 	}
 	return sessions
 }
@@ -149,12 +200,11 @@ func (h *Hub) Clients() []ClientSession {
 func (h *Hub) touch(conn *websocket.Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	session, ok := h.clients[conn]
+	entry, ok := h.clients[conn]
 	if !ok {
 		return
 	}
-	session.LastSeenAt = time.Now().UnixMilli()
-	h.clients[conn] = session
+	entry.session.LastSeenAt = time.Now().UnixMilli()
 }
 
 func sessionFromRequest(r *http.Request) ClientSession {
@@ -209,8 +259,9 @@ func remoteHost(r *http.Request) string {
 func (h *Hub) DisconnectDevice(id string) {
 	h.mu.Lock()
 	var conns []*websocket.Conn
-	for conn, session := range h.clients {
-		if session.DeviceID == id {
+	for conn, entry := range h.clients {
+		if entry.session.DeviceID == id {
+			entry.stop()
 			conns = append(conns, conn)
 			delete(h.clients, conn)
 		}

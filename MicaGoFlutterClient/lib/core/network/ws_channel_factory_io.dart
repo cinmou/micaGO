@@ -33,7 +33,7 @@ WebSocketChannel connectAuthedWebSocket(
           if (timedOut) {
             unawaited(socket.close());
           } else {
-            socket.pingInterval = const Duration(seconds: 25);
+            socket.pingInterval = const Duration(seconds: 15);
           }
           return socket;
         })
