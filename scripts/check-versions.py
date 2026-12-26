@@ -14,7 +14,7 @@ def values(path, pattern):
 
 
 pubspec = values("MicaGoFlutterClient/pubspec.yaml", r"(?m)^version:\s*(\S+)").pop()
-version, build = pubspec.split("+")
+version, flutter_build = pubspec.split("+")
 sources = {
     "MicaGoServer/micago-server/internal/version/version.go": r'var Version = "v([^"]+)"',
     "MicaGoFlutterClient/lib/core/network/device_identity.dart": r"kAppVersion = '([^']+)'",
@@ -26,18 +26,28 @@ for path, pattern in sources.items():
     actual = values(path, pattern)
     if actual != {version}:
         raise SystemExit(f"{path}: expected {version}, got {sorted(actual)}")
-project = "MicaGoServer/micago-mac-companion/MicaGoCompanion.xcodeproj/project.pbxproj"
-if values(project, r"CURRENT_PROJECT_VERSION = ([^;]+);") != {build}:
-    raise SystemExit(f"{project}: build number must match {build}")
-build_sources = {
-    "MicaGoServer/micago-server/internal/version/version.go": r"var BuildNumber = (\d+)",
-    "MicaGoFlutterClient/lib/core/network/device_identity.dart": r"kAppBuildNumber = (\d+);",
-    "MicaGoWindowsClient/Directory.Build.props": r"<MicaGoBuildNumber>(\d+)</MicaGoBuildNumber>",
-}
-for path, pattern in build_sources.items():
-    actual = values(path, pattern)
-    if actual != {build}:
-        raise SystemExit(f"{path}: expected build {build}, got {sorted(actual)}")
+
+# Build numbers evolve independently per platform, while staying internally
+# consistent within each platform (Flutter, macOS server+companion, Windows).
+flutter_identity = "MicaGoFlutterClient/lib/core/network/device_identity.dart"
+if values(flutter_identity, r"kAppBuildNumber = (\d+);") != {flutter_build}:
+    raise SystemExit(f"{flutter_identity}: expected Flutter build {flutter_build}")
+
+mac_project = "MicaGoServer/micago-mac-companion/MicaGoCompanion.xcodeproj/project.pbxproj"
+mac_builds = values(mac_project, r"CURRENT_PROJECT_VERSION = (\d+);")
+if len(mac_builds) != 1:
+    raise SystemExit(f"{mac_project}: inconsistent build numbers {sorted(mac_builds)}")
+mac_build = mac_builds.pop()
+go_version = "MicaGoServer/micago-server/internal/version/version.go"
+if values(go_version, r"var BuildNumber = (\d+)") != {mac_build}:
+    raise SystemExit(f"{go_version}: expected macOS build {mac_build}")
+
+win_props = "MicaGoWindowsClient/Directory.Build.props"
+win_builds = values(win_props, r"<MicaGoBuildNumber>(\d+)</MicaGoBuildNumber>")
+if len(win_builds) != 1:
+    raise SystemExit(f"{win_props}: inconsistent build numbers {sorted(win_builds)}")
+win_build = win_builds.pop()
+
 codename = values(
     "MicaGoServer/micago-server/internal/version/version.go",
     r'var Codename = "([^"]+)"',
@@ -53,4 +63,7 @@ for path, pattern in codename_sources.items():
     actual = values(path, pattern)
     if actual != {codename}:
         raise SystemExit(f"{path}: expected codename {codename}, got {sorted(actual)}")
-print(f"Versions agree: {version}+{build} ({codename})")
+print(
+    f"Versions agree: {version} ({codename}; "
+    f"builds flutter={flutter_build}, mac={mac_build}, windows={win_build})"
+)
