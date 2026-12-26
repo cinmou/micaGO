@@ -14,7 +14,8 @@ public sealed record EndpointProbeResult(
 
 public sealed class EndpointSelector
 {
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan LanProbeTimeout = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan PublicProbeTimeout = TimeSpan.FromSeconds(8);
     private readonly Func<ConnectionEndpoint, string, CancellationToken, Task<EndpointProbeResult>>? _probeOverride;
 
     public EndpointSelector() : this(null) { }
@@ -108,7 +109,10 @@ public sealed class EndpointSelector
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(ProbeTimeout);
+            var probeTimeout = endpoint.Kind == EndpointKind.Public || endpoint.Vpn == true
+                ? PublicProbeTimeout
+                : LanProbeTimeout;
+            timeout.CancelAfter(probeTimeout);
             using var client = SecureTransport.CreateClient(endpoint.BaseUrl, endpoint.TlsFingerprint);
 
             using var healthRequest = new HttpRequestMessage(HttpMethod.Get, "api/health");

@@ -119,14 +119,17 @@ public sealed class RealtimeSyncService(
         try { _reconnectCts?.Cancel(); } catch { }
     }
 
-    public async Task CatchUpAsync(CancellationToken cancellationToken = default, bool allowNotifications = true)
+    public Task CatchUpAsync(CancellationToken cancellationToken = default, bool allowNotifications = true) =>
+        CatchUpCoreAsync(cancellationToken, allowNotifications, includeAuxSync: true);
+
+    private async Task CatchUpCoreAsync(CancellationToken cancellationToken, bool allowNotifications, bool includeAuxSync)
     {
         await _catchUpGate.WaitAsync(cancellationToken);
         try
         {
-            if(preferences is not null) await preferences.SyncAsync(cancellationToken);
-            if(messagePreferences is not null) await messagePreferences.SyncAsync(cancellationToken);
-            if(readState is not null) await readState.SyncAsync(cancellationToken);
+            // Pull delta FIRST so missed messages are never blocked or skipped
+            // when auxiliary preference or read-state endpoints hit transient
+            // timeouts or 502/504 responses on unstable networks.
             var raw = await cache.GetSettingAsync(CursorKey, cancellationToken);
             long? cursor = long.TryParse(raw, out var parsed) ? parsed : null;
             var totalFetched = 0;
@@ -152,8 +155,45 @@ public sealed class RealtimeSyncService(
                 _lastCatchUpCount = totalFetched;
             }
             AppendLog($"delta catch-up cursor={cursor?.ToString() ?? "—"} count={totalFetched}");
+
+            if (includeAuxSync)
+            {
+                if (preferences is not null) await RunAuxSyncSafeAsync(() => preferences.SyncAsync(cancellationToken), "chat-preferences", cancellationToken);
+                if (messagePreferences is not null) await RunAuxSyncSafeAsync(() => messagePreferences.SyncAsync(cancellationToken), "message-preferences", cancellationToken);
+                if (readState is not null) await RunAuxSyncSafeAsync(() => readState.SyncAsync(cancellationToken), "read-state", cancellationToken);
+            }
         }
         finally { _catchUpGate.Release(); }
+    }
+
+    private async Task RunAuxSyncSafeAsync(Func<Task> sync, string name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await sync();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (CredentialRejectedException) { throw; }
+        catch (MicaGo.Infrastructure.Api.MicaGoApiException error) when (error.StatusCode == 401 && (error.Code == "unauthorized" || credentialRejected?.Invoke() == true)) { throw; }
+        catch (Exception error)
+        {
+            AppendLog($"{name} sync skipped ({error.GetType().Name})");
+        }
+    }
+
+    private async Task CatchUpInStreamSafeAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await CatchUpCoreAsync(cancellationToken, allowNotifications: true, includeAuxSync: false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (CredentialRejectedException) { throw; }
+        catch (MicaGo.Infrastructure.Api.MicaGoApiException error) when (error.StatusCode == 401) { throw; }
+        catch (Exception error)
+        {
+            AppendLog($"in-stream delta skipped ({error.GetType().Name}); keeping socket live");
+        }
     }
 
     private async Task RunAsync(CancellationToken cancellationToken)
@@ -186,22 +226,41 @@ public sealed class RealtimeSyncService(
                     AppendLog($"event {realtimeEvent.Type}");
                     if (realtimeEvent.Type == "sync:rules") ChatMuteChanged?.Invoke(this, EventArgs.Empty);
                     if (realtimeEvent.Type == "contacts:updated") ContactsChanged?.Invoke(this, EventArgs.Empty);
-                    if(realtimeEvent.Type=="capabilities:updated") {
+                    if (realtimeEvent.Type == "capabilities:updated")
+                    {
                         await RefreshCapabilitiesAsync(cycleToken);
+                        continue;
                     }
-                    if(realtimeEvent.Type=="connection:updated" && refreshEndpoints is not null) await refreshEndpoints(cycleToken);
+                    if (realtimeEvent.Type == "connection:updated")
+                    {
+                        if (refreshEndpoints is not null) await RunAuxSyncSafeAsync(() => refreshEndpoints(cycleToken), "endpoints", cycleToken);
+                        continue;
+                    }
+                    if (realtimeEvent.Type == "read-state:changed")
+                    {
+                        if (readState is not null) await RunAuxSyncSafeAsync(() => readState.SyncAsync(cycleToken), "read-state", cycleToken);
+                        continue;
+                    }
+                    if (realtimeEvent.Type == "message-preferences:changed")
+                    {
+                        if (messagePreferences is not null) await RunAuxSyncSafeAsync(() => messagePreferences.SyncAsync(cycleToken), "message-preferences", cycleToken);
+                        continue;
+                    }
+                    if (realtimeEvent.Type == "chat-preferences:changed")
+                    {
+                        if (preferences is not null) await RunAuxSyncSafeAsync(() => preferences.SyncAsync(cycleToken), "chat-preferences", cycleToken);
+                        continue;
+                    }
                     // Frames that carry the full message JSON apply immediately —
                     // read receipts and edits update rows the rowid-based delta
                     // cursor never re-surfaces.
                     if (realtimeEvent.Message is { } message)
                     {
                         lock (_diagGate) _directEventsCount++;
-                        if(readState is not null)await readState.SyncAsync(cycleToken);
-                        if(messagePreferences is not null)await messagePreferences.SyncAsync(cycleToken);
                         await cache.UpsertMessagesAsync([message], cycleToken);
                         MessagesChanged?.Invoke(this, new RealtimeMessageBatch([message], true));
                     }
-                    await CatchUpAsync(cycleToken);
+                    await CatchUpInStreamSafeAsync(cycleToken);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { break; }

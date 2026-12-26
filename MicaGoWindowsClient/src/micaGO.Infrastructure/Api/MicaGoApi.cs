@@ -427,7 +427,7 @@ public sealed class MicaGoApi : IMicaGoApi
         using var connectionLifetime = linked;
         using var socket = new ClientWebSocket();
         if (uri.Scheme != "wss") throw new ConnectionException("WebSocket requires WSS.");
-        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(25);
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
         socket.Options.RemoteCertificateValidationCallback = (_, cert, _, errors) => SecureTransport.ValidateCertificate(cert, errors, pin);
         socket.Options.SetRequestHeader("Authorization", $"Bearer {_token}");
         _credential.EnsureAllowed();
