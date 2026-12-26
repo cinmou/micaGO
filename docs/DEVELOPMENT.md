@@ -90,7 +90,7 @@ Windows ZIP 使用已有脚本，安装器包装同一份 ZIP 内容：
 ./MicaGoWindowsClient/scripts/build-installer-x64.ps1
 ```
 
-ZIP 在 `MicaGoWindowsClient/artifacts/micaGO-release-x64.zip`；安装器需要 Inno Setup 6，输出同目录的 `micaGO-Setup-x64.exe`。保留正常 x64 Release build 路径，不能换成尚未通过启动验收的 RID publish 产物。
+ZIP 在 `MicaGoWindowsClient/artifacts/micaGO-release-x64.zip`；安装器需要 Inno Setup 7（兼容 6，支持 Scoop 安装的 `ISCC.exe`），输出同目录的 `micaGO-Setup-x64.exe`。保留正常 x64 Release build 路径，不能换成尚未通过启动验收的 RID publish 产物。
 
 脚本负责通知 Runtime DLL、Twemoji SVG、架构与语言资源裁剪。打包后仍须验证启动、配对和通知。
 

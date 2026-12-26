@@ -34,7 +34,11 @@ SetupIconFile=..\src\micaGO.App\Assets\micaGO.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 Compression=lzma2/max
 SolidCompression=yes
+#if VER >= 0x07000000
+WizardStyle=modern dynamic windows11
+#else
 WizardStyle=modern
+#endif
 CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no

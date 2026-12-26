@@ -1,5 +1,6 @@
 param(
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    [string]$Compiler = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,8 +19,17 @@ if (-not (Test-Path -LiteralPath $archive)) { throw "Release archive was not pro
 $version = [string]($props.Project.PropertyGroup.MicaGoVersion | Select-Object -First 1)
 if ([string]::IsNullOrWhiteSpace($version)) { throw "MicaGoVersion is missing from $propsPath" }
 
+$scoopCandidates = @()
+foreach ($scoopRoot in @($env:SCOOP, (Join-Path $env:USERPROFILE "scoop"), $env:SCOOP_GLOBAL, (Join-Path $env:ProgramData "scoop"))) {
+    if (-not [string]::IsNullOrWhiteSpace($scoopRoot)) {
+        $scoopCandidates += (Join-Path $scoopRoot "apps\inno-setup\current\ISCC.exe")
+    }
+}
+
 $compilerCandidates = @(
-    (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
+    $Compiler,
+    (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+) + $scoopCandidates + @(
     (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7\ISCC.exe"),
     (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
     (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 7\ISCC.exe"),
@@ -28,7 +38,7 @@ $compilerCandidates = @(
 ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 $compiler = $compilerCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $compiler) {
-    throw "Inno Setup compiler was not found. Install Inno Setup 7, then run this script again."
+    throw "Inno Setup compiler was not found. Install Inno Setup 7 (for example via Scoop: 'scoop install extras/inno-setup'), then run this script again."
 }
 
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -56,6 +66,7 @@ $installer = Join-Path $artifacts "micaGO-Setup-x64.exe"
 if (-not (Test-Path -LiteralPath $installer)) { throw "Installer was not produced at $installer" }
 $hash = Get-FileHash -LiteralPath $installer -Algorithm SHA256
 [pscustomobject]@{
+    Compiler = $compiler
     Installer = $installer
     Bytes = (Get-Item -LiteralPath $installer).Length
     Sha256 = $hash.Hash
