@@ -417,6 +417,7 @@ class MicaGlassSurface extends StatelessWidget {
   final bool useOwnLayer;
   final GlassQuality? quality;
   final bool isOval;
+  final bool flushBottom;
 
   const MicaGlassSurface({
     super.key,
@@ -428,6 +429,7 @@ class MicaGlassSurface extends StatelessWidget {
     this.useOwnLayer = true,
     this.quality,
     this.isOval = false,
+    this.flushBottom = false,
   });
 
   @override
@@ -450,6 +452,11 @@ class MicaGlassSurface extends StatelessWidget {
             : null,
         shape: isOval
             ? const LiquidOval()
+            : flushBottom
+            ? LiquidVerticalRoundedSuperellipse(
+                topRadius: borderRadius,
+                bottomRadius: 0,
+              )
             : LiquidRoundedSuperellipse(borderRadius: borderRadius),
         padding: padding,
         child: child,
@@ -458,7 +465,9 @@ class MicaGlassSurface extends StatelessWidget {
     final borderColor = dark
         ? Colors.white.withValues(alpha: 0.16)
         : Colors.white.withValues(alpha: 0.85);
-    final radius = BorderRadius.circular(isOval ? 999 : borderRadius);
+    final radius = flushBottom
+        ? BorderRadius.vertical(top: Radius.circular(borderRadius))
+        : BorderRadius.circular(isOval ? 999 : borderRadius);
     final content = padding == null
         ? child
         : Padding(padding: padding!, child: child);
@@ -466,7 +475,9 @@ class MicaGlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         color: effectiveColor,
         borderRadius: radius,
-        border: Border.all(color: borderColor, width: 0.8),
+        border: flushBottom
+            ? Border(top: BorderSide(color: borderColor, width: 0.8))
+            : Border.all(color: borderColor, width: 0.8),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: dark ? 0.24 : 0.08),

@@ -10,6 +10,7 @@ import 'package:mica_go/core/network/notification_display.dart';
 import 'package:mica_go/core/storage/local_cache_store.dart';
 import 'package:mica_go/core/storage/secure_store.dart';
 import 'package:mica_go/core/theme_controller.dart';
+import 'package:mica_go/core/ui/glass_theme_widgets.dart';
 import 'package:mica_go/features/chats/attachment_panel.dart';
 import 'package:mica_go/features/chats/message_thread_screen.dart';
 import 'package:mica_go/features/chats/models/chat_summary.dart';
@@ -288,18 +289,39 @@ void main() {
       await EmojiPanel.loadRecents(store);
       expect(store.values['micago.emoji.recents'], contains('🇨🇳'));
 
-      // Liquid Glass (iOS) EmojiPanel and AttachmentPanel render flush edge-to-edge.
+      // Liquid Glass (iOS) EmojiPanel and AttachmentPanel render flush
+      // edge-to-edge while preserving the Liquid Glass surface.
       await theme.setLiquidGlassEnabled(true);
       await tester.pumpAndSettle();
       final flushEmoji = find.byKey(const ValueKey('emoji-panel-flush'));
       expect(flushEmoji, findsOneWidget);
-      expect(tester.getSize(flushEmoji).width, tester.view.physicalSize.width / tester.view.devicePixelRatio);
+      expect(
+        tester.getSize(flushEmoji).width,
+        tester.view.physicalSize.width / tester.view.devicePixelRatio,
+      );
+      final emojiGlass = tester.widget<MicaGlassSurface>(
+        find.descendant(
+          of: flushEmoji,
+          matching: find.byType(MicaGlassSurface),
+        ),
+      );
+      expect(emojiGlass.flushBottom, isTrue);
 
       await tester.tap(find.byTooltip('Attachments'));
       await tester.pumpAndSettle();
       final flushAttach = find.byKey(const ValueKey('attachment-panel-flush'));
       expect(flushAttach, findsOneWidget);
-      expect(tester.getSize(flushAttach).width, tester.view.physicalSize.width / tester.view.devicePixelRatio);
+      expect(
+        tester.getSize(flushAttach).width,
+        tester.view.physicalSize.width / tester.view.devicePixelRatio,
+      );
+      final attachGlass = tester.widget<MicaGlassSurface>(
+        find.descendant(
+          of: flushAttach,
+          matching: find.byType(MicaGlassSurface),
+        ),
+      );
+      expect(attachGlass.flushBottom, isTrue);
     },
   );
 

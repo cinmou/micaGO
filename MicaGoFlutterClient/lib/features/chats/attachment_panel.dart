@@ -440,27 +440,16 @@ class _AttachmentPanelState extends State<AttachmentPanel> {
       ],
     );
     if (glass) {
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      return Container(
+      return SizedBox(
         key: const ValueKey('attachment-panel-flush'),
+        width: double.infinity,
         height: height,
-        decoration: BoxDecoration(
-          color: dark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7),
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(18),
-            topRight: Radius.circular(18),
-          ),
-          border: Border(
-            top: BorderSide(
-              color: dark
-                  ? Colors.white.withValues(alpha: 0.10)
-                  : Colors.black.withValues(alpha: 0.06),
-              width: 0.5,
-            ),
-          ),
+        child: MicaGlassSurface(
+          borderRadius: 22,
+          flushBottom: true,
+          useOwnLayer: true,
+          child: SafeArea(top: false, child: inner),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: SafeArea(top: false, child: inner),
       );
     }
     if (miuix) {
