@@ -4,6 +4,8 @@
 
 原始附件属于 Mac Messages。服务端从数据库读取附件索引，经已鉴权 API 提供内容；客户端不能凭一个任意磁盘路径要求服务端读文件。
 
+如果 Mac 开启了「iCloud 云端信息」，即使设置为“永久保留信息”且磁盘空间充足，macOS 仍可能清理 `~/Library/Messages/Attachments` 中的部分本地原件（见 [Apple 说明](https://support.apple.com/en-ie/guide/icloud/mma17ed475f7/icloud)）。当前服务端直接读取本机原件且不会主动触发 iCloud 回拉，缺失文件会返回 `404`；遇到个别历史附件无法加载时，可在 Mac「信息」App 对应会话详情中尝试手动下载 iCloud 附件。
+
 服务端预览与转码文件是派生缓存。客户端另有下载缓存，用于聊天显示和播放。清这些缓存不应删除原始附件、配对信息或待同步操作。
 
 ## 发送与确认

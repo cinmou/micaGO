@@ -54,6 +54,7 @@ Android 和 Linux 使用 Flutter 客户端；Windows 使用独立原生 WinUI �
 | REST 正常但实时断开 | WSS 地址、代理 WebSocket 支持和实际鉴权日志 |
 | Android 配对后无法保存 | 先查 Keystore；软件存储需明确选择，不自动回退明文 |
 | 联系人没头像 | 确认 Mac 通讯录里该联系人名片本身有照片，且 Companion 已授权通讯录并开启同步 |
+| 部分历史图片或附件加载失败 | 开启 iCloud 信息同步时 macOS 可能清理本机原件，可在 Mac「信息」会话详情尝试重新下载，见[附件与缓存](features/media.md) |
 | 没有后台通知 | 连接与推送是两条检查链，见[通知与推送](features/notifications.md)和[推送故障排查](setup/firebase/troubleshooting.md) |
 
 发送显示等待确认时不要连续重发。设备丢失时在 micaGO Companion 撤销它。当前协议与安全边界见[连接规则](features/connection.md)。
