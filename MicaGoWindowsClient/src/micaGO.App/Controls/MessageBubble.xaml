@@ -97,10 +97,16 @@
                         CornerRadius="8"
                         Visibility="Collapsed"
                         Tapped="ReplyPanel_Tapped">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Grid VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
                         <Border x:Name="ReplyMediaBox"
+                                Grid.Column="0"
                                 Width="32"
                                 Height="32"
+                                Margin="0,0,8,0"
                                 CornerRadius="6"
                                 Visibility="Collapsed"
                                 Background="{ThemeResource SubtleFillColorSecondaryBrush}">
@@ -125,6 +131,7 @@
                         <!-- RichTextBlock, not TextBlock: only RichTextBlock can host
                              InlineUIContainer (the Twemoji flag images). -->
                         <RichTextBlock x:Name="ReplyText"
+                                       Grid.Column="1"
                                        MaxWidth="380"
                                        VerticalAlignment="Center"
                                        FontSize="11"
@@ -133,7 +140,7 @@
                                        MaxLines="1"
                                        TextTrimming="CharacterEllipsis"
                                        TextWrapping="NoWrap" />
-                    </StackPanel>
+                    </Grid>
                 </Border>
 
                 <Grid x:Name="BubbleStack"

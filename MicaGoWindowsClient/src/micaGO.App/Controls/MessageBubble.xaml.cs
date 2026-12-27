@@ -253,7 +253,7 @@ public sealed partial class MessageBubble : UserControl
         {
             ReplyMediaBox.Visibility = Visibility.Visible;
             ReplyVideoBadge.Visibility = media.IsVideo ? Visibility.Visible : Visibility.Collapsed;
-            if (MediaGalleryCache.TryGetGridBitmap(media.Id) is { } cached)
+            if (MediaGalleryCache.TryGetReplyBitmap(media.Id) is { } cached)
             {
                 ReplyMediaImage.Source = cached;
             }
@@ -294,7 +294,7 @@ public sealed partial class MessageBubble : UserControl
             };
             await bitmap.SetSourceAsync(stream);
             if (!AppServices.Current.Media.AccessAllowed) return;
-            MediaGalleryCache.PutGridBitmap(attachment.Id, bitmap);
+            MediaGalleryCache.PutReplyBitmap(attachment.Id, bitmap);
             MediaGalleryCache.EnsureGridThumbnailInBackground(attachment.Id, path);
             if (_message?.PresentationKey == message.PresentationKey &&
                 string.Equals(_message.ReplyAttachment?.Id, attachment.Id, StringComparison.OrdinalIgnoreCase))

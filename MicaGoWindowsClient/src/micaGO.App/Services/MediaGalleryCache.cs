@@ -15,6 +15,7 @@ namespace MicaGo.App.Services;
 internal static class MediaGalleryCache
 {
     private const int GridBitmapLimit = 256;
+    private const int ReplyBitmapLimit = 128;
     private const int FaviconBitmapLimit = 128;
     private const int DetailsSnapshotLimit = 10;
     private const uint GridThumbMaxEdge = 320;
@@ -22,6 +23,8 @@ internal static class MediaGalleryCache
     private static readonly object BitmapGate = new();
     private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> GridBitmaps = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> GridBitmapLru = [];
+    private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> ReplyBitmaps = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<string> ReplyBitmapLru = [];
     private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> FaviconBitmaps = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> FaviconBitmapLru = [];
 
@@ -64,6 +67,49 @@ internal static class MediaGalleryCache
             {
                 GridBitmapLru.RemoveFirst();
                 GridBitmaps.Remove(oldest.Value);
+            }
+        }
+    }
+
+    public static BitmapImage? TryGetReplyBitmap(string attachmentId)
+    {
+        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(attachmentId)) return null;
+        lock (BitmapGate)
+        {
+            if (ReplyBitmaps.TryGetValue(attachmentId, out var replyEntry))
+            {
+                ReplyBitmapLru.Remove(replyEntry.Node);
+                ReplyBitmapLru.AddLast(replyEntry.Node);
+                return replyEntry.Bitmap;
+            }
+            if (GridBitmaps.TryGetValue(attachmentId, out var gridEntry))
+            {
+                GridBitmapLru.Remove(gridEntry.Node);
+                GridBitmapLru.AddLast(gridEntry.Node);
+                return gridEntry.Bitmap;
+            }
+            return null;
+        }
+    }
+
+    public static void PutReplyBitmap(string attachmentId, BitmapImage bitmap)
+    {
+        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(attachmentId)) return;
+        lock (BitmapGate)
+        {
+            if (ReplyBitmaps.TryGetValue(attachmentId, out var existing))
+            {
+                ReplyBitmapLru.Remove(existing.Node);
+                ReplyBitmapLru.AddLast(existing.Node);
+                ReplyBitmaps[attachmentId] = (bitmap, existing.Node);
+                return;
+            }
+            var node = ReplyBitmapLru.AddLast(attachmentId);
+            ReplyBitmaps[attachmentId] = (bitmap, node);
+            while (ReplyBitmaps.Count > ReplyBitmapLimit && ReplyBitmapLru.First is { } oldest)
+            {
+                ReplyBitmapLru.RemoveFirst();
+                ReplyBitmaps.Remove(oldest.Value);
             }
         }
     }
@@ -231,6 +277,8 @@ internal static class MediaGalleryCache
         {
             GridBitmaps.Clear();
             GridBitmapLru.Clear();
+            ReplyBitmaps.Clear();
+            ReplyBitmapLru.Clear();
             FaviconBitmaps.Clear();
             FaviconBitmapLru.Clear();
         }
