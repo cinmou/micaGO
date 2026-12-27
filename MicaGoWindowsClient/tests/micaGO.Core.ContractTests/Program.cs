@@ -705,7 +705,7 @@ static void FaviconDiscoveryAndDiskCache()
 
 static void ReplyQuotePreservesMediaAndLabels()
 {
-    var photo = new Attachment("att-photo", "IMG_4821.HEIC", "image/heic", 102400, IsPreviewableImage: true);
+    var photo = new Attachment("att-photo", "IMG_4821.HEIC", "image/heic", 102400);
     var video = new Attachment("att-video", "CLIP_001.MOV", "video/quicktime", 512000);
     var voice = new Attachment("att-audio", "Audio Message.caf", "audio/x-caf", 8192, IsVoiceMessage: true);
     var mPhoto = new Message("m-photo", "c1", "", "10:00", false, MessageDeliveryState.Read, SenderName: "Alice", AttachmentLabel: "IMG_4821.HEIC", DateCreated: 1000, Attachments: [photo]);
