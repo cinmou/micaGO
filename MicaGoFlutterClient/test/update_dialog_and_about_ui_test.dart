@@ -187,12 +187,15 @@ void main() {
 
       final aboutRow = find.text('About');
       await tester.scrollUntilVisible(aboutRow, 200);
+      await tester.ensureVisible(aboutRow);
+      await tester.pumpAndSettle();
       await tester.tap(aboutRow);
       await tester.pumpAndSettle();
 
       final titleFinder = find.text('Update available');
       final buttonFinder = find.widgetWithText(FilledButton, 'View');
       await tester.scrollUntilVisible(titleFinder, 200);
+      await tester.ensureVisible(titleFinder);
       await tester.pumpAndSettle();
 
       final titleRect = tester.getRect(titleFinder);
@@ -209,8 +212,10 @@ void main() {
   testWidgets(
     'Update dialog pins progress bar outside long Markdown notes, cancels on close, and reuses cached APK',
     (tester) async {
-      final tempDir = await Directory.systemTemp.createTemp('micago-dlg-test-');
-      addTearDown(() => tempDir.delete(recursive: true));
+      final tempDir = Directory.systemTemp.createTempSync('micago-dlg-test-');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
 
       final payload = utf8.encode('apk-bytes-v102');
       final hash = sha256.convert(payload).toString();
@@ -328,12 +333,11 @@ void main() {
 
       // Seed a verified cached APK: reopening the dialog immediately shows
       // Install now and does not re-download.
-      final updatesDir = Directory('${tempDir.path}/updates');
-      await updatesDir.create(recursive: true);
+      final updatesDir = Directory('${tempDir.path}/updates')
+        ..createSync(recursive: true);
       final cachedFile = File(
         '${updatesDir.path}/micaGO-1.0.2-Android-arm64-v8a.apk',
-      );
-      await cachedFile.writeAsBytes(payload);
+      )..writeAsBytesSync(payload);
 
       var installedPath = '';
       await tester.pumpWidget(
@@ -387,11 +391,26 @@ void main() {
       );
 
       await tester.tap(find.text('OpenCached'));
+      await tester.pump();
+      // Let chained real OS async I/O (exists -> length -> openRead SHA-256)
+      // in _probeCachedPackage complete cleanly under FakeAsync.
+      for (var i = 0; i < 10 && find.text('Downloaded').evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
       expect(find.text('Downloaded'), findsOneWidget);
       expect(find.text('Install now'), findsOneWidget);
 
       await tester.tap(find.text('Install now'));
+      for (var i = 0; i < 10 && installedPath.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
       expect(installedPath, cachedFile.path);
       expect(downloadCalls, 1);

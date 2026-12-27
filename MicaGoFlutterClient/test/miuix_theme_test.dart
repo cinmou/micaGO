@@ -58,6 +58,18 @@ class _TestCache extends LocalCacheStore {
   Future<void> writeMetadata(String key, String value) async {}
 
   @override
+  Future<Set<String>> legacyHiddenChatGuids() async => const {};
+
+  @override
+  Future<void> applyChatVisibility(Set<String> hidden) async {}
+
+  @override
+  Future<int> hiddenChatCount() async => 0;
+
+  @override
+  Future<int> hiddenMessageCount() async => 0;
+
+  @override
   Future<List<ChatSummary>> listChats({
     bool includeDebug = false,
     bool includeHidden = false,

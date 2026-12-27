@@ -22,6 +22,7 @@ import 'release_notes_markdown.dart';
 import 'top_banner.dart';
 
 bool _updateDialogOpen = false;
+_UpdateDialogState? _activeUpdateDialog;
 
 typedef UpdatePackageDownloader =
     Future<File> Function(
@@ -130,6 +131,7 @@ class _UpdateDialogState extends State<_UpdateDialog>
   @override
   void initState() {
     super.initState();
+    _activeUpdateDialog = this;
     WidgetsBinding.instance.addObserver(this);
     if (_canInAppInstall) {
       unawaited(_probeCachedPackage());
@@ -138,6 +140,10 @@ class _UpdateDialogState extends State<_UpdateDialog>
 
   @override
   void dispose() {
+    if (identical(_activeUpdateDialog, this)) {
+      _activeUpdateDialog = null;
+      _updateDialogOpen = false;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _abortDownload();
     super.dispose();
