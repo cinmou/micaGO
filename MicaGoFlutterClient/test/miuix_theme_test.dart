@@ -213,21 +213,8 @@ void main() {
       expect(find.byType(SegmentedButton<ThemeMode>), findsNothing);
       // Miuix uses its default HyperOS colors; color picker is MD3-only.
       expect(find.byType(ChoiceChip), findsNothing);
-
-      final language = find.text('App language');
-      await tester.ensureVisible(language);
-      await tester.pumpAndSettle();
-      await tester.tap(language);
-      await tester.pumpAndSettle();
-      expect(find.byType(SimpleDialog), findsOneWidget);
-      expect(find.byIcon(Icons.radio_button_checked), findsOneWidget);
-      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(3));
-      await tester.tap(find.text('繁體中文'));
-      await tester.pumpAndSettle();
-      expect(theme.language, LanguageChoice.traditionalChinese);
-      expect(find.byType(SimpleDialog), findsNothing);
-      await theme.setLanguage(LanguageChoice.system);
-      await tester.pumpAndSettle();
+      // App language moved out of Appearance to Settings root (above About).
+      expect(find.text('App language'), findsNothing);
 
       // AppDialog renders with MiuixButton and no Material AlertDialog.
       final ctx = tester.element(find.byType(MiuixTabRowWithContour).first);
@@ -272,6 +259,22 @@ void main() {
       expect(find.byType(MiuixArrowPreference), findsWidgets);
       expect(find.byType(MiuixSwitchPreference), findsWidgets);
       expect(find.byType(MiuixSwitch), findsWidgets);
+
+      final language = find.text('App language');
+      await tester.scrollUntilVisible(language, 200);
+      await tester.ensureVisible(language);
+      await tester.pumpAndSettle();
+      await tester.tap(language);
+      await tester.pumpAndSettle();
+      expect(find.byType(SimpleDialog), findsOneWidget);
+      expect(find.byIcon(Icons.radio_button_checked), findsOneWidget);
+      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(3));
+      await tester.tap(find.text('繁體中文'));
+      await tester.pumpAndSettle();
+      expect(theme.language, LanguageChoice.traditionalChinese);
+      expect(find.byType(SimpleDialog), findsNothing);
+      await theme.setLanguage(LanguageChoice.system);
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },
   );

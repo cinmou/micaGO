@@ -191,6 +191,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const Divider(height: 1),
             ],
+            _AppLanguageRow(theme: theme),
+            const Divider(height: 1),
             _SettingsNavRow(
               icon: Icons.info_outline,
               title: strings.t('settings.about'),
@@ -545,6 +547,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 16),
           Card(child: _LinuxTrayTile(app: app)),
+          const SizedBox(height: 16),
+          Card(child: _AppLanguageRow(theme: context.watch<ThemeController>())),
           const SizedBox(height: 16),
           Card(
             child: ListTile(
@@ -979,10 +983,67 @@ class _DeveloperModeBody extends StatelessWidget {
 
   const _DeveloperModeBody({required this.app});
 
+  Future<void> _confirmDisableDebugMode(BuildContext context) async {
+    final strings = MicaLocalizations.of(context);
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: Text(strings.t('settings.disableDebugTitle')),
+        content: Text(strings.t('settings.disableDebugBody')),
+        cancelLabel: strings.t('settings.cancel'),
+        onCancel: () => Navigator.pop(ctx, false),
+        confirmLabel: strings.t('settings.disableDebugConfirm'),
+        onConfirm: () => Navigator.pop(ctx, true),
+        destructive: true,
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await app.setDeveloperModeEnabled(false);
+    if (!context.mounted) return;
+    if (!isLinuxDesktop && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Widget _buildDisableButton(BuildContext context, MicaLocalizations strings) {
+    final label = strings.t('settings.disableDeveloperMode');
+    if (!isLinuxDesktop && maybeIsMiuixTheme(context, listen: true)) {
+      return MicaMiuixButton(
+        label: label,
+        destructive: true,
+        expand: true,
+        onPressed: () => unawaited(_confirmDisableDebugMode(context)),
+      );
+    }
+    if (!isLinuxDesktop && maybeIsGlassTheme(context, listen: true)) {
+      return MicaGlassButton(
+        label: label,
+        destructive: true,
+        expand: true,
+        onPressed: () => unawaited(_confirmDisableDebugMode(context)),
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: scheme.error,
+          side: BorderSide(color: scheme.error.withValues(alpha: 0.6)),
+        ),
+        onPressed: () => unawaited(_confirmDisableDebugMode(context)),
+        child: Text(label),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = MicaLocalizations.of(context);
     final displayController = context.watch<MessageDisplayController>();
+    final devEnabled = context.select<AppController, bool>(
+      (a) => a.developerModeEnabled,
+    );
     final topPad = !isLinuxDesktop && maybeIsGlassTheme(context, listen: true)
         ? micaGlassTopClearance(context, extra: 8)
         : 16.0;
@@ -1053,6 +1114,10 @@ class _DeveloperModeBody extends StatelessWidget {
             ],
           ),
         ),
+        if (devEnabled) ...[
+          const SizedBox(height: 16),
+          _buildDisableButton(context, strings),
+        ],
       ],
     );
   }
@@ -1798,6 +1863,52 @@ class _SettingsNavRow extends StatelessWidget {
   }
 }
 
+class _AppLanguageRow extends StatelessWidget {
+  final ThemeController theme;
+
+  const _AppLanguageRow({required this.theme});
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = MicaLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final languages = {
+      LanguageChoice.system: strings.t('settings.systemLanguage'),
+      LanguageChoice.english: strings.t('settings.english'),
+      LanguageChoice.simplifiedChinese: strings.t('settings.zhHans'),
+      LanguageChoice.traditionalChinese: strings.t('settings.zhHant'),
+    };
+    return _SettingsNavRow(
+      icon: Icons.language,
+      title: strings.t('settings.appLanguage'),
+      trailingBadge: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * 0.32,
+        ),
+        child: Text(
+          languages[theme.language]!,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+      ),
+      onTap: () async {
+        final choice = await _chooseSetting(
+          context,
+          title: strings.t('settings.appLanguage'),
+          current: theme.language,
+          options: languages.entries,
+        );
+        if (context.mounted && choice != null && choice != theme.language) {
+          await theme.setLanguage(choice);
+        }
+      },
+    );
+  }
+}
+
 class _GeneralSettingsCard extends StatelessWidget {
   final AppController app;
   final void Function(BuildContext context, String title, Widget body) push;
@@ -2158,7 +2269,10 @@ class _HiddenItemsCardState extends State<_HiddenItemsCard> {
                 .replaceAll('{n}', '$_hiddenChats'),
             onTap: _openChats,
           ),
-          ChatPreferenceStatus(preferences: widget.app.chatPreferences),
+          ChatPreferenceStatus(
+            preferences: widget.app.chatPreferences,
+            showTopDivider: true,
+          ),
         ],
       ),
     );
@@ -3002,12 +3116,6 @@ class _AppearanceGroups extends StatelessWidget {
     final useMiuix = theme.useMiuix && !theme.useLinuxTheme;
     final textSize = strings.t('display.textSize');
     final textScaleLabel = '${(theme.textScale * 100).round()}%';
-    final languages = {
-      LanguageChoice.system: strings.t('settings.systemLanguage'),
-      LanguageChoice.english: strings.t('settings.english'),
-      LanguageChoice.simplifiedChinese: strings.t('settings.zhHans'),
-      LanguageChoice.traditionalChinese: strings.t('settings.zhHant'),
-    };
     Widget header(String key) => settingsSectionHeader(
       context,
       strings.t(key),
@@ -3247,40 +3355,6 @@ class _AppearanceGroups extends StatelessWidget {
                 onChanged: theme.setBoldText,
               ),
             ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        header('settings.language'),
-        Card(
-          child: _SettingsNavRow(
-            icon: Icons.language,
-            title: strings.t('settings.appLanguage'),
-            trailingBadge: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.sizeOf(context).width * 0.32,
-              ),
-              child: Text(
-                languages[theme.language]!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            onTap: () async {
-              final choice = await _chooseSetting(
-                context,
-                title: strings.t('settings.appLanguage'),
-                current: theme.language,
-                options: languages.entries,
-              );
-              if (context.mounted &&
-                  choice != null &&
-                  choice != theme.language) {
-                await theme.setLanguage(choice);
-              }
-            },
           ),
         ),
       ],
@@ -3639,15 +3713,6 @@ class _AboutBodyState extends State<_AboutBody> {
                 value: 'github.com/cinmou/micaGO',
                 onTap: () => _openExternal(_repository),
               ),
-              if (_debugUnlocked) ...[
-                const Divider(height: 1),
-                _AboutInfoTile(
-                  leading: _leadingIcon(Icons.science_outlined),
-                  title: strings.t('settings.status'),
-                  value: strings.t('settings.debugEnabled'),
-                  onTap: _confirmDisableDebugMode,
-                ),
-              ],
               const Divider(height: 1),
               // C74: checks GitHub for a newer release and opens the unified
               // update dialog when a newer build is available.
@@ -3670,6 +3735,13 @@ class _AboutBodyState extends State<_AboutBody> {
                           '{latest}',
                           app.latestUpdateCheck!.latestVersion ?? '',
                         ),
+                    onClick: () => unawaited(
+                      showAppUpdateDialog(
+                        context,
+                        app,
+                        result: app.latestUpdateCheck,
+                      ),
+                    ),
                     endActions: [
                       MicaMiuixButton(
                         primary: true,
@@ -3692,7 +3764,11 @@ class _AboutBodyState extends State<_AboutBody> {
                 else
                   ListTile(
                     leading: _leadingIcon(Icons.download_for_offline_outlined),
-                    title: Text(strings.t('settings.updateDialogTitle')),
+                    title: Text(
+                      strings.t('settings.updateDialogTitle'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     subtitle: Text(
                       strings
                           .t('settings.updateVersionDiff')
@@ -3701,6 +3777,15 @@ class _AboutBodyState extends State<_AboutBody> {
                             '{latest}',
                             app.latestUpdateCheck!.latestVersion ?? '',
                           ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => unawaited(
+                      showAppUpdateDialog(
+                        context,
+                        app,
+                        result: app.latestUpdateCheck,
+                      ),
                     ),
                     trailing:
                         !isLinuxDesktop &&
@@ -3719,6 +3804,17 @@ class _AboutBodyState extends State<_AboutBody> {
                             ),
                           )
                         : FilledButton.tonal(
+                            // Override global filledButtonTheme minimumSize
+                            // (Size.fromHeight(48) has infinite width) so
+                            // ListTile.trailing stays compact instead of
+                            // squeezing title/subtitle into single-char columns.
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 36),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             onPressed: () => unawaited(
                               showAppUpdateDialog(
                                 context,
@@ -3752,7 +3848,12 @@ class _AboutBodyState extends State<_AboutBody> {
 
   void _handleVersionTap() {
     if (_debugUnlocked) return;
-    setState(() => _versionTapCount++);
+    setState(() {
+      if (_versionTapCount >= _debugUnlockTaps) {
+        _versionTapCount = 0;
+      }
+      _versionTapCount++;
+    });
     final remaining = _debugUnlockTaps - _versionTapCount;
     if (remaining <= 0) {
       unawaited(context.read<AppController>().setDeveloperModeEnabled(true));
@@ -3770,25 +3871,6 @@ class _AboutBodyState extends State<_AboutBody> {
         ).t('settings.debugUnlockHint').replaceAll('{n}', '$remaining'),
       );
     }
-  }
-
-  Future<void> _confirmDisableDebugMode() async {
-    final strings = MicaLocalizations.of(context);
-    final confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (ctx) => AppDialog(
-        title: Text(strings.t('settings.disableDebugTitle')),
-        content: Text(strings.t('settings.disableDebugBody')),
-
-        cancelLabel: strings.t('settings.cancel'),
-        onCancel: () => Navigator.pop(ctx, false),
-        confirmLabel: strings.t('settings.disableDebugConfirm'),
-        onConfirm: () => Navigator.pop(ctx, true),
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() => _versionTapCount = 0);
-    await context.read<AppController>().setDeveloperModeEnabled(false);
   }
 
   Future<void> _openExternal(String url) async {

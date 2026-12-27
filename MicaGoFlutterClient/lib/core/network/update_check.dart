@@ -473,10 +473,139 @@ class UpdateDownloadException implements Exception {
   String toString() => 'UpdateDownloadException($code): $message';
 }
 
+/// Streams [file] and computes its lowercase SHA-256 hex digest without
+/// buffering the entire installer into memory.
+Future<String> computeFileSha256(File file) async {
+  final digestCompleter = Completer<Digest>();
+  final digestSink = sha256.startChunkedConversion(
+    _SingleValueSink<Digest>((digest) {
+      if (!digestCompleter.isCompleted) digestCompleter.complete(digest);
+    }),
+  );
+  await for (final chunk in file.openRead()) {
+    digestSink.add(chunk);
+  }
+  digestSink.close();
+  return (await digestCompleter.future).toString().toLowerCase();
+}
+
+/// Resolves the expected lowercase SHA-256 hex digest for [result.assetName],
+/// preferring [result.assetSha256] and falling back to [result.checksumsUrl].
+Future<String?> resolveExpectedUpdateSha256(
+  UpdateCheckResult result, {
+  required String currentVersion,
+  http.Client? client,
+  UpdatePlatform? platform,
+}) async {
+  if (result.assetSha256 != null) return result.assetSha256;
+  final assetName = result.assetName;
+  final checksumsUrl = result.checksumsUrl;
+  if (assetName == null || checksumsUrl == null) return null;
+
+  final targetPlatform = platform ?? currentUpdatePlatform();
+  final headers = {
+    'User-Agent': _githubHeaders(targetPlatform, currentVersion)['User-Agent']!,
+  };
+  final httpClient = client ?? http.Client();
+  try {
+    final sumResp = await httpClient
+        .get(Uri.parse(checksumsUrl), headers: headers)
+        .timeout(const Duration(seconds: 15));
+    if (sumResp.statusCode == 200) {
+      return parseSha256ForFile(sumResp.body, assetName);
+    }
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    if (client == null) httpClient.close();
+  }
+}
+
+/// Checks whether [destinationFile] already holds a valid copy of [result].
+///
+/// When [expectedSha256] is provided (or resolved from [result]), verifies the
+/// full file digest and deletes corrupted local copies. When no SHA-256 digest
+/// is available at all, only reuses a file whose byte length matches
+/// [result.assetSizeBytes].
+Future<File?> findVerifiedCachedUpdate(
+  UpdateCheckResult result, {
+  required File destinationFile,
+  required String currentVersion,
+  String? expectedSha256,
+  bool fetchChecksumsIfMissing = true,
+  http.Client? client,
+  UpdatePlatform? platform,
+}) async {
+  try {
+    if (!await destinationFile.exists()) return null;
+    final length = await destinationFile.length();
+    if (length <= 0) {
+      await destinationFile.delete();
+      return null;
+    }
+
+    var expected = expectedSha256 ?? result.assetSha256;
+    if (expected == null &&
+        fetchChecksumsIfMissing &&
+        result.checksumsUrl != null) {
+      expected = await resolveExpectedUpdateSha256(
+        result,
+        currentVersion: currentVersion,
+        client: client,
+        platform: platform,
+      );
+    }
+
+    if (expected != null) {
+      final actual = await computeFileSha256(destinationFile);
+      if (actual == expected) return destinationFile;
+      try {
+        await destinationFile.delete();
+      } catch (_) {}
+      return null;
+    }
+
+    final expectedSize = result.assetSizeBytes;
+    if (expectedSize != null && expectedSize > 0 && length == expectedSize) {
+      return destinationFile;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Removes stale update packages and orphaned `.part` files inside [updatesDir],
+/// optionally keeping [keepFileName] (the active target package). Never throws.
+Future<void> cleanupStaleUpdateFiles(
+  Directory updatesDir, {
+  String? keepFileName,
+}) async {
+  try {
+    if (!await updatesDir.exists()) return;
+    await for (final entity in updatesDir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.isEmpty
+          ? ''
+          : entity.uri.pathSegments.last;
+      if (name.isEmpty) continue;
+      final isPart = name.endsWith('.part');
+      final isKeep = keepFileName != null && name == keepFileName;
+      if (isPart || !isKeep) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
 /// Downloads [result.assetDownloadUrl] into [destinationFile] while computing
-/// its SHA-256 digest and reporting progress. When [result.assetSha256] or
-/// [result.checksumsUrl] is present, verifies the downloaded file before
-/// atomically renaming it into place.
+/// its SHA-256 digest and reporting progress. When [reuseVerifiedFile] is true
+/// and [destinationFile] already exists with a matching checksum (or matching
+/// size when no checksum is published), returns it immediately without
+/// re-downloading.
 Future<File> downloadAndVerifyUpdate(
   UpdateCheckResult result, {
   required File destinationFile,
@@ -485,6 +614,7 @@ Future<File> downloadAndVerifyUpdate(
   bool Function()? isCancelled,
   http.Client? client,
   UpdatePlatform? platform,
+  bool reuseVerifiedFile = true,
 }) async {
   final downloadUrl = result.assetDownloadUrl;
   final assetName = result.assetName;
@@ -500,21 +630,42 @@ Future<File> downloadAndVerifyUpdate(
   );
 
   try {
-    String? expectedSha256 = result.assetSha256;
-    if (expectedSha256 == null && result.checksumsUrl != null) {
-      final sumResp = await httpClient
-          .get(Uri.parse(result.checksumsUrl!), headers: headers)
-          .timeout(const Duration(seconds: 15));
-      if (sumResp.statusCode == 200) {
-        expectedSha256 = parseSha256ForFile(sumResp.body, assetName);
-      }
-    }
+    final expectedSha256 = await resolveExpectedUpdateSha256(
+      result,
+      currentVersion: currentVersion,
+      client: httpClient,
+      platform: targetPlatform,
+    );
 
     if (isCancelled?.call() == true) {
       throw const UpdateDownloadException('cancelled', 'Download cancelled.');
     }
 
+    if (reuseVerifiedFile) {
+      final cached = await findVerifiedCachedUpdate(
+        result,
+        destinationFile: destinationFile,
+        currentVersion: currentVersion,
+        expectedSha256: expectedSha256,
+        fetchChecksumsIfMissing: false,
+        client: httpClient,
+        platform: targetPlatform,
+      );
+      if (cached != null) {
+        final size = await cached.length();
+        onProgress?.call(size, size);
+        return cached;
+      }
+    }
+
     await destinationFile.parent.create(recursive: true);
+    final keepName = destinationFile.uri.pathSegments.isEmpty
+        ? null
+        : destinationFile.uri.pathSegments.last;
+    await cleanupStaleUpdateFiles(
+      destinationFile.parent,
+      keepFileName: keepName,
+    );
     if (await partFile.exists()) await partFile.delete();
 
     final request = http.Request('GET', Uri.parse(downloadUrl));

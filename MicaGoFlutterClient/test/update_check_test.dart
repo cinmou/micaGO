@@ -316,6 +316,62 @@ void main() {
       expect(await badDest.exists(), isFalse);
       expect(await File('${badDest.path}.part').exists(), isFalse);
     });
+
+    test('reuses verified cached APK without re-downloading and cleans stale files', () async {
+      final bytes = utf8.encode('verified-apk-binary-v102');
+      final goodHash = sha256.convert(bytes).toString();
+
+      final dir = await Directory.systemTemp.createTemp('micago-update-cache-');
+      addTearDown(() => dir.delete(recursive: true));
+
+      final staleApk = File('${dir.path}/micaGO-1.0.1-Android.apk');
+      final stalePart = File('${dir.path}/micaGO-1.0.2-Android.apk.1234.part');
+      await staleApk.writeAsBytes(utf8.encode('old-version'));
+      await stalePart.writeAsBytes(utf8.encode('partial'));
+
+      final dest = File('${dir.path}/micaGO-1.0.2-Android.apk');
+      await dest.writeAsBytes(bytes);
+
+      final result = UpdateCheckResult(
+        status: UpdateCheckStatus.updateAvailable,
+        latestVersion: '1.0.2',
+        assetName: 'micaGO-1.0.2-Android.apk',
+        assetDownloadUrl: 'https://example.com/micaGO-1.0.2-Android.apk',
+        assetSizeBytes: bytes.length,
+        assetSha256: goodHash,
+      );
+
+      var apkDownloads = 0;
+      final client = MockClient((req) async {
+        apkDownloads++;
+        return http.Response.bytes(bytes, 200);
+      });
+
+      final reused = await downloadAndVerifyUpdate(
+        result,
+        destinationFile: dest,
+        currentVersion: '1.0.1',
+        client: client,
+        platform: UpdatePlatform.android,
+      );
+      expect(reused.path, dest.path);
+      expect(apkDownloads, 0);
+
+      // Corrupted cached file is deleted and freshly downloaded, while stale
+      // packages and .part files are cleaned up.
+      await dest.writeAsBytes(utf8.encode('corrupted'));
+      final redownloaded = await downloadAndVerifyUpdate(
+        result,
+        destinationFile: dest,
+        currentVersion: '1.0.1',
+        client: client,
+        platform: UpdatePlatform.android,
+      );
+      expect(apkDownloads, 1);
+      expect(await redownloaded.readAsBytes(), bytes);
+      expect(await staleApk.exists(), isFalse);
+      expect(await stalePart.exists(), isFalse);
+    });
   });
 
   group('AppController auto update checks', () {

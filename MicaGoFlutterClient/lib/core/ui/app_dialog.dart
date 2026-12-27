@@ -226,7 +226,7 @@ class AppDialogActions extends StatelessWidget {
     this.destructive = false,
   });
   final String confirmLabel;
-  final VoidCallback onConfirm;
+  final VoidCallback? onConfirm;
   final String? cancelLabel;
   final VoidCallback? onCancel;
   final bool destructive;

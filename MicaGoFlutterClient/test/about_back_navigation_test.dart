@@ -146,44 +146,57 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
 
-      // Open About subpage from Settings (pushed onto ShellRoute's nested Navigator).
+      // About no longer shows the "Developer mode enabled" status row.
       final aboutRow = find.text('About');
       await tester.scrollUntilVisible(aboutRow, 200);
       await tester.ensureVisible(aboutRow);
       await tester.pumpAndSettle();
       await tester.tap(aboutRow);
       await tester.pumpAndSettle();
-      expect(find.text('Developer mode enabled'), findsOneWidget);
+      expect(find.text('github.com/cinmou/micaGO'), findsOneWidget);
+      expect(find.text('Developer mode enabled'), findsNothing);
+      expect(frameworkHandlesBackCalls.last, isTrue);
+
+      // System back pops About -> Settings (does NOT exit the app).
+      final didPopAbout = await router.routerDelegate.popRoute();
+      await tester.pumpAndSettle();
+      expect(didPopAbout, isTrue);
+      expect(find.text('About'), findsOneWidget);
+      expect(frameworkHandlesBackCalls.last, isFalse);
+
+      // Open Developer mode subpage from Settings.
+      final devRow = find.text('Developer mode');
+      await tester.scrollUntilVisible(devRow, 200);
+      await tester.ensureVisible(devRow);
+      await tester.pumpAndSettle();
+      await tester.tap(devRow);
+      await tester.pumpAndSettle();
+      final disableButton = find.text('Turn off developer mode');
+      await tester.scrollUntilVisible(disableButton, 200);
+      await tester.ensureVisible(disableButton);
+      await tester.pumpAndSettle();
+      expect(disableButton, findsOneWidget);
       expect(frameworkHandlesBackCalls.last, isTrue);
 
       // 1) Open Exit developer mode dialog and cancel: back must stay handled.
-      await tester.tap(find.text('Developer mode enabled'));
+      await tester.tap(disableButton);
       await tester.pumpAndSettle();
       expect(find.text('Exit developer mode?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.text('Exit developer mode?'), findsNothing);
-      expect(find.text('Developer mode enabled'), findsOneWidget);
+      expect(find.text('Turn off developer mode'), findsOneWidget);
       expect(frameworkHandlesBackCalls.last, isTrue);
 
-      // 2) Open Exit developer mode dialog and confirm: back must STILL stay handled.
-      await tester.tap(find.text('Developer mode enabled'));
+      // 2) Open Exit developer mode dialog and confirm: exits developer mode
+      //    and pops back to Settings root cleanly.
+      await tester.tap(find.text('Turn off developer mode'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Exit'));
       await tester.pumpAndSettle();
       expect(app.developerModeEnabled, isFalse);
-      expect(find.text('Developer mode enabled'), findsNothing);
-      expect(find.text('github.com/cinmou/micaGO'), findsOneWidget);
-      expect(frameworkHandlesBackCalls.last, isTrue);
-
-      // 3) System back pops About -> Settings (does NOT exit the app).
-      final didPopAbout = await router.routerDelegate.popRoute();
-      await tester.pumpAndSettle();
-      expect(didPopAbout, isTrue);
-      expect(find.text('github.com/cinmou/micaGO'), findsNothing);
+      expect(find.text('Developer mode'), findsNothing);
       expect(find.text('About'), findsOneWidget);
-
-      // 4) Once back at the root of ShellRoute, frameworkHandlesBack resets to false.
       expect(frameworkHandlesBackCalls.last, isFalse);
     },
   );

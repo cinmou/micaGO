@@ -5,5 +5,6 @@ class ChatPreferenceStatus extends HiddenPreferenceStatus {
     super.key,
     required super.preferences,
     super.padding,
+    super.showTopDivider,
   });
 }
