@@ -400,6 +400,8 @@ public sealed partial class ConversationDetailsPage : Page
             Filters.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(button, col++);
         }
+        FiltersBorder.MinWidth = col >= 4 ? 360 : 280;
+        FiltersBorder.MaxWidth = col >= 4 ? 480 : 380;
     }
 
     private void SelectTab(string kind)
@@ -515,12 +517,23 @@ public sealed partial class ConversationDetailsPage : Page
     }
 
     private readonly ConditionalWeakTable<Image, CancellationTokenSource> _tileCts = new();
+    private readonly ConditionalWeakTable<Image, CancellationTokenSource> _linkCts = new();
 
     private void CancelTileLoad(Image image)
     {
         if (_tileCts.TryGetValue(image, out var existing))
         {
             _tileCts.Remove(image);
+            try { existing.Cancel(); } catch { }
+            existing.Dispose();
+        }
+    }
+
+    private void CancelLinkLoad(Image image)
+    {
+        if (_linkCts.TryGetValue(image, out var existing))
+        {
+            _linkCts.Remove(image);
             try { existing.Cancel(); } catch { }
             existing.Dispose();
         }
@@ -849,6 +862,104 @@ public sealed partial class ConversationDetailsPage : Page
             await Windows.System.Launcher.LaunchFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(path));
         }
         catch { }
+    }
+
+    private void LinkRow_Loaded(object sender, RoutedEventArgs e) => StartFaviconLoad((FrameworkElement)sender);
+
+    private void LinkRow_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    {
+        if (sender.IsLoaded) StartFaviconLoad(sender);
+    }
+
+    private void LinkRow_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (TryGetLinkIconControls(sender, out var fallback, out var image))
+        {
+            CancelLinkLoad(image);
+            image.Tag = null;
+            image.Source = null;
+            image.Visibility = Visibility.Collapsed;
+            fallback.Visibility = Visibility.Visible;
+        }
+    }
+
+    private static bool TryGetLinkIconControls(object sender, out FontIcon fallback, out Image image)
+    {
+        if (sender is Button { Content: Grid rowGrid } &&
+            rowGrid.Children.Count > 0 &&
+            rowGrid.Children[0] is Border { Child: Grid iconGrid } &&
+            iconGrid.Children.Count >= 2 &&
+            iconGrid.Children[0] is FontIcon icon &&
+            iconGrid.Children[1] is Image img)
+        {
+            fallback = icon;
+            image = img;
+            return true;
+        }
+        fallback = null!;
+        image = null!;
+        return false;
+    }
+
+    private void StartFaviconLoad(FrameworkElement row)
+    {
+        if (_pageCts is null ||
+            row.DataContext is not DetailsLinkItem item ||
+            !TryGetLinkIconControls(row, out var fallback, out var image))
+        {
+            return;
+        }
+        if (image.Tag is DetailsLinkItem current &&
+            string.Equals(current.Url, item.Url, StringComparison.Ordinal) &&
+            image.Source is not null)
+        {
+            image.Tag = item;
+            image.Visibility = Visibility.Visible;
+            fallback.Visibility = Visibility.Collapsed;
+            return;
+        }
+        CancelLinkLoad(image);
+        image.Tag = item;
+        if (FaviconService.TryGetMemoryBitmap(item.Url) is { } cached)
+        {
+            image.Source = cached;
+            image.Visibility = Visibility.Visible;
+            fallback.Visibility = Visibility.Collapsed;
+            return;
+        }
+        image.Source = null;
+        image.Visibility = Visibility.Collapsed;
+        fallback.Visibility = Visibility.Visible;
+        var linkCts = CancellationTokenSource.CreateLinkedTokenSource(_pageCts.Token);
+        _linkCts.AddOrUpdate(image, linkCts);
+        _ = LoadFaviconAsync(fallback, image, item, linkCts);
+    }
+
+    private async Task LoadFaviconAsync(FontIcon fallback, Image image, DetailsLinkItem item, CancellationTokenSource linkCts)
+    {
+        try
+        {
+            var bitmap = await FaviconService.LoadBitmapAsync(item.Url, linkCts.Token);
+            if (linkCts.Token.IsCancellationRequested ||
+                bitmap is null ||
+                !ReferenceEquals(image.Tag, item) ||
+                !ReferenceEquals(image.DataContext, item))
+            {
+                return;
+            }
+            image.Source = bitmap;
+            image.Visibility = Visibility.Visible;
+            fallback.Visibility = Visibility.Collapsed;
+        }
+        catch { }
+        finally
+        {
+            if (_linkCts.TryGetValue(image, out var current) && ReferenceEquals(current, linkCts))
+            {
+                _linkCts.Remove(image);
+                linkCts.Dispose();
+            }
+        }
     }
 
     private async void SharedLinkButton_Click(object sender, RoutedEventArgs e)

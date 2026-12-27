@@ -97,10 +97,35 @@ if ($flagPngCount -ne 262) { throw "Expected 262 FluentFlags 3D PNG assets, foun
 $emoji17Count = (Get-ChildItem (Join-Path $stage "Assets\TwemojiEmoji17") -Filter "*.svg" -File).Count
 if ($emoji17Count -ne 163) { throw "Expected 163 Twemoji Emoji 17 SVG assets, found $emoji17Count." }
 
-if (Test-Path $archive) { Remove-Item -LiteralPath $archive -Force }
-Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -CompressionLevel Optimal
+$stageFiles = @(Get-ChildItem -LiteralPath $stage -Recurse -File)
+if ($stageFiles.Count -eq 0) {
+    throw "Release stage is empty: $stage"
+}
 
-$stageFiles = Get-ChildItem -LiteralPath $stage -Recurse -File
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+$stageRoot = [IO.Path]::GetFullPath($stage).TrimEnd([char[]]@('\', '/')) + [IO.Path]::DirectorySeparatorChar
+$zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($file in $stageFiles) {
+        $fullPath = [IO.Path]::GetFullPath($file.FullName)
+        if (-not $fullPath.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Unexpected file outside release stage: $fullPath"
+        }
+        $relativePath = $fullPath.Substring($stageRoot.Length).Replace('\', '/')
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip,
+            $fullPath,
+            "micaGO/$relativePath",
+            [System.IO.Compression.CompressionLevel]::Optimal
+        ) | Out-Null
+    }
+}
+finally {
+    $zip.Dispose()
+}
+
 $hash = Get-FileHash -Algorithm SHA256 $archive
 [pscustomobject]@{
     Stage = $stage

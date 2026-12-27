@@ -14,8 +14,8 @@ Android 和 Linux 使用 Flutter 客户端；Windows 使用独立原生 WinUI �
 
 ### Windows（推荐 Windows 11，x64）
 
-1. 下载并运行 `micaGO-<版本>-Windows.exe` 安装器（若系统弹出 SmartScreen 提示，核对来自官方 Releases 与 `SHA256SUMS` 后继续）。
-2. 升级时安装器会提示退出正在运行的 micaGO（包括托盘驻留状态）。
+1. **安装版（推荐）**：下载并运行 `micaGO-<版本>-Windows.exe` 安装器（若系统弹出 SmartScreen 提示，核对来自官方 Releases 与 `SHA256SUMS` 后继续）；升级时安装器会自动尝试退出正在运行的 micaGO（包括托盘驻留状态）。
+2. **免安装便携版**：也可下载 `micaGO-<版本>-Windows-Portable.zip`，解压后直接运行 `micaGO\micaGO.App.exe`（与安装版共用 `%LOCALAPPDATA%\micaGO` 中的配置与缓存，同样需要已安装 .NET 10 Desktop Runtime）。
 3. **常用功能**：支持托盘常驻、Mac 联系人与头像单向同步 + 可选本地 `.vcf` 导入（本地导入优先）、应用内检查与校验更新，以及常用快捷键（`Ctrl+F` 搜索侧栏、`Ctrl+Shift+F` 会话内搜索、`F6` 切换区域）。
 
 ### Linux（x64，需 glibc 2.38 及以上，如 Ubuntu 24.04+ / Debian 13+ / Fedora 39+ / Arch）

@@ -247,6 +247,62 @@ public sealed partial class MessageBubble : UserControl
         ReplyPanel.Visibility = hasReply ? Visibility.Visible : Visibility.Collapsed;
         FlagEmojiTextRenderer.SetText(ReplyText, message.ReplyPreview ?? string.Empty, ReplyText.FontSize,
             AppServices.Current.Appearance.TwemojiFlagsEnabled);
+
+        var media = hasReply ? message.ReplyAttachment : null;
+        if (media is not null && (media.IsImage || media.IsVideo))
+        {
+            ReplyMediaBox.Visibility = Visibility.Visible;
+            ReplyVideoBadge.Visibility = media.IsVideo ? Visibility.Visible : Visibility.Collapsed;
+            if (MediaGalleryCache.TryGetGridBitmap(media.Id) is { } cached)
+            {
+                ReplyMediaImage.Source = cached;
+            }
+            else
+            {
+                ReplyMediaImage.Source = null;
+                _ = LoadReplyMediaAsync(message, media);
+            }
+        }
+        else
+        {
+            ReplyMediaImage.Source = null;
+            ReplyVideoBadge.Visibility = Visibility.Collapsed;
+            ReplyMediaBox.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async Task LoadReplyMediaAsync(Message message, Attachment attachment)
+    {
+        if (!AppServices.Current.Media.AccessAllowed) return;
+        try
+        {
+            var api = AppServices.Current.Connection.Api;
+            var path = AppServices.Current.Media.TryGetThumbnailPath(attachment.Id, includeGrid: true);
+            if (path is null)
+            {
+                if (api is null) return;
+                path = await AppServices.Current.Media.GetThumbnailAsync(api, attachment.Id, includeGrid: true);
+            }
+            if (_message?.PresentationKey != message.PresentationKey) return;
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            using IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read);
+            if (_message?.PresentationKey != message.PresentationKey) return;
+            var bitmap = new BitmapImage
+            {
+                DecodePixelWidth = 96,
+                DecodePixelType = DecodePixelType.Logical,
+            };
+            await bitmap.SetSourceAsync(stream);
+            if (!AppServices.Current.Media.AccessAllowed) return;
+            MediaGalleryCache.PutGridBitmap(attachment.Id, bitmap);
+            MediaGalleryCache.EnsureGridThumbnailInBackground(attachment.Id, path);
+            if (_message?.PresentationKey == message.PresentationKey &&
+                string.Equals(_message.ReplyAttachment?.Id, attachment.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                ReplyMediaImage.Source = bitmap;
+            }
+        }
+        catch { }
     }
 
     private void ApplyBubble(Message message, string body, bool hasBody, bool hasMedia, bool outgoing)

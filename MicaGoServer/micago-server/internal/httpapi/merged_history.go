@@ -99,9 +99,18 @@ func (h *Handlers) GetMergedMessageHistory(w http.ResponseWriter, r *http.Reques
 	// `limit` rows past the requested boundary, pull older rows from Mac
 	// Messages chat.db into relay.db and re-read so scrolling up reaches older
 	// history seamlessly without raising initial sync cost.
-	if len(data) <= limit && h.historyBackfiller != nil {
+	//
+	// For merged multi-route history (len(validRoutes) > 1), also check chat.db
+	// from the exact requested (beforeDate, beforeRowID) boundary when paging
+	// older messages: an inactive route can already hold much older rows in
+	// relay.db (e.g. months or years earlier), so relying on len(data) <= limit
+	// or advancing bfDate to oldest(data) would permanently skip unbackfilled
+	// rows from a busier route sitting in the gap.
+	shouldBackfill := h.historyBackfiller != nil &&
+		(len(data) <= limit || (beforeDate != nil && len(validRoutes) > 1))
+	if shouldBackfill {
 		bfDate, bfRowID := beforeDate, beforeRowID
-		if len(data) > 0 {
+		if len(validRoutes) == 1 && len(data) > 0 {
 			oldest := data[len(data)-1]
 			d := valueOrZero(oldest.DateCreated)
 			rid := valueOrZero(oldest.SourceRowID)

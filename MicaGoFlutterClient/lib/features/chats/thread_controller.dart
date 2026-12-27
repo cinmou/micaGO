@@ -215,13 +215,38 @@ class ThreadController extends ChangeNotifier {
     _notify();
   }
 
-  /// Cached messages for every guid this thread displays.
+  /// Cached messages for every guid this thread displays, capped to the
+  /// newest [_pageSize] server rows across all routes (plus local pending
+  /// sends) so a dormant route from months/years ago never stitches directly
+  /// above the active route's latest page with a missing middle gap.
   Future<List<MessageModel>> _cachedThreadMessages() async {
     final combined = <MessageModel>[];
     for (final guid in threadGuids) {
       combined.addAll(await app.cache.listMessages(guid, limit: _pageSize));
     }
-    return combined;
+    if (threadGuids.length <= 1 || combined.length <= _pageSize) {
+      return combined;
+    }
+    final pending = <MessageModel>[];
+    final server = <MessageModel>[];
+    for (final msg in combined) {
+      final isPending = msg.localState != LocalSendState.none &&
+          msg.localState != LocalSendState.confirmed;
+      if (isPending) {
+        pending.add(msg);
+      } else {
+        server.add(msg);
+      }
+    }
+    server.sort((a, b) {
+      final byTime = (b.dateCreated ?? 0).compareTo(a.dateCreated ?? 0);
+      if (byTime != 0) return byTime;
+      return b.serverKey.compareTo(a.serverKey);
+    });
+    final capped = server.length > _pageSize
+        ? server.sublist(0, _pageSize)
+        : server;
+    return [...capped, ...pending];
   }
 
   /// Refreshes the thread. Concurrent callers share one run (see [_loadGate]).
@@ -543,18 +568,27 @@ class ThreadController extends ChangeNotifier {
     }
     if (_disposed) return false;
     if (combined.isNotEmpty) {
-      combined.sort(
-        (a, b) => (a.dateCreated ?? 0).compareTo(b.dateCreated ?? 0),
-      );
-      final hitIndex = combined.indexWhere(
+      combined.sort((a, b) {
+        final byTime = (a.dateCreated ?? 0).compareTo(b.dateCreated ?? 0);
+        if (byTime != 0) return byTime;
+        return a.serverKey.compareTo(b.serverKey);
+      });
+      // For multi-route merged threads, keep only the contiguous newest
+      // [localLimit] slice across all routes; older messages on a dormant
+      // route must load via [loadAroundMessage] rather than stitching across
+      // an unloaded gap in a busier route.
+      final contiguous = threadGuids.length > 1 && combined.length > localLimit
+          ? combined.sublist(combined.length - localLimit)
+          : combined;
+      final hitIndex = contiguous.indexWhere(
         (m) => m.guid == cleanGuid || m.serverKey == trimmed,
       );
       if (hitIndex >= 0) {
         // Include everything from 25 messages older than the anchor through
         // the latest cached message so the user can smoothly scroll down to
         // the bottom without hitting a gap.
-        final start = (hitIndex - 25).clamp(0, combined.length);
-        _col.mergeServerPage(combined.sublist(start));
+        final start = (hitIndex - 25).clamp(0, contiguous.length);
+        _col.mergeServerPage(contiguous.sublist(start));
         hasMore = start > 0 || combined.length >= localLimit;
         state = ThreadState.loaded;
         _notify();

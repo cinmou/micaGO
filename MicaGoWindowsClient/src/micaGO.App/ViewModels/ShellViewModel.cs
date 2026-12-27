@@ -551,7 +551,8 @@ public sealed class ShellViewModel : IAsyncDisposable
         var localLimit = AutoHistoryLimit + MessagePageSize;
         try
         {
-            var local = OrderTimeline((await Task.WhenAll(routes.Select(r => _services.Cache.GetMessagesAsync(r, localLimit, 0, token)))).SelectMany(p => p)).ToArray();
+            var combined = OrderTimeline((await Task.WhenAll(routes.Select(r => _services.Cache.GetMessagesAsync(r, localLimit, 0, token)))).SelectMany(p => p));
+            var local = (routes.Count > 1 ? combined.TakeLast(localLimit) : combined).ToArray();
             token.ThrowIfCancellationRequested();
             if (SelectedChat?.ListKey != chat.ListKey) return false;
             var hit = local.FirstOrDefault(m =>

@@ -129,6 +129,7 @@ public sealed class LocalizationService
         values["backgroundUniformToFill"] = traditional ? "均勻填滿" : chinese ? "均匀填充" : "Uniform to fill";
         values["trayDescription"] = traditional ? "關閉視窗後繼續接收訊息" : chinese ? "关闭窗口后继续接收消息" : "Keep receiving messages after you close the window";
         values["allowSms"] = traditional ? "允許透過 Mac 傳送 SMS" : chinese ? "允许通过 Mac 发送短信" : "Allow SMS sending through the Mac";
+        values["composerSms"] = traditional ? "透過 Mac 傳簡訊" : chinese ? "通过 Mac 发短信" : "SMS through Mac";
         values["allowSmsDescription"] = traditional ? "儲存在伺服器上，預設關閉，不影響 iMessage。" : chinese ? "保存在服务器上，默认关闭，不影响 iMessage。" : "Saved on the server and off by default. iMessage isn't affected.";
         values["notificationDescription"] = traditional ? "僅在 micaGO 執行時顯示" : chinese ? "仅在 micaGO 运行时显示" : "Only while micaGO is running";
         values["notificationPreview"] = traditional ? "在通知中顯示訊息內容" : chinese ? "在通知中显示消息内容" : "Show message text in notifications";

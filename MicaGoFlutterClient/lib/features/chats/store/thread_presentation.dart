@@ -173,6 +173,17 @@ class ThreadPresentationBuilder {
           targetGuid: targetKey,
         );
       }
+      AttachmentModel? quotedAttachment;
+      if (!target.isRetracted) {
+        for (final a in target.attachments) {
+          if (a.isOpaquePreviewPayload || a.isLinkPreview) continue;
+          if (a.canRenderInlineImage || a.isVideo) {
+            quotedAttachment = a;
+            break;
+          }
+          quotedAttachment ??= a;
+        }
+      }
       return ReplyPreview(
         sender: resolveSenderLabel(
           target,
@@ -180,6 +191,7 @@ class ThreadPresentationBuilder {
           contactName: resolveName(target.handleId),
         ),
         text: displayText(target),
+        attachment: quotedAttachment,
         targetLoaded: true,
         targetGuid: target.serverKey,
       );

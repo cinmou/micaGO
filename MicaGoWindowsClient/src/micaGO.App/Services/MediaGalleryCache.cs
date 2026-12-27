@@ -15,12 +15,15 @@ namespace MicaGo.App.Services;
 internal static class MediaGalleryCache
 {
     private const int GridBitmapLimit = 256;
+    private const int FaviconBitmapLimit = 128;
     private const int DetailsSnapshotLimit = 10;
     private const uint GridThumbMaxEdge = 320;
 
     private static readonly object BitmapGate = new();
     private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> GridBitmaps = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> GridBitmapLru = [];
+    private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> FaviconBitmaps = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<string> FaviconBitmapLru = [];
 
     private static readonly object DetailsGate = new();
     private static readonly Dictionary<string, (CachedDetailsSnapshot Snapshot, LinkedListNode<string> Node)> DetailsSnapshots = new(StringComparer.OrdinalIgnoreCase);
@@ -61,6 +64,40 @@ internal static class MediaGalleryCache
             {
                 GridBitmapLru.RemoveFirst();
                 GridBitmaps.Remove(oldest.Value);
+            }
+        }
+    }
+
+    public static BitmapImage? TryGetFaviconBitmap(string origin)
+    {
+        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(origin)) return null;
+        lock (BitmapGate)
+        {
+            if (!FaviconBitmaps.TryGetValue(origin, out var entry)) return null;
+            FaviconBitmapLru.Remove(entry.Node);
+            FaviconBitmapLru.AddLast(entry.Node);
+            return entry.Bitmap;
+        }
+    }
+
+    public static void PutFaviconBitmap(string origin, BitmapImage bitmap)
+    {
+        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(origin)) return;
+        lock (BitmapGate)
+        {
+            if (FaviconBitmaps.TryGetValue(origin, out var existing))
+            {
+                FaviconBitmapLru.Remove(existing.Node);
+                FaviconBitmapLru.AddLast(existing.Node);
+                FaviconBitmaps[origin] = (bitmap, existing.Node);
+                return;
+            }
+            var node = FaviconBitmapLru.AddLast(origin);
+            FaviconBitmaps[origin] = (bitmap, node);
+            while (FaviconBitmaps.Count > FaviconBitmapLimit && FaviconBitmapLru.First is { } oldest)
+            {
+                FaviconBitmapLru.RemoveFirst();
+                FaviconBitmaps.Remove(oldest.Value);
             }
         }
     }
@@ -194,7 +231,10 @@ internal static class MediaGalleryCache
         {
             GridBitmaps.Clear();
             GridBitmapLru.Clear();
+            FaviconBitmaps.Clear();
+            FaviconBitmapLru.Clear();
         }
+        FaviconService.ClearNegativeCache();
         InvalidateDetails();
     }
 

@@ -9,8 +9,11 @@
 # Release artifacts:
 #   micaGO-<version>-Android-arm64-v8a.apk
 #   micaGO-<version>-Android-armeabi-v7a.apk
-#   micaGO-<version>-Windows.exe        (native WinUI client)
+#   micaGO-<version>-Windows.exe               (native WinUI installer)
+#   micaGO-<version>-Windows-Portable.zip      (native WinUI portable archive)
 #   micaGO-<version>-Linux.tar.gz
+#   micaGO-<version>-Linux-amd64.deb
+#   micaGO-<version>-Linux-x86_64.rpm
 #
 # The macOS Companion is NOT built here: it is signed, notarized and given its
 # Sparkle appcast on a local Mac (docs/DEVELOPMENT.md), so the
@@ -183,7 +186,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows installer (WinUI client)
+    name: Windows packages (installer + portable ZIP)
     needs: meta
     if: github.event_name == 'push' || needs.meta.outputs.target == 'all' || needs.meta.outputs.target == 'windows'
     runs-on: windows-latest
@@ -222,7 +225,7 @@ jobs:
               Invoke-WebRequest "$source/$language.isl" -OutFile $destination
             }
           }
-      - name: Build installer (x64)
+      - name: Build installer and portable ZIP (x64)
         shell: pwsh
         run: |
           [xml]$props = Get-Content MicaGoWindowsClient/Directory.Build.props
@@ -230,16 +233,20 @@ jobs:
             throw "Windows version does not match release version"
           }
           ./MicaGoWindowsClient/scripts/build-installer-x64.ps1
-      - name: Rename artifact
+      - name: Rename artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Copy-Item MicaGoWindowsClient/artifacts/micaGO-Setup-x64.exe `
             "out/micaGO-${{ needs.meta.outputs.version }}-Windows.exe"
+          Copy-Item MicaGoWindowsClient/artifacts/micaGO-release-x64.zip `
+            "out/micaGO-${{ needs.meta.outputs.version }}-Windows-Portable.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-installer
-          path: out/*.exe
+          name: windows-packages
+          path: |
+            out/*.exe
+            out/*.zip
           if-no-files-found: error
 
   linux:

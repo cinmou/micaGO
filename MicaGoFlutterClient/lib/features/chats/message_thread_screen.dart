@@ -5244,6 +5244,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
         if (reply != null)
           _ReplyPreviewBlock(
             reply: reply,
+            api: widget.api,
             fromMe: fromMe,
             onTap: () => widget.onReplyTap(reply.targetGuid),
           ),
@@ -5842,21 +5843,41 @@ class _AssociatedStickerStrip extends StatelessWidget {
 /// Quoted reply preview shown above the message body.
 class _ReplyPreviewBlock extends StatelessWidget {
   final ReplyPreview reply;
+  final ApiClient? api;
   final bool fromMe;
   final VoidCallback onTap;
 
   const _ReplyPreviewBlock({
     required this.reply,
+    required this.api,
     required this.fromMe,
     required this.onTap,
   });
 
+  String _attachmentLabel(MicaLocalizations strings, AttachmentModel a) {
+    if (a.isStickerLike) return strings.t('chat.sticker');
+    if (a.canRenderInlineImage) return strings.t('chat.photo');
+    if (a.isVideo) return strings.t('chat.video');
+    if (a.isAudio) return strings.t('chat.voiceMessage');
+    if (a.displayName.trim().isNotEmpty) return a.displayName.trim();
+    return strings.t('common.attachment');
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final strings = MicaLocalizations.of(context);
+    final attachment = reply.targetLoaded ? reply.attachment : null;
+    final hasMediaThumb =
+        attachment != null &&
+        api != null &&
+        (attachment.canRenderInlineImage || attachment.isVideo);
     final label = reply.targetLoaded
-        ? (reply.text ?? MicaLocalizations.of(context).t('common.attachment'))
-        : MicaLocalizations.of(context).t('chat.replyingTo');
+        ? (reply.text ??
+              (attachment != null
+                  ? _attachmentLabel(strings, attachment)
+                  : strings.t('common.attachment')))
+        : strings.t('chat.replyingTo');
     final bubbleColor = scheme.surface.withValues(alpha: 0.72);
     final textColor = scheme.onSurfaceVariant;
     return Padding(
@@ -5880,8 +5901,17 @@ class _ReplyPreviewBlock extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.reply, size: 14, color: textColor),
-                    const SizedBox(width: 6),
+                    if (hasMediaThumb) ...[
+                      _ReplyMediaThumb(
+                        key: ValueKey('reply-thumb:${attachment.guid}'),
+                        api: api!,
+                        attachment: attachment,
+                      ),
+                      const SizedBox(width: 8),
+                    ] else ...[
+                      Icon(Icons.reply, size: 14, color: textColor),
+                      const SizedBox(width: 6),
+                    ],
                     Flexible(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -5914,6 +5944,111 @@ class _ReplyPreviewBlock extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReplyMediaThumb extends StatefulWidget {
+  final ApiClient api;
+  final AttachmentModel attachment;
+
+  const _ReplyMediaThumb({
+    super.key,
+    required this.api,
+    required this.attachment,
+  });
+
+  @override
+  State<_ReplyMediaThumb> createState() => _ReplyMediaThumbState();
+}
+
+class _ReplyMediaThumbState extends State<_ReplyMediaThumb> {
+  Uint8List? _bytes;
+  int _gen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ReplyMediaThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.guid != widget.attachment.guid) {
+      _bytes = null;
+      _load();
+    }
+  }
+
+  void _load() {
+    final key = MediaCache.previewMediaKey(widget.attachment);
+    final hit = MediaCache.instance.memoryHit(key);
+    if (hit != null && hit.isNotEmpty) {
+      _bytes = hit;
+      return;
+    }
+    final gen = ++_gen;
+    unawaited(
+      MediaCache.instance
+          .attachmentPreview(widget.api, widget.attachment)
+          .then((bytes) {
+            if (!mounted || gen != _gen || bytes.isEmpty) return;
+            setState(() => _bytes = bytes);
+          })
+          .catchError((_) {}),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bytes = _bytes;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: SizedBox(
+        width: 32,
+        height: 32,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+              child: bytes != null
+                  ? Image.memory(
+                      bytes,
+                      fit: BoxFit.cover,
+                      cacheWidth: 96,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.low,
+                    )
+                  : Icon(
+                      widget.attachment.isVideo
+                          ? Icons.videocam_outlined
+                          : Icons.photo_outlined,
+                      size: 16,
+                      color: scheme.onSurfaceVariant,
+                    ),
+            ),
+            if (widget.attachment.isVideo)
+              Center(
+                child: Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.6),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.play_arrow_rounded,
+                    size: 12,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );

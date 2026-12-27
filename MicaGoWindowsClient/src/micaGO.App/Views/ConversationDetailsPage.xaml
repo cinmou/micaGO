@@ -114,7 +114,11 @@
                 </Border>
 
                 <StackPanel x:Name="SharedContentSection" Spacing="12" Visibility="Collapsed">
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    <Border x:Name="FiltersBorder"
+                            HorizontalAlignment="Center"
+                            MinWidth="280"
+                            MaxWidth="380"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
                             CornerRadius="20"
@@ -240,6 +244,9 @@
                                             BorderThickness="0"
                                             Padding="8,8"
                                             CornerRadius="4"
+                                            Loaded="LinkRow_Loaded"
+                                            Unloaded="LinkRow_Unloaded"
+                                            DataContextChanged="LinkRow_DataContextChanged"
                                             Click="SharedLinkButton_Click">
                                         <Grid ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
@@ -247,9 +254,17 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <FontIcon VerticalAlignment="Center" FontSize="16"
-                                                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                      Glyph="&#xE71B;" />
+                                            <Border Width="34" Height="34" CornerRadius="6"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                                <Grid>
+                                                    <FontIcon VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="15"
+                                                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                              Glyph="&#xE71B;" />
+                                                    <Image Width="20" Height="20" Stretch="Uniform"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Visibility="Collapsed" />
+                                                </Grid>
+                                            </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                                 <TextBlock Text="{Binding Url}" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Text="{Binding Host}" FontSize="12"

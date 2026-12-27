@@ -57,7 +57,8 @@ public sealed record Message(
     bool IsPresentationSystem = false,
     bool ReserveSenderAvatarSpace = false,
     long SourceRowId = 0,
-    string? AssociatedMessageEmoji = null)
+    string? AssociatedMessageEmoji = null,
+    Attachment? ReplyAttachment = null)
 {
     public IReadOnlyList<Attachment> Media => Attachments ?? [];
     public string PresentationKey => PresentationId ?? Id;

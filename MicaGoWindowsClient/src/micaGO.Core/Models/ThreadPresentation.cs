@@ -31,6 +31,15 @@ public static class ThreadPresentation
         ["com.apple.messages.effect.CKSparklesEffect"] = ("Sent with Celebration", "以欢庆效果发送", "以歡慶效果傳送"),
     };
 
+    public static string ComposerPlaceholderForService(string? serviceLabel, string smsPlaceholder, string fallbackPlaceholder)
+    {
+        var label = (serviceLabel ?? string.Empty).Trim();
+        if (label.Equals("iMessage", StringComparison.OrdinalIgnoreCase)) return "iMessage";
+        if (label.Equals("SMS", StringComparison.OrdinalIgnoreCase)) return smsPlaceholder;
+        if (label.Equals("RCS", StringComparison.OrdinalIgnoreCase)) return "RCS";
+        return fallbackPlaceholder;
+    }
+
     public static IReadOnlyList<Message> Build(IEnumerable<Message> source, bool isGroup, string language) =>
         Build(source, isGroup, language, MessageDisplayOptions.Default);
 
@@ -72,8 +81,23 @@ public static class ThreadPresentation
             if(system && opts.HideUnsupportedRows && IsUnsupportedEmptyRow(row)) continue;
             if(!string.IsNullOrWhiteSpace(row.ReplyToGuid))
             {
-                var targetId=Target(row.ReplyToGuid);var preview=targetId is not null&&byId.TryGetValue((row.ChatId,targetId),out var reply)?ReplyLabel(reply, language):Localize(language, "Original message unavailable", "原消息不可用", "原訊息無法使用");
-                row=row with{ReplyPreview=preview};
+                var targetId=Target(row.ReplyToGuid);
+                if (targetId is not null && byId.TryGetValue((row.ChatId, targetId), out var reply))
+                {
+                    row = row with
+                    {
+                        ReplyPreview = ReplyLabel(reply, language),
+                        ReplyAttachment = PickReplyAttachment(reply),
+                    };
+                }
+                else
+                {
+                    row = row with
+                    {
+                        ReplyPreview = Localize(language, "Original message unavailable", "原消息不可用", "原訊息無法使用"),
+                        ReplyAttachment = null,
+                    };
+                }
             }
             if(system)row=row with{GroupTitle=SystemLabel(row, language),IsPresentationSystem=true,Attachments=row.IsRetracted?Array.Empty<Attachment>():row.Attachments};
             if(system&&opts.MergeConsecutiveSystem&&visible.Count>0&&visible[^1].IsPresentationSystem)
@@ -140,11 +164,34 @@ public static class ThreadPresentation
                 ? Localize(language, "Message unavailable", "消息不可用", "訊息無法使用")
                 : Localize(language, "Unsupported message", "暂不支持的消息", "暫不支援的訊息");
     }
+    private static Attachment? PickReplyAttachment(Message row)
+    {
+        if (row.IsRetracted || row.Media.Count == 0) return null;
+        Attachment? fallback = null;
+        foreach (var att in row.Media)
+        {
+            if (att.IsOpaquePreviewPayload || att.IsLinkPreview) continue;
+            if (att.IsImage || att.IsVideo) return att;
+            fallback ??= att;
+        }
+        return fallback;
+    }
+
     private static string ReplyLabel(Message row, string language)
     {
         var sender=row.IsOutgoing?Localize(language, "You", "你", "你"):DisplaySender(row);
         var text=MessageSemantics.VisibleText(row.Text);
-        return $"{sender}: {(text.Length>0?text:row.AttachmentLabel??Localize(language, "Attachment", "附件", "附件"))}";
+        if (text.Length > 0) return $"{sender}: {text}";
+        var attachment = PickReplyAttachment(row);
+        if (attachment is not null)
+        {
+            if (attachment.IsStickerLike) return $"{sender}: {Localize(language, "Sticker", "贴纸", "貼圖")}";
+            if (attachment.IsImage) return $"{sender}: {Localize(language, "Photo", "照片", "照片")}";
+            if (attachment.IsVideo) return $"{sender}: {Localize(language, "Video", "视频", "影片")}";
+            if (attachment.IsAudio) return $"{sender}: {Localize(language, "Voice message", "语音消息", "語音訊息")}";
+            if (!string.IsNullOrWhiteSpace(attachment.FileName)) return $"{sender}: {attachment.FileName}";
+        }
+        return $"{sender}: {(row.AttachmentLabel??Localize(language, "Attachment", "附件", "附件"))}";
     }
     private static string DisplaySender(Message row)=>string.IsNullOrWhiteSpace(row.SenderName)?row.SenderIdentity??"Unknown":row.SenderName;
     private static bool SameRun(Message? left,Message? right)=>left is not null&&right is not null&&!left.IsPresentationSystem&&!right.IsPresentationSystem&&left.IsOutgoing==right.IsOutgoing&&(left.IsOutgoing||Identity(left)==Identity(right))&&left.DateCreated>0&&right.DateCreated>0&&Math.Abs(right.DateCreated-left.DateCreated)<=TimeSpan.FromMinutes(5).TotalMilliseconds;

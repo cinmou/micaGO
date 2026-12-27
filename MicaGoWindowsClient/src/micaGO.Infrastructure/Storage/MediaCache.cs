@@ -104,6 +104,34 @@ public sealed class MediaCache
         }
     }
 
+    public string? TryGetFaviconPath(string origin)
+    {
+        EnsureAllowed();
+        return TouchIfExists(CachePath("favicon:" + origin, ".favicon"));
+    }
+
+    public Task<string> GetFaviconAsync(string origin, Func<Stream, CancellationToken, Task> fetch, CancellationToken cancellationToken = default)
+    {
+        if (TryGetFaviconPath(origin) is { } hit) return Task.FromResult(hit);
+        var path = CachePath("favicon:" + origin, ".favicon");
+        var task = _inFlight.GetOrAdd(path, _ => DownloadFaviconCoalescedAsync(path, fetch));
+        return task.WaitAsync(cancellationToken);
+    }
+
+    private async Task<string> DownloadFaviconCoalescedAsync(string path, Func<Stream, CancellationToken, Task> fetch)
+    {
+        try
+        {
+            if (TouchIfExists(path) is { } cached) return cached;
+            await WriteAsync(path, output => fetch(output, CancellationToken.None), CancellationToken.None);
+            return path;
+        }
+        finally
+        {
+            _inFlight.TryRemove(path, out _);
+        }
+    }
+
     public Task<string> GetAsync(IMicaGoApi api, string attachmentId, bool preview = false, bool playable = false, CancellationToken cancellationToken = default, bool allowOriginalFallback = true)
     {
         if (TryGetPath(attachmentId, preview, playable, allowOriginalFallback) is { } hit) return Task.FromResult(hit);
@@ -202,7 +230,7 @@ public sealed class MediaCache
         {
             var partial = file.Extension == ".part";
             if (partial && file.LastWriteTimeUtc > now.AddHours(-1)) continue;
-            if (!partial && file.Extension is not (".original" or ".preview" or ".playable" or ".thumb" or ".grid")) continue;
+            if (!partial && file.Extension is not (".original" or ".preview" or ".playable" or ".thumb" or ".grid" or ".favicon")) continue;
             var length = file.Length;
             if (file.FullName != keep && (partial || file.LastWriteTimeUtc < now.AddDays(-30) || _bytes + length > target))
             {

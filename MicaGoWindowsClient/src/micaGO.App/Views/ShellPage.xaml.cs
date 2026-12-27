@@ -241,7 +241,8 @@ public sealed partial class ShellPage : Page
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, l[key]);
         }
 
-        SearchBox.PlaceholderText=l["search"]; Composer.PlaceholderText=l["message"];
+        SearchBox.PlaceholderText=l["search"];
+        UpdateComposerActions();
         if (_viewModel?.SelectedChat is null)
         {
             ThreadTitle.Text=l["selectConversation"]; ThreadSubtitle.Text=string.Empty;
@@ -1934,10 +1935,16 @@ public sealed partial class ShellPage : Page
 
     private void UpdateComposerActions()
     {
-        var canSend = _viewModel?.SelectedChat?.CanSendText == true;
-        var canAttach = _viewModel?.SelectedChat?.CanSendAttachments == true;
+        var selectedChat = _viewModel?.SelectedChat;
+        var canSend = selectedChat?.CanSendText == true;
+        var canAttach = selectedChat?.CanSendAttachments == true;
         Composer.IsEnabled = canSend;
-        Composer.PlaceholderText = canSend ? AppServices.Current.Localization["message"] : "—";
+        var l = AppServices.Current.Localization;
+        var placeholder = ThreadPresentation.ComposerPlaceholderForService(
+            selectedChat?.ServiceLabel,
+            l["composerSms"],
+            l["message"]);
+        Composer.PlaceholderText = selectedChat is null ? l["message"] : (canSend ? placeholder : "—");
         var hasText = !string.IsNullOrWhiteSpace(Composer.Text);
         var hasStaged = _stagedAttachments.Count > 0;
         SendButton.IsEnabled = (canSend && hasText) || (canAttach && hasStaged);

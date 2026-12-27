@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_controller.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/network/api_client.dart';
+import '../../core/network/favicon_service.dart';
 import '../../core/platform/linux_desktop.dart';
 import '../../core/storage/media_cache.dart';
 import '../../core/theme_controller.dart';
@@ -667,9 +668,13 @@ class _ThreadDetailsScreenState extends State<ThreadDetailsScreen> {
     final customAvatarPath = app.customAvatarPathFor(avatarKey);
     final muted = app.areChatsMuted(_routeGuids);
     final isGroup = widget.active.isGroup;
+    final currentRoute = widget.merged.routes.firstWhere(
+      (r) => r.guid == _activeGuid,
+      orElse: () => widget.active,
+    );
     final detailSubtitle = isGroup
         ? '${strings.t('details.groupChat')} · ${_participants.length}'
-        : (widget.active.chatIdentifier ?? widget.active.service.label);
+        : currentRoute.service.label;
     final imessageRoutes = widget.merged.routes
         .where((r) => r.service == ChatService.imessage)
         .toList(growable: false);
@@ -1098,18 +1103,9 @@ class _ThreadDetailsScreenState extends State<ThreadDetailsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: scheme.primaryContainer.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.link_rounded,
-                      size: 18,
-                      color: scheme.primary,
-                    ),
+                  _LinkFaviconBadge(
+                    key: ValueKey('favicon:$url'),
+                    url: url,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1583,71 +1579,121 @@ class _DetailsSegmentedTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final containerBg = miuix
-        ? MiuixTheme.of(context).colors.surfaceContainer
-        : glass
-        ? scheme.surfaceContainerHighest.withValues(alpha: 0.55)
-        : scheme.surfaceContainerHighest.withValues(alpha: 0.65);
-    final selectedBg = miuix
-        ? MiuixTheme.of(context).colors.surface
-        : scheme.surface;
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: containerBg,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: glass ? 0.35 : 0.25),
-        ),
-      ),
-      child: Row(
-        children: [
-          for (final tab in tabs)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onSelect(tab),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tab == selected ? selectedBg : Colors.transparent,
-                    borderRadius: BorderRadius.circular(18),
-                    boxShadow: tab == selected
-                        ? [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.06),
-                              blurRadius: 6,
-                              offset: const Offset(0, 1),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Text(
-                    labelFor(tab),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      fontWeight: tab == selected
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                      color: tab == selected
-                          ? scheme.onSurface
-                          : scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
+    final items = [
+      for (final tab in tabs) (value: tab, label: labelFor(tab)),
+    ];
+    if (miuix) {
+      return MicaMiuixSegmentedControl<_DetailsTab>(
+        items: items,
+        selected: selected,
+        onChanged: onSelect,
+      );
+    }
+    if (glass) {
+      return MicaGlassSegmentedControl<_DetailsTab>(
+        items: items,
+        selected: selected,
+        onChanged: onSelect,
+      );
+    }
+    return SizedBox(
+      width: double.infinity,
+      child: SegmentedButton<_DetailsTab>(
+        segments: [
+          for (final item in items)
+            ButtonSegment<_DetailsTab>(
+              value: item.value,
+              label: Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
         ],
+        selected: {selected},
+        onSelectionChanged: (values) => onSelect(values.single),
       ),
+    );
+  }
+}
+
+class _LinkFaviconBadge extends StatefulWidget {
+  final String url;
+
+  const _LinkFaviconBadge({super.key, required this.url});
+
+  @override
+  State<_LinkFaviconBadge> createState() => _LinkFaviconBadgeState();
+}
+
+class _LinkFaviconBadgeState extends State<_LinkFaviconBadge> {
+  Uint8List? _bytes;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LinkFaviconBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _bytes = null;
+      _load();
+    }
+  }
+
+  void _load() {
+    final hit = FaviconService.instance.memoryHit(widget.url);
+    if (hit != null && hit.isNotEmpty) {
+      _bytes = hit;
+      return;
+    }
+    final gen = ++_generation;
+    unawaited(
+      FaviconService.instance.load(widget.url).then((bytes) {
+        if (!mounted || gen != _generation) return;
+        if (bytes != null && bytes.isNotEmpty) {
+          setState(() => _bytes = bytes);
+        }
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bytes = _bytes;
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      child: bytes != null
+          ? Image.memory(
+              bytes,
+              width: 20,
+              height: 20,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) => Icon(
+                Icons.link_rounded,
+                size: 18,
+                color: scheme.primary,
+              ),
+            )
+          : Icon(
+              Icons.link_rounded,
+              size: 18,
+              color: scheme.primary,
+            ),
     );
   }
 }

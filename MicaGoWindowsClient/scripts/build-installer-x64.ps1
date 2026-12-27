@@ -51,7 +51,11 @@ if (-not $stage.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Expand-Archive -LiteralPath $archive -DestinationPath $stage
-    & $compiler "/DSourceDir=$stage" "/DOutputDir=$artifacts" "/DAppVersion=$version" $installerScript
+    $sourceDir = Join-Path $stage "micaGO"
+    if (-not (Test-Path -LiteralPath (Join-Path $sourceDir "micaGO.App.exe"))) {
+        $sourceDir = $stage
+    }
+    & $compiler "/DSourceDir=$sourceDir" "/DOutputDir=$artifacts" "/DAppVersion=$version" $installerScript
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 finally {

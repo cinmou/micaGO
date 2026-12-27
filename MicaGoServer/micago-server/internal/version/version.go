@@ -11,10 +11,10 @@ import (
 )
 
 // Version is the semantic version of the backend. Bumped per milestone.
-var Version = "v1.0.1"
+var Version = "v1.0.2"
 
 // BuildNumber is the monotonic build number aligned with Flutter, macOS Companion, and Windows.
-var BuildNumber = 129
+var BuildNumber = 130
 
 // Codename is the release codename shared across server, Web UI, and clients.
 var Codename = "Phlogopite"

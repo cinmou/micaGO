@@ -440,11 +440,13 @@ bool isReply(MessageModel m) => (m.threadOriginatorGuid?.isNotEmpty ?? false);
 class ReplyPreview {
   final String sender; // resolved sender label of the quoted message
   final String? text; // sanitized quoted text (null if media/unknown)
+  final AttachmentModel? attachment; // primary quoted media/file attachment
   final bool targetLoaded;
   final String? targetGuid;
   const ReplyPreview({
     required this.sender,
     this.text,
+    this.attachment,
     required this.targetLoaded,
     this.targetGuid,
   });

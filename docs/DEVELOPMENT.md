@@ -98,13 +98,13 @@ Windows ZIP 使用已有脚本，安装器包装同一份 ZIP 内容（本地运
 ./MicaGoWindowsClient/scripts/build-installer-x64.ps1
 ```
 
-ZIP 在 `MicaGoWindowsClient/artifacts/micaGO-release-x64.zip`；安装器需要 Inno Setup 7（兼容 6，支持 Scoop 安装的 `ISCC.exe`），输出同目录的 `micaGO-Setup-x64.exe`。保留正常 x64 Release build 路径，不能换成尚未通过启动验收的 RID publish 产物。
+ZIP 在 `MicaGoWindowsClient/artifacts/micaGO-release-x64.zip`（内部以 `micaGO/` 为顶层目录，可直接作为免安装便携压缩包解压运行，配置与缓存仍沿用 `%LOCALAPPDATA%\micaGO`）；安装器需要 Inno Setup 7（兼容 6，支持 Scoop 安装的 `ISCC.exe`），输出同目录的 `micaGO-Setup-x64.exe`。保留正常 x64 Release build 路径，不能换成尚未通过启动验收的 RID publish 产物。
 
 脚本负责通知 Runtime DLL、Twemoji SVG、架构与语言资源裁剪。打包后仍须验证启动、配对和通知。
 
 ## GitHub Release
 
-[release.yml](../.github/workflows/release.yml) 在版本标签触发时构建全平台产物并创建 draft；手动触发（`workflow_dispatch`）支持选择 `target`（`all` / `flutter` / `android` / `linux` / `windows`，例如 `gh workflow run release.yml -f target=windows` 或 `-f target=flutter`）单独编译指定平台产物而不创建 Release。逐个查看 job 和实际附件，不以 workflow 名字推断发布完成。发布工作流只生成 Android、Windows 和 Linux 产物，已移除不受支持的 iOS 未签名 IPA。Windows 发布 EXE 安装器，安装器脚本内部生成 ZIP 后封装，上传文件名为 `micaGO-<version>-Windows.exe`。SHA256SUMS 从本次最终上传附件生成并核验；它不包含后续手工添加的 Mac 签名产物。已有草稿时保留现有附件，新构建从 Actions 下载后手动核验和替换。已有正式 Release 时发布步骤失败。
+[release.yml](../.github/workflows/release.yml) 在版本标签触发时构建全平台产物并创建 draft；手动触发（`workflow_dispatch`）支持选择 `target`（`all` / `flutter` / `android` / `linux` / `windows`，例如 `gh workflow run release.yml -f target=windows` 或 `-f target=flutter`）单独编译指定平台产物而不创建 Release。逐个查看 job 和实际附件，不以 workflow 名字推断发布完成。发布工作流只生成 Android、Windows 和 Linux 产物，已移除不受支持的 iOS 未签名 IPA。Windows 同时产出 EXE 安装器与免安装便携 ZIP（安装器脚本内部先生成带 `micaGO/` 顶层目录的 ZIP，再封装安装器），上传文件名分别为 `micaGO-<version>-Windows.exe` 与 `micaGO-<version>-Windows-Portable.zip`。SHA256SUMS 从本次最终上传附件生成并核验；它不包含后续手工添加的 Mac 签名产物。已有草稿时保留现有附件，新构建从 Actions 下载后手动核验和替换。已有正式 Release 时发布步骤失败。
 
 独立的 [ci.yml](../.github/workflows/ci.yml) 在分支 push 和 PR 上执行 Go vet/test、micaGO Companion API/配对脚本检查及 Flutter analyze/test/Linux 构建。Mac 和后端不在 release.yml 中打包，公开 Mac 产物继续本地签名、公证。Action 使用固定提交 SHA，Android 签名 secrets 仅在配置签名的步骤注入，构建后清理签名文件。分支保护是否要求这些检查通过由仓库规则配置决定。
 
@@ -112,7 +112,7 @@ Mac 包在本地签名公证，上传同一轮生成的 DMG 和 `appcast.xml` �
 
 Mac 正式 Release 公开后，更新 [Homebrew cask](../Casks/micago.rb) 的版本和公开 DMG 的 SHA-256，再用 `brew fetch --cask cinmou/micago/micago` 检查下载和校验。先按安装文档添加 tap 和信任该 cask。tap 直接使用本仓库的默认分支。
 
-Release 标题沿用 `micaGO v<version> Phlogopite`，Git 标签使用 `v<version>`。附件统一使用 `micaGO-<version>-<平台>.<扩展名>`（Android 按 ABI 为 `micaGO-<version>-Android-arm64-v8a.apk` 与 `micaGO-<version>-Android-armeabi-v7a.apk`，客户端更新器会按设备 ABI 自动选择；Linux 同时提供 `micaGO-<version>-Linux.tar.gz`、`micaGO-<version>-Linux-amd64.deb` 与 `micaGO-<version>-Linux-x86_64.rpm`），平台名为 Mac、Android、Windows 或 Linux。Release note 用英文，按上版的平台结构描述实际变化，重点写用户可见功能、修复和限制。不要照搬历史 beta 文案或把自动检查写成实机验收。
+Release 标题沿用 `micaGO v<version> Phlogopite`，Git 标签使用 `v<version>`。附件统一使用 `micaGO-<version>-<平台>.<扩展名>`（Android 按 ABI 为 `micaGO-<version>-Android-arm64-v8a.apk` 与 `micaGO-<version>-Android-armeabi-v7a.apk`，客户端更新器会按设备 ABI 自动选择；Windows 同时提供 `micaGO-<version>-Windows.exe` 安装器与 `micaGO-<version>-Windows-Portable.zip` 免安装压缩包，客户端自动更新继续只匹配 `.exe` 安装器；Linux 同时提供 `micaGO-<version>-Linux.tar.gz`、`micaGO-<version>-Linux-amd64.deb` 与 `micaGO-<version>-Linux-x86_64.rpm`），平台名为 Mac、Android、Windows 或 Linux。Release note 用英文，按上版的平台结构描述实际变化，重点写用户可见功能、修复和限制。不要照搬历史 beta 文案或把自动检查写成实机验收。
 
 ## 维护文档
 

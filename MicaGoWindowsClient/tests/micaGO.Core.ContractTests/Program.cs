@@ -50,6 +50,9 @@ var tests = new (string Name, Action Run)[]
     ("expanded attachment extensions and URL extraction", ParsesExpandedAttachmentsAndUrls),
     ("localized thread presentation and display options", AppliesLocalizedPresentationAndDisplayOptions),
     ("local cache same-millisecond pagination, detail index, and search", LocalCachePaginationDetailsAndSearch),
+    ("composer placeholder matches active service", ComposerPlaceholderMatchesService),
+    ("favicon origin, HTML discovery, and disk cache offline hit", FaviconDiscoveryAndDiskCache),
+    ("reply quotes attach quoted media and localized kind labels", ReplyQuotePreservesMediaAndLabels),
 };
 
 var failures = 0;
@@ -469,6 +472,11 @@ static void ComparesReleaseVersions()
           "body": "Unified updater notes",
           "assets": [
             {
+              "name": "micaGO-0.98.0-Windows-Portable.zip",
+              "browser_download_url": "https://github.com/cinmou/MicaGo/releases/download/v0.98.0/micaGO-0.98.0-Windows-Portable.zip",
+              "size": 58000000
+            },
+            {
               "name": "micaGO-0.98.0-Windows.exe",
               "browser_download_url": "https://github.com/cinmou/MicaGo/releases/download/v0.98.0/micaGO-0.98.0-Windows.exe",
               "size": 42000000
@@ -632,6 +640,96 @@ static void LocalCachePaginationDetailsAndSearch()
             if (File.Exists(tempDb + suffix)) File.Delete(tempDb + suffix);
         }
     }
+}
+
+static void ComposerPlaceholderMatchesService()
+{
+    Equal("iMessage", ThreadPresentation.ComposerPlaceholderForService("iMessage", "SMS through Mac", "Message"));
+    Equal("SMS through Mac", ThreadPresentation.ComposerPlaceholderForService("SMS", "SMS through Mac", "Message"));
+    Equal("通过 Mac 发短信", ThreadPresentation.ComposerPlaceholderForService("sms", "通过 Mac 发短信", "信息"));
+    Equal("RCS", ThreadPresentation.ComposerPlaceholderForService("RCS", "SMS through Mac", "Message"));
+    Equal("Message", ThreadPresentation.ComposerPlaceholderForService("Unknown", "SMS through Mac", "Message"));
+    Equal("Message", ThreadPresentation.ComposerPlaceholderForService(null, "SMS through Mac", "Message"));
+}
+
+static void FaviconDiscoveryAndDiskCache()
+{
+    True(FaviconSemantics.TryNormalizeOrigin("HTTPS://Docs.Example.COM:443/path?q=1", out var origin));
+    Equal("https://docs.example.com", origin);
+    True(FaviconSemantics.TryNormalizeOrigin("http://localhost:8080/a", out var localOrigin));
+    Equal("http://localhost:8080", localOrigin);
+    True(!FaviconSemantics.TryNormalizeOrigin("mailto:test@example.com", out _));
+
+    var html = """
+        <html><head>
+          <link rel="icon" type="image/svg+xml" href="/vector.svg">
+          <link rel="shortcut icon" href="/old.ico">
+          <link rel="apple-touch-icon" href="/apple.png">
+          <link rel="icon" type="image/png" href="/fav-32.png">
+        </head></html>
+        """;
+    var icons = FaviconSemantics.ExtractHtmlIconUrls(html, new Uri("https://docs.example.com/guide/1"));
+    Equal(3, icons.Count);
+    Equal("/fav-32.png", icons[0].AbsolutePath);
+    Equal("/apple.png", icons[1].AbsolutePath);
+    Equal("/old.ico", icons[2].AbsolutePath);
+
+    byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
+    byte[] htmlBytes = System.Text.Encoding.UTF8.GetBytes("<html>404</html>");
+    True(FaviconSemantics.IsSupportedImageBytes(png));
+    True(!FaviconSemantics.IsSupportedImageBytes(htmlBytes));
+
+    var tempDir = Path.Combine(Path.GetTempPath(), $"micago-fav-cache-{Guid.NewGuid():N}");
+    try
+    {
+        var cache = new MicaGo.Infrastructure.Storage.MediaCache(tempDir);
+        var fetches = 0;
+        var path1 = cache.GetFaviconAsync(origin, async (output, ct) =>
+        {
+            fetches++;
+            await output.WriteAsync(png, ct);
+        }).GetAwaiter().GetResult();
+        Equal(1, fetches);
+        True(File.Exists(path1));
+
+        // Second lookup hits disk cache even when fetch would throw (offline).
+        var path2 = cache.GetFaviconAsync(origin, (_, _) => throw new IOException("offline")).GetAwaiter().GetResult();
+        Equal(path1, path2);
+        Equal(1, fetches);
+    }
+    finally
+    {
+        if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+static void ReplyQuotePreservesMediaAndLabels()
+{
+    var photo = new Attachment("att-photo", "IMG_4821.HEIC", "image/heic", 102400, IsPreviewableImage: true);
+    var video = new Attachment("att-video", "CLIP_001.MOV", "video/quicktime", 512000);
+    var voice = new Attachment("att-audio", "Audio Message.caf", "audio/x-caf", 8192, IsVoiceMessage: true);
+    var mPhoto = new Message("m-photo", "c1", "", "10:00", false, MessageDeliveryState.Read, SenderName: "Alice", AttachmentLabel: "IMG_4821.HEIC", DateCreated: 1000, Attachments: [photo]);
+    var mVideo = new Message("m-video", "c1", "", "10:01", true, MessageDeliveryState.Read, AttachmentLabel: "CLIP_001.MOV", DateCreated: 2000, Attachments: [video]);
+    var mVoice = new Message("m-voice", "c1", "", "10:02", false, MessageDeliveryState.Read, SenderName: "Alice", AttachmentLabel: "Audio Message.caf", DateCreated: 3000, Attachments: [voice]);
+
+    var rPhoto = new Message("r-1", "c1", "Nice shot", "10:03", true, MessageDeliveryState.Read, DateCreated: 4000, ReplyToGuid: "p:0/m-photo");
+    var rVideo = new Message("r-2", "c1", "Watch this", "10:04", false, MessageDeliveryState.Read, SenderName: "Alice", DateCreated: 5000, ReplyToGuid: "p:0/m-video");
+    var rVoice = new Message("r-3", "c1", "Got it", "10:05", true, MessageDeliveryState.Read, DateCreated: 6000, ReplyToGuid: "p:0/m-voice");
+
+    var builtZh = ThreadPresentation.Build([mPhoto, mVideo, mVoice, rPhoto, rVideo, rVoice], false, "zh-Hans");
+    var quotedPhoto = builtZh.Single(m => m.Id == "r-1");
+    var quotedVideo = builtZh.Single(m => m.Id == "r-2");
+    var quotedVoice = builtZh.Single(m => m.Id == "r-3");
+
+    Equal("Alice: 照片", quotedPhoto.ReplyPreview!);
+    Equal("att-photo", quotedPhoto.ReplyAttachment!.Id);
+    Equal("你: 视频", quotedVideo.ReplyPreview!);
+    Equal("att-video", quotedVideo.ReplyAttachment!.Id);
+    Equal("Alice: 语音消息", quotedVoice.ReplyPreview!);
+    Equal("att-audio", quotedVoice.ReplyAttachment!.Id);
+
+    var builtEn = ThreadPresentation.Build([mPhoto, rPhoto], false, "en");
+    Equal("Alice: Photo", builtEn.Single(m => m.Id == "r-1").ReplyPreview!);
 }
 
 static void Equal<T>(T expected, T actual) where T : notnull
