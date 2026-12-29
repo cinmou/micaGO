@@ -1311,17 +1311,23 @@ class _ChatRailRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final chat = merged.primary;
     final contacts = context.watch<ContactsService>();
-    final app = context.watch<AppController>();
-    final title = chat.displayTitle(resolveName: contacts.displayNameFor);
-    final customAvatarPath = app.customAvatarPathFor(
-      merged.localCustomizationKey,
+    final (:customAvatarPath, :muted) = context.select<
+        AppController,
+        ({String? customAvatarPath, bool muted})
+    >(
+      (app) => (
+        customAvatarPath: app.customAvatarPathFor(merged.localCustomizationKey),
+        muted: app.areChatsMuted(merged.routes.map((r) => r.guid)),
+      ),
     );
-    final testAvatarAsset = app.isTestContactChat(chat.guid)
+    final title = chat.displayTitle(resolveName: contacts.displayNameFor);
+    final testAvatarAsset = context.read<AppController>().isTestContactChat(
+          chat.guid,
+        )
         ? AppController.testContactAvatarAsset
         : null;
     final unreadCount = merged.unreadCount;
     final hasUnread = merged.hasUnread;
-    final muted = app.areChatsMuted(merged.routes.map((r) => r.guid));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: Material(
@@ -1449,17 +1455,23 @@ class _ChatRow extends StatelessWidget {
     final hasUnread = merged.hasUnread;
     // Prefer a local contact name (1:1) when contacts matching is enabled.
     final contacts = context.watch<ContactsService>();
-    final app = context.watch<AppController>();
-    final title = chat.displayTitle(resolveName: contacts.displayNameFor);
-    final customAvatarPath = app.customAvatarPathFor(
-      merged.localCustomizationKey,
+    final (:customAvatarPath, :muted) = context.select<
+        AppController,
+        ({String? customAvatarPath, bool muted})
+    >(
+      (app) => (
+        customAvatarPath: app.customAvatarPathFor(merged.localCustomizationKey),
+        muted: app.areChatsMuted(merged.routes.map((r) => r.guid)),
+      ),
     );
-    final testAvatarAsset = app.isTestContactChat(chat.guid)
+    final title = chat.displayTitle(resolveName: contacts.displayNameFor);
+    final testAvatarAsset = context.read<AppController>().isTestContactChat(
+          chat.guid,
+        )
         ? AppController.testContactAvatarAsset
         : null;
     final miuix = maybeIsMiuixTheme(context, listen: true);
     final miuixColors = miuix ? MiuixTheme.of(context).colors : null;
-    final muted = app.areChatsMuted(merged.routes.map((r) => r.guid));
     final loudUnread = !selected && hasUnread && !muted;
     final rowColor = selected
         ? (miuix ? miuixColors!.tertiaryContainer : scheme.secondaryContainer)

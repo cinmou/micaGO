@@ -49,9 +49,6 @@ class _MemoryCache extends LocalCacheStore {
   }
 
   @override
-  Future<void> applyPendingChatFlags() async {}
-
-  @override
   Future<String?> readMetadata(String key) async => null;
 
   @override

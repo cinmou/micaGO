@@ -1,5 +1,4 @@
 import '../../core/network/api_client.dart';
-import 'message_preference_status.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -8,7 +7,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
-import 'chat_preference_status.dart';
+import 'hidden_preference_status.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -17,6 +16,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/router.dart';
+import '../../app/theme.dart';
 import '../../core/app_controller.dart';
 import '../../core/network/notification_display.dart';
 import '../../core/network/unified_push.dart';
@@ -93,10 +93,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final miuix = theme.useMiuix;
     final headerBg = glass
         ? liquidGlassHeaderColor(context)
-        : _settingsAccent1_100(scheme);
+        : MicaGoTheme.tintedHeaderSurface(scheme, inkWash: theme.useBlackWhite);
     final pageDecoration = glass
         ? liquidGlassPageDecoration(context)
-        : BoxDecoration(color: _settingsAccent1_50(scheme));
+        : BoxDecoration(
+            color: MicaGoTheme.tintedPageSurface(
+              scheme,
+              inkWash: theme.useBlackWhite,
+            ),
+          );
 
     List<Widget> buildItems() => [
       settingsSectionHeader(
@@ -328,7 +333,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     if (glass) {
       return MicaGlassScaffold(
-        backgroundColor: liquidGlassPageColor(context),
+        backgroundColor: liquidGlassHeaderColor(context),
         appBar: buildMicaGlassAppBar(
           leading: Navigator.of(context).canPop()
               ? MicaGlassNavButton(
@@ -415,7 +420,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     final scaffold = Scaffold(
-      backgroundColor: glass ? liquidGlassPageColor(context) : null,
+      backgroundColor: glass ? liquidGlassHeaderColor(context) : null,
       appBar: widget.separateWindow
           ? null
           : AppBar(
@@ -2106,13 +2111,16 @@ class _SettingsSubPage extends StatelessWidget {
         ? liquidGlassHeaderColor(context)
         : theme.useLinuxTheme
         ? scheme.surface
-        : _settingsAccent1_100(scheme);
+        : MicaGoTheme.tintedHeaderSurface(scheme, inkWash: theme.useBlackWhite);
     final pageDecoration = glass
         ? liquidGlassPageDecoration(context)
         : BoxDecoration(
             color: theme.useLinuxTheme
                 ? scheme.surface
-                : _settingsAccent1_50(scheme),
+                : MicaGoTheme.tintedPageSurface(
+                    scheme,
+                    inkWash: theme.useBlackWhite,
+                  ),
           );
     if (miuix) {
       return MicaMiuixScaffold(
@@ -2136,7 +2144,7 @@ class _SettingsSubPage extends StatelessWidget {
     }
     if (glass && !isLinuxDesktop) {
       return MicaGlassScaffold(
-        backgroundColor: liquidGlassPageColor(context),
+        backgroundColor: liquidGlassHeaderColor(context),
         appBar: buildMicaGlassAppBar(
           leading: Navigator.of(context).canPop()
               ? MicaGlassNavButton(
@@ -2180,14 +2188,6 @@ class _SettingsSubPage extends StatelessWidget {
     );
   }
 }
-
-Color _settingsAccent1_50(ColorScheme scheme) =>
-    Color.alphaBlend(scheme.primary.withValues(alpha: 0.10), scheme.surface);
-
-Color _settingsAccent1_100(ColorScheme scheme) => Color.alphaBlend(
-  scheme.primary.withValues(alpha: 0.18),
-  scheme.surfaceContainerLowest,
-);
 
 /// Hidden messages and synced chat visibility.
 class _HiddenItemsCard extends StatefulWidget {
@@ -2269,7 +2269,7 @@ class _HiddenItemsCardState extends State<_HiddenItemsCard> {
                 .replaceAll('{n}', '$_hiddenChats'),
             onTap: _openChats,
           ),
-          ChatPreferenceStatus(
+          HiddenPreferenceStatus(
             preferences: widget.app.chatPreferences,
             showTopDivider: true,
           ),
@@ -2308,7 +2308,7 @@ class HiddenMessagesPage extends StatelessWidget {
       emptyKey: 'settings.noHiddenMessages',
       restoredKey: 'settings.releasedMessages',
       changes: app.messagePreferences,
-      footer: MessagePreferenceStatus(preferences: app.messagePreferences),
+      footer: HiddenPreferenceStatus(preferences: app.messagePreferences),
       load: app.hiddenMessages,
       restore: app.releaseHiddenMessages,
       rowOf: (context, item) {
@@ -2342,7 +2342,7 @@ class HiddenChatsPage extends StatelessWidget {
       emptyKey: 'settings.noHiddenChats',
       restoredKey: 'settings.releasedChats',
       changes: app.chatPreferences,
-      footer: ChatPreferenceStatus(
+      footer: HiddenPreferenceStatus(
         preferences: app.chatPreferences,
         padding: const EdgeInsets.fromLTRB(4, 16, 4, 0),
       ),
@@ -2742,15 +2742,56 @@ void _toastRestore(BuildContext context, int n, String key) {
   TopBanner.show(context, msg);
 }
 
-class _ChatBackgroundPicker extends StatelessWidget {
+class _ChatBackgroundPicker extends StatefulWidget {
   final ThemeController theme;
   const _ChatBackgroundPicker({required this.theme});
 
   @override
+  State<_ChatBackgroundPicker> createState() => _ChatBackgroundPickerState();
+}
+
+class _ChatBackgroundPickerState extends State<_ChatBackgroundPicker> {
+  String? _checkedPath;
+  bool _exists = false;
+  int _checkGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncPathCheck(widget.theme.chatBackgroundPath);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChatBackgroundPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncPathCheck(widget.theme.chatBackgroundPath);
+  }
+
+  void _syncPathCheck(String? rawPath) {
+    final path = (rawPath == null || rawPath.isEmpty) ? null : rawPath;
+    if (path == _checkedPath) return;
+    _checkedPath = path;
+    final gen = ++_checkGeneration;
+    if (path == null) {
+      _exists = false;
+      return;
+    }
+    _exists = true;
+    unawaited(
+      File(path).exists().then((found) {
+        if (!mounted || gen != _checkGeneration || found == _exists) return;
+        setState(() => _exists = found);
+      }),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final theme = widget.theme;
     final path = theme.chatBackgroundPath;
+    _syncPathCheck(path);
     final file = path == null || path.isEmpty ? null : File(path);
-    final exists = file != null && file.existsSync();
+    final exists = file != null && _exists;
     final scheme = Theme.of(context).colorScheme;
     final strings = MicaLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -3053,7 +3094,8 @@ class _ChatBackgroundPicker extends StatelessWidget {
   }
 
   Future<void> _recrop(BuildContext context, String imagePath) async {
-    if (!File(imagePath).existsSync()) return;
+    if (!await File(imagePath).exists()) return;
+    if (!context.mounted) return;
     await _cropAndSave(context, imagePath);
   }
 
@@ -3061,7 +3103,7 @@ class _ChatBackgroundPicker extends StatelessWidget {
     final cropped = await ChatBackgroundCropScreen.open(context, imagePath);
     if (!context.mounted || cropped == null || cropped.isEmpty) return;
     try {
-      await theme.setChatBackgroundBytes(cropped);
+      await widget.theme.setChatBackgroundBytes(cropped);
       if (!context.mounted) return;
       TopBanner.show(
         context,

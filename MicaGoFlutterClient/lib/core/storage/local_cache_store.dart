@@ -25,7 +25,9 @@ class LocalCacheStore {
   // unread dot (C43) — unread is computed from the data, not a fragile counter.
   // v6: route-qualified cache keys preserve distinct account timelines.
   // v7: synchronized manual unread marks remain separate from read watermarks.
-  static const int _schemaVersion = 7;
+  // v8: chats.unread_count integer column avoids decoding every chat JSON blob
+  // during upsertChats.
+  static const int _schemaVersion = 8;
 
   // Cache JSON is produced by jsonEncode(MessageModel.toJson()). Use the
   // same predicate for the partial index and query, including on older Android
@@ -53,9 +55,18 @@ class LocalCacheStore {
         if (oldVersion < 5) {
           await _rebuildSchema(db);
         } else {
-          if (oldVersion < 7) {
+          final existingColumns = {
+            for (final row in await db.rawQuery('PRAGMA table_info(chats)'))
+              if (row['name'] is String) row['name'] as String,
+          };
+          if (oldVersion < 7 && !existingColumns.contains('marked_unread')) {
             await db.execute(
               'ALTER TABLE chats ADD COLUMN marked_unread INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+          if (oldVersion < 8 && !existingColumns.contains('unread_count')) {
+            await db.execute(
+              'ALTER TABLE chats ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0',
             );
           }
           // Preserve cached history, pending sends and durable preference queues.
@@ -96,6 +107,7 @@ CREATE TABLE chats (
   always_visible INTEGER NOT NULL DEFAULT 0,
   pinned INTEGER NOT NULL DEFAULT 0,
   marked_unread INTEGER NOT NULL DEFAULT 0,
+  unread_count INTEGER NOT NULL DEFAULT 0,
   last_seen_at INTEGER NOT NULL DEFAULT 0,
   latest_from_me INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
@@ -182,24 +194,46 @@ CREATE TABLE metadata (
         .toList(growable: false);
   }
 
+  /// Fast unread probe used by the open thread's back-button badge — inspects
+  /// only unread rows instead of decoding and merging every cached chat.
+  Future<bool> hasOtherUnreadChats(Set<String> excludeGuids) async {
+    if (!accessAllowed) return false;
+    final db = await _ready();
+    final hidden = await effectiveHiddenChatGuids();
+    if (!accessAllowed) return false;
+    final rows = await db.query(
+      'chats',
+      columns: const ['guid', 'json', 'always_visible'],
+      where:
+          'marked_unread = 1 OR (COALESCE(latest_renderable_at, 0) > last_seen_at AND latest_from_me = 0)',
+    );
+    if (!accessAllowed) return false;
+    for (final row in rows) {
+      final guid = row['guid'] as String?;
+      if (guid == null || excludeGuids.contains(guid) || hidden.contains(guid)) {
+        continue;
+      }
+      if ((row['always_visible'] as int? ?? 0) != 0) return true;
+      try {
+        final raw = jsonDecode(row['json'] as String) as Map<String, dynamic>;
+        if (ChatSummary.fromJson(raw).hasRenderableMessages) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
   Future<void> upsertChats(Iterable<ChatSummary> chats) async {
     final db = await _ready();
     final existingRows = await db.query(
       'chats',
-      columns: const ['guid', 'json'],
+      columns: const ['guid', 'unread_count'],
+      where: 'unread_count > 0',
     );
-    final existingUnread = <String, int>{};
-    for (final row in existingRows) {
-      final guid = row['guid'] as String?;
-      if (guid == null) continue;
-      try {
-        final raw = jsonDecode(row['json'] as String) as Map<String, dynamic>;
-        final count = ChatSummary.fromJson(raw).unreadCount;
-        if (count != null && count > 0) existingUnread[guid] = count;
-      } catch (_) {
-        // Ignore corrupt cache rows; the fresh server row will replace them.
-      }
-    }
+    final existingUnread = <String, int>{
+      for (final row in existingRows)
+        if (row['guid'] is String && (row['unread_count'] as int? ?? 0) > 0)
+          row['guid'] as String: row['unread_count'] as int,
+    };
     final batch = db.batch();
     final now = DateTime.now().millisecondsSinceEpoch;
     for (final chat in chats) {
@@ -213,12 +247,13 @@ CREATE TABLE metadata (
       // absent from the UPDATE clause so later messages become unread.
       batch.rawInsert(
         '''
-INSERT INTO chats (guid, json, latest_renderable_at, latest_from_me, last_seen_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO chats (guid, json, latest_renderable_at, latest_from_me, last_seen_at, unread_count, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(guid) DO UPDATE SET
   json = excluded.json,
   latest_renderable_at = excluded.latest_renderable_at,
   latest_from_me = excluded.latest_from_me,
+  unread_count = excluded.unread_count,
   updated_at = excluded.updated_at
 ''',
         [
@@ -227,6 +262,7 @@ ON CONFLICT(guid) DO UPDATE SET
           next.lastMessageAt,
           next.latestFromMe ? 1 : 0,
           next.lastMessageAt ?? 0,
+          mergedUnread ?? 0,
           now,
         ],
       );
@@ -553,42 +589,97 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
     await mergeServerPage(chatGuid, [message]);
   }
 
+  static const int _sqlInChunkSize = 500;
+
   Future<void> _mergeConfirmedMessages(
     Transaction tx,
     String chatGuid,
     Iterable<MessageModel> messages,
   ) async {
+    final incoming = [
+      for (final message in messages)
+        if (!message.isDebugOnly) message,
+    ];
+    if (incoming.isEmpty) return;
+
     final pending = (await tx.query(
       'messages',
       where:
           "chat_guid=? AND (guid IS NULL OR guid='') AND temp_id IS NOT NULL",
       whereArgs: [chatGuid],
     )).map(_messageFromRow).toList();
-    for (final message in messages) {
-      if (message.isDebugOnly) continue;
+
+    final serverGuids = <String>{
+      for (final m in incoming)
+        if (m.guid.isNotEmpty) m.guid,
+    }.toList(growable: false);
+    final claimedByServerGuid = <String, String>{};
+    for (var i = 0; i < serverGuids.length; i += _sqlInChunkSize) {
+      final chunk = serverGuids.sublist(
+        i,
+        i + _sqlInChunkSize > serverGuids.length
+            ? serverGuids.length
+            : i + _sqlInChunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await tx.query(
+        'send_confirmations',
+        columns: const ['server_guid', 'temp_id'],
+        where: 'chat_guid = ? AND server_guid IN ($placeholders)',
+        whereArgs: [chatGuid, ...chunk],
+      );
+      for (final r in rows) {
+        claimedByServerGuid[r['server_guid'] as String] =
+            r['temp_id'] as String;
+      }
+    }
+
+    final pendingTempIds = <String>{
+      for (final m in incoming)
+        if (m.guid.isEmpty && m.tempId != null && m.tempId!.isNotEmpty)
+          m.tempId!,
+    }.toList(growable: false);
+    final confirmedTempIds = <String>{...claimedByServerGuid.values};
+    for (var i = 0; i < pendingTempIds.length; i += _sqlInChunkSize) {
+      final chunk = pendingTempIds.sublist(
+        i,
+        i + _sqlInChunkSize > pendingTempIds.length
+            ? pendingTempIds.length
+            : i + _sqlInChunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await tx.query(
+        'send_confirmations',
+        columns: const ['temp_id'],
+        where: 'chat_guid = ? AND temp_id IN ($placeholders)',
+        whereArgs: [chatGuid, ...chunk],
+      );
+      for (final r in rows) {
+        confirmedTempIds.add(r['temp_id'] as String);
+      }
+    }
+
+    final batch = tx.batch();
+    for (final message in incoming) {
       var row = message;
       if (message.guid.isNotEmpty) {
-        final claims = await tx.query(
-          'send_confirmations',
-          where: 'chat_guid=? AND server_guid=?',
-          whereArgs: [chatGuid, message.guid],
-          limit: 1,
-        );
-        final tempId = claims.isNotEmpty
-            ? claims.single['temp_id'] as String
-            : message.tempId ??
-                  matchingPendingTempId(
-                    pending,
-                    message,
-                    allowAttachmentFallback: false,
-                  );
+        final tempId =
+            claimedByServerGuid[message.guid] ??
+            message.tempId ??
+            matchingPendingTempId(
+              pending,
+              message,
+              allowAttachmentFallback: false,
+            );
         if (tempId != null) {
-          await tx.insert('send_confirmations', {
+          claimedByServerGuid[message.guid] = tempId;
+          confirmedTempIds.add(tempId);
+          batch.insert('send_confirmations', {
             'chat_guid': chatGuid,
             'temp_id': tempId,
             'server_guid': message.guid,
           }, conflictAlgorithm: ConflictAlgorithm.replace);
-          await tx.delete(
+          batch.delete(
             'messages',
             where: "chat_guid=? AND temp_id=? AND (guid IS NULL OR guid='')",
             whereArgs: [chatGuid, tempId],
@@ -599,19 +690,13 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
             localState: LocalSendState.confirmed,
           );
         }
-      } else if (message.tempId != null) {
-        final claims = await tx.query(
-          'send_confirmations',
-          where: 'chat_guid=? AND temp_id=?',
-          whereArgs: [chatGuid, message.tempId],
-          limit: 1,
-        );
-        if (claims.isNotEmpty) continue;
+      } else if (message.tempId != null &&
+          confirmedTempIds.contains(message.tempId)) {
+        continue;
       }
-      final batch = tx.batch();
       _batchUpsertMessages(batch, chatGuid, [row]);
-      await batch.commit(noResult: true);
     }
+    await batch.commit(noResult: true);
   }
 
   /// Advances a chat's latest-message state from an incoming/outgoing message.
@@ -658,6 +743,7 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
       'json': jsonEncode(bumped.toJson()),
       'latest_renderable_at': at,
       'latest_from_me': message.isFromMe ? 1 : 0,
+      'unread_count': unreadCount ?? 0,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     };
     // Only advance the watermark when the user has effectively seen it.
@@ -678,17 +764,24 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
   /// event — otherwise the watermark could settle behind the new message and
   /// leave a stale dot lit while the user is looking at the conversation.
   Future<Map<String, int>> readPositions(Iterable<String> routes) async {
+    final ids = routes.where((r) => r.isNotEmpty).toSet().toList(growable: false);
+    if (ids.isEmpty) return {};
     final db = await _ready();
     final positions = <String, int>{};
-    for (final route in routes) {
+    for (var i = 0; i < ids.length; i += _sqlInChunkSize) {
+      final chunk = ids.sublist(
+        i,
+        i + _sqlInChunkSize > ids.length ? ids.length : i + _sqlInChunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
       final rows = await db.query(
         'chats',
-        columns: ['last_seen_at'],
-        where: 'guid=?',
-        whereArgs: [route],
+        columns: const ['guid', 'last_seen_at'],
+        where: 'guid IN ($placeholders)',
+        whereArgs: chunk,
       );
-      if (rows.isNotEmpty) {
-        positions[route] = (rows.single['last_seen_at'] as int?) ?? 0;
+      for (final row in rows) {
+        positions[row['guid'] as String] = (row['last_seen_at'] as int?) ?? 0;
       }
     }
     return positions;
@@ -721,37 +814,46 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
   }
 
   Future<void> markChatsSeen(Iterable<String> guids, {int? upTo}) async {
+    final ids = guids.where((g) => g.isNotEmpty).toSet().toList(growable: false);
+    if (ids.isEmpty) return;
     final db = await _ready();
     final batch = db.batch();
     final now = DateTime.now().millisecondsSinceEpoch;
-    for (final guid in guids) {
+    for (var i = 0; i < ids.length; i += _sqlInChunkSize) {
+      final chunk = ids.sublist(
+        i,
+        i + _sqlInChunkSize > ids.length ? ids.length : i + _sqlInChunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
       final rows = await db.query(
         'chats',
-        where: 'guid = ?',
-        whereArgs: [guid],
-        limit: 1,
+        where: 'guid IN ($placeholders)',
+        whereArgs: chunk,
       );
-      if (rows.isEmpty) continue;
-      final latestAt = (rows.first['latest_renderable_at'] as int?) ?? 0;
-      final lastSeenAt = (rows.first['last_seen_at'] as int?) ?? 0;
-      // Never regress the watermark; cover a not-yet-bumped arrival via [upTo].
-      final seenAt = [
-        latestAt,
-        lastSeenAt,
-        upTo ?? 0,
-      ].reduce((a, b) => a > b ? a : b);
-      final chat = _chatFromRow(rows.first).copyWith(unreadCount: 0);
-      batch.update(
-        'chats',
-        {
-          'json': jsonEncode(chat.toJson()),
-          'last_seen_at': seenAt,
-          'marked_unread': 0,
-          'updated_at': now,
-        },
-        where: 'guid = ?',
-        whereArgs: [guid],
-      );
+      for (final row in rows) {
+        final guid = row['guid'] as String;
+        final latestAt = (row['latest_renderable_at'] as int?) ?? 0;
+        final lastSeenAt = (row['last_seen_at'] as int?) ?? 0;
+        // Never regress the watermark; cover a not-yet-bumped arrival via [upTo].
+        final seenAt = [
+          latestAt,
+          lastSeenAt,
+          upTo ?? 0,
+        ].reduce((a, b) => a > b ? a : b);
+        final chat = _chatFromRow(row).copyWith(unreadCount: 0);
+        batch.update(
+          'chats',
+          {
+            'json': jsonEncode(chat.toJson()),
+            'last_seen_at': seenAt,
+            'marked_unread': 0,
+            'unread_count': 0,
+            'updated_at': now,
+          },
+          where: 'guid = ?',
+          whereArgs: [guid],
+        );
+      }
     }
     await batch.commit(noResult: true);
   }
@@ -893,79 +995,6 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
   Future<void> deleteMetadata(String key) async {
     final db = await _ready();
     await db.delete('metadata', where: 'key = ?', whereArgs: [key]);
-  }
-
-  /// Local chat flags for settings backup.
-  Future<Map<String, Map<String, int>>> exportChatFlags() async {
-    final db = await _ready();
-    final rows = await db.query(
-      'chats',
-      columns: const ['guid', 'pinned', 'always_visible'],
-      where: 'pinned = 1 OR always_visible = 1',
-    );
-    return {
-      for (final r in rows)
-        (r['guid'] as String): {
-          'pinned': (r['pinned'] as int?) ?? 0,
-          'always_visible': (r['always_visible'] as int?) ?? 0,
-        },
-    };
-  }
-
-  /// Applies restored per-chat flags to whichever chat rows already exist,
-  /// removing each from the pending set once applied (C54). Safe to call after
-  /// every chat sync — flags land as the chats appear, then the pending set
-  /// empties so a later user change is never overwritten.
-  Future<void> applyPendingChatFlags() async {
-    final raw = await readMetadata(_pendingChatFlagsKey);
-    if (raw == null || raw.isEmpty) return;
-    Map<String, dynamic> pending;
-    try {
-      pending = (jsonDecode(raw) as Map).cast<String, dynamic>();
-    } catch (_) {
-      await deleteMetadata(_pendingChatFlagsKey);
-      return;
-    }
-    if (pending.isEmpty) {
-      await deleteMetadata(_pendingChatFlagsKey);
-      return;
-    }
-    final db = await _ready();
-    final existing = <String>{
-      for (final r in await db.query('chats', columns: const ['guid']))
-        r['guid'] as String,
-    };
-    final remaining = <String, dynamic>{};
-    for (final entry in pending.entries) {
-      if (!existing.contains(entry.key)) {
-        remaining[entry.key] =
-            entry.value; // chat not synced yet — keep waiting
-        continue;
-      }
-      final flags = (entry.value as Map).cast<String, dynamic>();
-      await db.update(
-        'chats',
-        {
-          'pinned': (flags['pinned'] as int?) ?? 0,
-          'always_visible': (flags['always_visible'] as int?) ?? 0,
-        },
-        where: 'guid = ?',
-        whereArgs: [entry.key],
-      );
-    }
-    if (remaining.isEmpty) {
-      await deleteMetadata(_pendingChatFlagsKey);
-    } else {
-      await writeMetadata(_pendingChatFlagsKey, jsonEncode(remaining));
-    }
-  }
-
-  static const _pendingChatFlagsKey = 'pending_restore_chat_flags';
-
-  /// Stores restored chat flags to be applied as the chats sync in (C54).
-  Future<void> setPendingChatFlags(Map<String, Map<String, int>> flags) async {
-    if (flags.isEmpty) return;
-    await writeMetadata(_pendingChatFlagsKey, jsonEncode(flags));
   }
 
   Future<Map<String, Object?>> diagnostics() async {

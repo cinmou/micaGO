@@ -134,10 +134,12 @@ class ThreadScrollMemory {
     }
   }
 
-  /// Clears in-memory state (used by tests and unpair flows).
-  static void resetForTest() {
+  /// Clears in-memory state (used by sign-out, unpair flows, and tests).
+  static void clear() {
     _anchors.clear();
     _hydrated = false;
     _hydrating = null;
   }
+
+  static void resetForTest() => clear();
 }

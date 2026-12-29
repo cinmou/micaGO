@@ -32,6 +32,21 @@ class ReleaseNotesMarkdown extends StatefulWidget {
 
 class _ReleaseNotesMarkdownState extends State<ReleaseNotesMarkdown> {
   final List<TapGestureRecognizer> _recognizers = [];
+  late List<_MdBlock> _blocks;
+
+  @override
+  void initState() {
+    super.initState();
+    _blocks = _parseBlocks(widget.text);
+  }
+
+  @override
+  void didUpdateWidget(covariant ReleaseNotesMarkdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      _blocks = _parseBlocks(widget.text);
+    }
+  }
 
   void _clearRecognizers() {
     for (final recognizer in _recognizers) {
@@ -69,7 +84,7 @@ class _ReleaseNotesMarkdownState extends State<ReleaseNotesMarkdown> {
     final base = (widget.baseStyle ?? theme.textTheme.bodySmall ?? const TextStyle(fontSize: 13))
         .copyWith(color: resolvedTextColor, height: 1.48);
 
-    final blocks = _parseBlocks(widget.text);
+    final blocks = _blocks;
     final children = <Widget>[];
     for (var i = 0; i < blocks.length; i++) {
       final block = blocks[i];

@@ -20,6 +20,7 @@ import '../../core/storage/media_cache.dart';
 import '../../core/ui/top_banner.dart';
 import '../../core/platform/linux_desktop.dart';
 import '../../core/ui/linux_context_actions.dart';
+import 'cached_attachment_image.dart';
 import 'media_viewer.dart';
 import 'models/message_model.dart';
 import 'url_preview.dart';
@@ -490,7 +491,7 @@ class _LocationAttachmentState extends State<_LocationAttachment> {
 /// C24: a video attachment preview — same inline thumbnail treatment as images,
 /// with a play affordance over the server-provided Quick Look preview. The video
 /// player is still only created on demand in the full-screen viewer.
-class _VideoAttachment extends StatefulWidget {
+class _VideoAttachment extends StatelessWidget {
   final ApiClient api;
   final AttachmentModel attachment;
   final void Function(Offset)? onLongPress;
@@ -501,54 +502,22 @@ class _VideoAttachment extends StatefulWidget {
   });
 
   @override
-  State<_VideoAttachment> createState() => _VideoAttachmentState();
-}
-
-class _VideoAttachmentState extends State<_VideoAttachment> {
-  Uint8List? _bytes;
-  Future<Uint8List>? _future;
-
-  @override
-  void initState() {
-    super.initState();
-    final cacheKey = MediaCache.previewMediaKey(widget.attachment);
-    final cached = MediaCache.instance.memoryHit(cacheKey);
-    if (cached != null) {
-      _bytes = cached;
-    } else {
-      _future = _loadBytes();
-    }
-  }
-
-  Future<Uint8List> _loadBytes() =>
-      MediaCache.instance.attachmentPreview(widget.api, widget.attachment);
-
-  @override
   Widget build(BuildContext context) {
-    final bytes = _bytes;
-    if (bytes != null && bytes.isNotEmpty) return _preview(context, bytes);
     final placeholderWidth = MediaQuery.sizeOf(context).width * 0.58;
-    final placeholder = _MediaLoadingPlaceholder(
-      width: placeholderWidth,
-      height: 200,
-      icon: Icons.videocam_outlined,
-    );
-    return FutureBuilder<Uint8List>(
-      future: _future,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return placeholder;
-        }
-        final bytes = snap.data;
-        if (snap.hasError || bytes == null || bytes.isEmpty) {
-          return _VideoFallbackCard(
-            api: widget.api,
-            attachment: widget.attachment,
-            onLongPress: widget.onLongPress,
-          );
-        }
-        return _preview(context, bytes);
-      },
+    return CachedAttachmentImage(
+      api: api,
+      attachment: attachment,
+      placeholderBuilder: (_) => _MediaLoadingPlaceholder(
+        width: placeholderWidth,
+        height: 200,
+        icon: Icons.videocam_outlined,
+      ),
+      errorBuilder: (_) => _VideoFallbackCard(
+        api: api,
+        attachment: attachment,
+        onLongPress: onLongPress,
+      ),
+      builder: (context, bytes) => _preview(context, bytes),
     );
   }
 
@@ -559,15 +528,15 @@ class _VideoAttachmentState extends State<_VideoAttachment> {
     return GestureDetector(
       onTap: () => FullscreenVideo.open(
         context,
-        api: widget.api,
-        attachment: widget.attachment,
+        api: api,
+        attachment: attachment,
       ),
       onLongPressStart: (d) => _tileLongPress(
         context,
-        widget.onLongPress,
+        onLongPress,
         d.globalPosition,
-        api: widget.api,
-        attachment: widget.attachment,
+        api: api,
+        attachment: attachment,
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -586,9 +555,9 @@ class _VideoAttachmentState extends State<_VideoAttachment> {
                 cacheWidth: decodeWidth,
                 filterQuality: FilterQuality.low,
                 errorBuilder: (_, _, _) => _VideoFallbackCard(
-                  api: widget.api,
-                  attachment: widget.attachment,
-                  onLongPress: widget.onLongPress,
+                  api: api,
+                  attachment: attachment,
+                  onLongPress: onLongPress,
                 ),
               ),
               Container(
@@ -621,8 +590,8 @@ class _VideoAttachmentState extends State<_VideoAttachment> {
                         vertical: 4,
                       ),
                       child: Text(
-                        widget.attachment.totalBytes > 0
-                            ? _formatSize(widget.attachment.totalBytes)
+                        attachment.totalBytes > 0
+                            ? _formatSize(attachment.totalBytes)
                             : MicaLocalizations.of(context).t('chat.video'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -752,50 +721,21 @@ class _StickerAttachment extends StatefulWidget {
 }
 
 class _StickerAttachmentState extends State<_StickerAttachment> {
-  // Use already-cached bytes synchronously so scrolling back doesn't flash a
-  // spinner before the sticker reappears (C51).
-  Uint8List? _bytes;
-  Future<Uint8List>? _future;
   bool _visible = true;
 
   @override
-  void initState() {
-    super.initState();
-    final cacheKey = MediaCache.previewMediaKey(widget.attachment);
-    final cached = MediaCache.instance.memoryHit(cacheKey);
-    if (cached != null) {
-      _bytes = cached;
-    } else {
-      _future = _load();
-    }
-  }
-
-  Future<Uint8List> _load() =>
-      MediaCache.instance.attachmentPreview(widget.api, widget.attachment);
-
-  @override
   Widget build(BuildContext context) {
-    final bytes = _bytes;
-    if (bytes != null) {
-      return bytes.isEmpty ? const _StickerPlaceholder() : _sticker(bytes);
-    }
-    const placeholder = _MediaLoadingPlaceholder(
-      width: 120,
-      height: 120,
-      radius: 14,
-      icon: Icons.auto_awesome_outlined,
-    );
-    return FutureBuilder<Uint8List>(
-      future: _future,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return placeholder;
-        }
-        if (snap.hasError || snap.data == null || snap.data!.isEmpty) {
-          return const _StickerPlaceholder();
-        }
-        return _sticker(snap.data!);
-      },
+    return CachedAttachmentImage(
+      api: widget.api,
+      attachment: widget.attachment,
+      placeholderBuilder: (_) => const _MediaLoadingPlaceholder(
+        width: 120,
+        height: 120,
+        radius: 14,
+        icon: Icons.auto_awesome_outlined,
+      ),
+      errorBuilder: (_) => const _StickerPlaceholder(),
+      builder: (_, bytes) => _sticker(bytes),
     );
   }
 
@@ -1327,67 +1267,29 @@ class _AlbumImageTile extends StatefulWidget {
 
 class _AlbumImageTileState extends State<_AlbumImageTile> {
   final Object _heroTag = UniqueKey();
-  Uint8List? _bytes;
-  bool _failed = false;
-  int _generation = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final generation = ++_generation;
-    final key = MediaCache.previewMediaKey(widget.attachment);
-    final cached = MediaCache.instance.memoryHit(key);
-    _failed = false;
-    if (cached != null) {
-      _bytes = cached;
-      return;
-    }
-    try {
-      final bytes = await MediaCache.instance.attachmentPreview(
-        widget.api,
-        widget.attachment,
-      );
-      if (!mounted || generation != _generation) return;
-      setState(() => _bytes = bytes);
-    } catch (_) {
-      if (!mounted || generation != _generation) return;
-      setState(() => _failed = true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _generation++;
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    final bytes = _bytes;
-    final placeholder = _MediaLoadingPlaceholder(
-      width: widget.width,
-      height: widget.height,
-      radius: 0,
-    );
     final tile = SizedBox(
       width: widget.width,
       height: widget.height,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (_failed)
-            const ColoredBox(
+          CachedAttachmentImage(
+            api: widget.api,
+            attachment: widget.attachment,
+            keepPreviousOnLocalPromotion: true,
+            placeholderBuilder: (_) => _MediaLoadingPlaceholder(
+              width: widget.width,
+              height: widget.height,
+              radius: 0,
+            ),
+            errorBuilder: (_) => const ColoredBox(
               color: Color(0x22808080),
               child: Center(child: Icon(Icons.broken_image_outlined)),
-            )
-          else if (bytes == null)
-            placeholder
-          else
-            Image.memory(
+            ),
+            builder: (context, bytes) => Image.memory(
               bytes,
               width: widget.width,
               height: widget.height,
@@ -1402,6 +1304,7 @@ class _AlbumImageTileState extends State<_AlbumImageTile> {
                 child: Center(child: Icon(Icons.broken_image_outlined)),
               ),
             ),
+          ),
           if (widget.extraBadge > 0)
             ColoredBox(
               color: Colors.black.withValues(alpha: 0.48),
@@ -1427,15 +1330,13 @@ class _AlbumImageTileState extends State<_AlbumImageTile> {
         attachment: widget.attachment,
       ),
       child: GestureDetector(
-        onTap: _failed
-            ? () => setState(_load)
-            : () => MediaGalleryViewer.open(
-                context,
-                api: widget.api,
-                images: widget.siblings,
-                initialIndex: widget.galleryIndex,
-                heroTag: _heroTag,
-              ),
+        onTap: () => MediaGalleryViewer.open(
+          context,
+          api: widget.api,
+          images: widget.siblings,
+          initialIndex: widget.galleryIndex,
+          heroTag: _heroTag,
+        ),
         onLongPressStart: (details) => _tileLongPress(
           context,
           widget.onLongPress,
@@ -1526,48 +1427,135 @@ class _AudioAttachment extends StatefulWidget {
 }
 
 class _AudioAttachmentState extends State<_AudioAttachment> {
-  final AudioPlayer _player = AudioPlayer();
+  AudioPlayer? _player;
   File? _playableFile;
   bool _loaded = false;
+  bool _loading = false;
   bool _failed = false;
 
   @override
+  void didUpdateWidget(covariant _AudioAttachment oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.guid != widget.attachment.guid) {
+      final oldPlayer = _player;
+      final oldFile = _playableFile;
+      _player = null;
+      _playableFile = null;
+      _loaded = false;
+      _loading = false;
+      _failed = false;
+      if (oldPlayer != null || oldFile != null) {
+        unawaited(() async {
+          await oldPlayer?.dispose();
+          if (oldFile != null && await oldFile.exists()) await oldFile.delete();
+        }());
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    final player = _player;
     final file = _playableFile;
-    unawaited(() async {
-      await _player.dispose();
-      if (file != null && await file.exists()) await file.delete();
-    }());
+    _player = null;
+    _playableFile = null;
+    if (player != null || file != null) {
+      unawaited(() async {
+        await player?.dispose();
+        if (file != null && await file.exists()) await file.delete();
+      }());
+    }
     super.dispose();
   }
 
   Future<void> _toggle() async {
+    if (_loading) return;
+    _loading = true;
     try {
+      final player = _player ??= AudioPlayer();
       if (!_loaded) {
+        if (mounted) setState(() {});
         final file = await widget.api.downloadPlayableFile(
           widget.attachment.guid,
         );
-        if (!mounted) {
+        if (!mounted || !identical(player, _player)) {
           await file.delete();
           return;
         }
         _playableFile = file;
-        await _player.setFilePath(file.path);
+        await player.setFilePath(file.path);
         _loaded = true;
       }
-      if (_player.playing) {
-        await _player.pause();
+      if (player.playing) {
+        await player.pause();
       } else {
-        // Restart if finished.
-        if (_player.processingState == ProcessingState.completed) {
-          await _player.seek(Duration.zero);
+        if (player.processingState == ProcessingState.completed) {
+          await player.seek(Duration.zero);
         }
-        await _player.play();
+        await player.play();
       }
       if (mounted) setState(() {});
     } catch (_) {
       if (mounted) setState(() => _failed = true);
+    } finally {
+      _loading = false;
     }
+  }
+
+  Widget _buildControls(
+    BuildContext context, {
+    required bool playing,
+    required Duration? duration,
+    required Duration position,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg = scheme.onSurface;
+    final progress = duration == null || duration.inMilliseconds <= 0
+        ? 0.0
+        : (position.inMilliseconds / duration.inMilliseconds)
+              .clamp(0.0, 1.0)
+              .toDouble();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Material(
+          color: scheme.surface.withValues(alpha: 0.80),
+          shape: const CircleBorder(),
+          child: IconButton(
+            tooltip: _failed
+                ? MicaLocalizations.of(context).t('chat.audioUnavailable')
+                : playing
+                ? MicaLocalizations.of(context).t('chat.pause')
+                : MicaLocalizations.of(context).t('chat.play'),
+            onPressed: _failed ? null : _toggle,
+            color: scheme.primary,
+            icon: Icon(
+              _failed
+                  ? Icons.error_outline
+                  : playing
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _AudioWaveform(
+            progress: progress,
+            color: fg,
+            activeColor: scheme.primary,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Text(
+          _failed ? '--:--' : _formatDuration(duration ?? position),
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -1577,7 +1565,7 @@ class _AudioAttachmentState extends State<_AudioAttachment> {
       scheme.primary.withValues(alpha: 0.18),
       scheme.surface,
     );
-    final fg = scheme.onSurface;
+    final player = _player;
     return GestureDetector(
       onLongPressStart: (d) => _tileLongPress(
         context,
@@ -1599,83 +1587,38 @@ class _AudioAttachmentState extends State<_AudioAttachment> {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: StreamBuilder<PlayerState>(
-              stream: _player.playerStateStream,
-              builder: (context, stateSnap) {
-                final playing = stateSnap.data?.playing ?? false;
-                return StreamBuilder<Duration?>(
-                  stream: _player.durationStream,
-                  builder: (context, durationSnap) {
-                    final duration = durationSnap.data ?? _player.duration;
-                    return StreamBuilder<Duration>(
-                      stream: _player.positionStream,
-                      builder: (context, positionSnap) {
-                        final position = positionSnap.data ?? _player.position;
-                        final progress =
-                            duration == null || duration.inMilliseconds <= 0
-                            ? 0.0
-                            : (position.inMilliseconds /
-                                      duration.inMilliseconds)
-                                  .clamp(0.0, 1.0)
-                                  .toDouble();
-                        return Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Material(
-                              color: scheme.surface.withValues(alpha: 0.80),
-                              shape: const CircleBorder(),
-                              child: IconButton(
-                                tooltip: _failed
-                                    ? MicaLocalizations.of(
-                                        context,
-                                      ).t('chat.audioUnavailable')
-                                    : playing
-                                    ? MicaLocalizations.of(
-                                        context,
-                                      ).t('chat.pause')
-                                    : MicaLocalizations.of(
-                                        context,
-                                      ).t('chat.play'),
-                                onPressed: _failed ? null : _toggle,
-                                color: scheme.primary,
-                                icon: Icon(
-                                  _failed
-                                      ? Icons.error_outline
-                                      : playing
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _AudioWaveform(
-                                progress: progress,
-                                color: fg,
-                                activeColor: scheme.primary,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Text(
-                              _failed
-                                  ? '--:--'
-                                  : _formatDuration(duration ?? position),
-                              style: Theme.of(context).textTheme.titleSmall
-                                  ?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  },
-                );
-              },
-            ),
+            child: player == null
+                ? _buildControls(
+                    context,
+                    playing: false,
+                    duration: null,
+                    position: Duration.zero,
+                  )
+                : StreamBuilder<PlayerState>(
+                    stream: player.playerStateStream,
+                    builder: (context, stateSnap) {
+                      final playing = stateSnap.data?.playing ?? false;
+                      return StreamBuilder<Duration?>(
+                        stream: player.durationStream,
+                        builder: (context, durationSnap) {
+                          final duration = durationSnap.data ?? player.duration;
+                          return StreamBuilder<Duration>(
+                            stream: player.positionStream,
+                            builder: (context, positionSnap) {
+                              final position =
+                                  positionSnap.data ?? player.position;
+                              return _buildControls(
+                                context,
+                                playing: playing,
+                                duration: duration,
+                                position: position,
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
           ),
         ),
       ),

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:html/parser.dart' as html_parser;
@@ -30,6 +32,228 @@ String normalizePreviewUrl(String raw) {
   return 'https://$trimmed';
 }
 
+class UrlPreviewMetadata {
+  final String url;
+  final String? title;
+  final String? description;
+  final String? imageUrl;
+  final String? siteName;
+
+  const UrlPreviewMetadata({
+    required this.url,
+    this.title,
+    this.description,
+    this.imageUrl,
+    this.siteName,
+  });
+
+  String get host => Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? url;
+
+  bool get hasDisplayContent =>
+      (title ?? '').isNotEmpty ||
+      (description ?? '').isNotEmpty ||
+      (imageUrl ?? '').isNotEmpty ||
+      (siteName ?? '').isNotEmpty;
+}
+
+/// Bounded LRU service for URL preview metadata and resolved preview image
+/// dimensions, backed by a shared HTTP client with a capped response body.
+class UrlPreviewService {
+  UrlPreviewService._();
+
+  static const int maxEntries = 100;
+  static const int maxResponseBytes = 512 * 1024;
+  static const Duration _timeout = Duration(seconds: 6);
+
+  static final LinkedHashMap<String, UrlPreviewMetadata> _cache =
+      LinkedHashMap<String, UrlPreviewMetadata>();
+  static final Map<String, Future<UrlPreviewMetadata>> _inFlight = {};
+  static final LinkedHashMap<String, Future<Size?>> _imageSizeCache =
+      LinkedHashMap<String, Future<Size?>>();
+  static http.Client? _client;
+
+  static http.Client get _httpClient => _client ??= http.Client();
+
+  static UrlPreviewMetadata? _readLru(String url) {
+    final existing = _cache.remove(url);
+    if (existing != null) _cache[url] = existing;
+    return existing;
+  }
+
+  static void _writeLru(String url, UrlPreviewMetadata value) {
+    _cache.remove(url);
+    _cache[url] = value;
+    while (_cache.length > maxEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+  }
+
+  static Future<UrlPreviewMetadata> fetch(String rawUrl) {
+    final url = normalizePreviewUrl(rawUrl);
+    final cached = _readLru(url);
+    if (cached != null) return Future.value(cached);
+    return _inFlight[url] ??= _fetchUncached(url).whenComplete(() {
+      _inFlight.remove(url);
+    });
+  }
+
+  static Future<UrlPreviewMetadata> _fetchUncached(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) {
+      return UrlPreviewMetadata(url: url);
+    }
+    try {
+      final request = http.Request('GET', uri);
+      final streamed = await _httpClient.send(request).timeout(_timeout);
+      final contentType = streamed.headers['content-type'] ?? '';
+      if (contentType.startsWith('image/')) {
+        unawaited(streamed.stream.drain<void>().catchError((_) {}));
+        final metadata = UrlPreviewMetadata(url: url, imageUrl: url);
+        _writeLru(url, metadata);
+        return metadata;
+      }
+      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+        unawaited(streamed.stream.drain<void>().catchError((_) {}));
+        final metadata = UrlPreviewMetadata(url: url);
+        _writeLru(url, metadata);
+        return metadata;
+      }
+
+      final bytes = await _readCappedBytes(streamed.stream);
+      final body = utf8.decode(bytes, allowMalformed: true);
+      final document = html_parser.parse(body);
+      String? meta(String key) => document
+          .querySelector('meta[property="$key"]')
+          ?.attributes['content']
+          ?.trim();
+      String? namedMeta(String key) => document
+          .querySelector('meta[name="$key"]')
+          ?.attributes['content']
+          ?.trim();
+
+      final image = _resolveUrl(
+        url,
+        meta('og:image') ?? namedMeta('twitter:image'),
+      );
+      final metadata = UrlPreviewMetadata(
+        url: url,
+        title:
+            meta('og:title') ??
+            namedMeta('twitter:title') ??
+            document.querySelector('title')?.text.trim(),
+        description:
+            meta('og:description') ??
+            namedMeta('description') ??
+            namedMeta('twitter:description'),
+        siteName: meta('og:site_name'),
+        imageUrl: image,
+      );
+      _writeLru(url, metadata);
+      return metadata;
+    } catch (_) {
+      return UrlPreviewMetadata(url: url);
+    }
+  }
+
+  static Future<List<int>> _readCappedBytes(http.ByteStream stream) async {
+    final buffer = <int>[];
+    final completer = Completer<List<int>>();
+    late final StreamSubscription<List<int>> sub;
+    sub = stream.listen(
+      (chunk) {
+        final remaining = maxResponseBytes - buffer.length;
+        if (remaining <= 0) {
+          unawaited(sub.cancel());
+          if (!completer.isCompleted) completer.complete(buffer);
+          return;
+        }
+        if (chunk.length <= remaining) {
+          buffer.addAll(chunk);
+        } else {
+          buffer.addAll(chunk.sublist(0, remaining));
+          unawaited(sub.cancel());
+          if (!completer.isCompleted) completer.complete(buffer);
+        }
+      },
+      onDone: () {
+        if (!completer.isCompleted) completer.complete(buffer);
+      },
+      onError: (_) {
+        if (!completer.isCompleted) completer.complete(buffer);
+      },
+      cancelOnError: true,
+    );
+    return completer.future.timeout(
+      _timeout,
+      onTimeout: () {
+        unawaited(sub.cancel());
+        return buffer;
+      },
+    );
+  }
+
+  static Future<Size?> resolveImageSize(String url) {
+    final existing = _imageSizeCache.remove(url);
+    if (existing != null) {
+      _imageSizeCache[url] = existing;
+      return existing;
+    }
+    final future = _resolveImageSizeUncached(url);
+    _imageSizeCache[url] = future;
+    while (_imageSizeCache.length > maxEntries) {
+      _imageSizeCache.remove(_imageSizeCache.keys.first);
+    }
+    return future;
+  }
+
+  static Future<Size?> _resolveImageSizeUncached(String url) {
+    final completer = Completer<Size?>();
+    final image = NetworkImage(url);
+    late final ImageStreamListener listener;
+    final stream = image.resolve(const ImageConfiguration());
+    listener = ImageStreamListener(
+      (info, _) {
+        final image = info.image;
+        if (!completer.isCompleted) {
+          completer.complete(
+            Size(image.width.toDouble(), image.height.toDouble()),
+          );
+        }
+        stream.removeListener(listener);
+      },
+      onError: (_, _) {
+        if (!completer.isCompleted) completer.complete(null);
+        stream.removeListener(listener);
+      },
+    );
+    stream.addListener(listener);
+    return completer.future.timeout(
+      _timeout,
+      onTimeout: () {
+        stream.removeListener(listener);
+        return null;
+      },
+    );
+  }
+
+  static void clearCache() {
+    _cache.clear();
+    _inFlight.clear();
+    _imageSizeCache.clear();
+    _client?.close();
+    _client = null;
+  }
+
+  static String? _resolveUrl(String base, String? value) {
+    final raw = value?.trim() ?? '';
+    if (raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return null;
+    if (uri.hasScheme) return raw;
+    return Uri.parse(base).resolveUri(uri).toString();
+  }
+}
+
 class UrlPreviewCard extends StatefulWidget {
   final String url;
   final bool compact;
@@ -42,19 +266,19 @@ class UrlPreviewCard extends StatefulWidget {
 
 class _UrlPreviewCardState extends State<UrlPreviewCard>
     with AutomaticKeepAliveClientMixin {
-  late Future<_PreviewMetadata> _future;
+  late Future<UrlPreviewMetadata> _future;
 
   @override
   void initState() {
     super.initState();
-    _future = _PreviewMetadata.fetch(widget.url);
+    _future = UrlPreviewService.fetch(widget.url);
   }
 
   @override
   void didUpdateWidget(covariant UrlPreviewCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
-      _future = _PreviewMetadata.fetch(widget.url);
+      _future = UrlPreviewService.fetch(widget.url);
     }
   }
 
@@ -64,10 +288,10 @@ class _UrlPreviewCardState extends State<UrlPreviewCard>
     final uri = Uri.tryParse(widget.url);
     if (uri == null) return const SizedBox.shrink();
 
-    return FutureBuilder<_PreviewMetadata>(
+    return FutureBuilder<UrlPreviewMetadata>(
       future: _future,
       builder: (context, snap) {
-        final data = snap.data ?? _PreviewMetadata(url: widget.url);
+        final data = snap.data ?? UrlPreviewMetadata(url: widget.url);
         if (snap.connectionState == ConnectionState.done &&
             !data.hasDisplayContent) {
           return const SizedBox.shrink();
@@ -169,26 +393,19 @@ class _PreviewImage extends StatefulWidget {
 }
 
 class _PreviewImageState extends State<_PreviewImage> {
-  static final Map<String, Future<Size?>> _sizeCache = {};
   late Future<Size?> _sizeFuture;
 
   @override
   void initState() {
     super.initState();
-    _sizeFuture = _sizeCache.putIfAbsent(
-      widget.url,
-      () => _resolveImageSize(widget.url),
-    );
+    _sizeFuture = UrlPreviewService.resolveImageSize(widget.url);
   }
 
   @override
   void didUpdateWidget(covariant _PreviewImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
-      _sizeFuture = _sizeCache.putIfAbsent(
-        widget.url,
-        () => _resolveImageSize(widget.url),
-      );
+      _sizeFuture = UrlPreviewService.resolveImageSize(widget.url);
     }
   }
 
@@ -220,118 +437,5 @@ class _PreviewImageState extends State<_PreviewImage> {
         );
       },
     );
-  }
-
-  static Future<Size?> _resolveImageSize(String url) {
-    final completer = Completer<Size?>();
-    final image = NetworkImage(url);
-    late final ImageStreamListener listener;
-    final stream = image.resolve(const ImageConfiguration());
-    listener = ImageStreamListener(
-      (info, _) {
-        final image = info.image;
-        completer.complete(
-          Size(image.width.toDouble(), image.height.toDouble()),
-        );
-        stream.removeListener(listener);
-      },
-      onError: (_, _) {
-        completer.complete(null);
-        stream.removeListener(listener);
-      },
-    );
-    stream.addListener(listener);
-    return completer.future.timeout(
-      const Duration(seconds: 6),
-      onTimeout: () {
-        stream.removeListener(listener);
-        return null;
-      },
-    );
-  }
-}
-
-class _PreviewMetadata {
-  static final Map<String, _PreviewMetadata> _cache = {};
-
-  final String url;
-  final String? title;
-  final String? description;
-  final String? imageUrl;
-  final String? siteName;
-
-  _PreviewMetadata({
-    required this.url,
-    this.title,
-    this.description,
-    this.imageUrl,
-    this.siteName,
-  });
-
-  String get host => Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? url;
-
-  bool get hasDisplayContent =>
-      (title ?? '').isNotEmpty ||
-      (description ?? '').isNotEmpty ||
-      (imageUrl ?? '').isNotEmpty ||
-      (siteName ?? '').isNotEmpty;
-
-  static Future<_PreviewMetadata> fetch(String rawUrl) async {
-    final url = normalizePreviewUrl(rawUrl);
-    final cached = _cache[url];
-    if (cached != null) return cached;
-
-    final uri = Uri.parse(url);
-    final response = await http.get(uri).timeout(const Duration(seconds: 6));
-    final contentType = response.headers['content-type'] ?? '';
-    if (contentType.startsWith('image/')) {
-      final metadata = _PreviewMetadata(url: url, imageUrl: url);
-      _cache[url] = metadata;
-      return metadata;
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      final metadata = _PreviewMetadata(url: url);
-      _cache[url] = metadata;
-      return metadata;
-    }
-
-    final document = html_parser.parse(response.body);
-    String? meta(String key) => document
-        .querySelector('meta[property="$key"]')
-        ?.attributes['content']
-        ?.trim();
-    String? namedMeta(String key) => document
-        .querySelector('meta[name="$key"]')
-        ?.attributes['content']
-        ?.trim();
-
-    final image = _resolveUrl(
-      url,
-      meta('og:image') ?? namedMeta('twitter:image'),
-    );
-    final metadata = _PreviewMetadata(
-      url: url,
-      title:
-          meta('og:title') ??
-          namedMeta('twitter:title') ??
-          document.querySelector('title')?.text.trim(),
-      description:
-          meta('og:description') ??
-          namedMeta('description') ??
-          namedMeta('twitter:description'),
-      siteName: meta('og:site_name'),
-      imageUrl: image,
-    );
-    _cache[url] = metadata;
-    return metadata;
-  }
-
-  static String? _resolveUrl(String base, String? value) {
-    final raw = value?.trim() ?? '';
-    if (raw.isEmpty) return null;
-    final uri = Uri.tryParse(raw);
-    if (uri == null) return null;
-    if (uri.hasScheme) return raw;
-    return Uri.parse(base).resolveUri(uri).toString();
   }
 }

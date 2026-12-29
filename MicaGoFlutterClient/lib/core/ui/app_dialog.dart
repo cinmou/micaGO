@@ -5,6 +5,99 @@ import '../platform/linux_desktop.dart';
 import 'glass_theme_widgets.dart';
 import 'miuix_theme_widgets.dart';
 
+/// Adaptive 3-theme dialog chrome (MIUIX squircle / Liquid Glass surface / MD3
+/// Dialog) shared by custom dialogs such as the update installer.
+class AppDialogShell extends StatelessWidget {
+  final Widget child;
+  final bool? miuix;
+  final bool? glass;
+
+  const AppDialogShell({
+    super.key,
+    required this.child,
+    this.miuix,
+    this.glass,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final useMiuix =
+        miuix ?? (!isLinuxDesktop && maybeIsMiuixTheme(context, listen: true));
+    final useGlass =
+        glass ??
+        (!isLinuxDesktop &&
+            !useMiuix &&
+            maybeIsGlassTheme(context, listen: true));
+    if (useMiuix) {
+      final miuixColors = MiuixTheme.of(context).colors;
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: EdgeInsets.symmetric(
+          horizontal: MiuixDialogDefaults.outsideMargin.width,
+          vertical: MiuixDialogDefaults.outsideMargin.height,
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: MiuixDialogDefaults.maxWidth,
+          ),
+          child: Material(
+            color: miuixColors.background,
+            shape: const MiuixSquircleBorder(
+              cornerRadius: MiuixDialogDefaults.cornerRadius,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: MiuixDialogDefaults.insideMargin.width,
+                vertical: MiuixDialogDefaults.insideMargin.height,
+              ),
+              child: child,
+            ),
+          ),
+        ),
+      );
+    }
+    if (useGlass) {
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: MicaGlassSurface(
+            borderRadius: 28,
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+            child: Material(type: MaterialType.transparency, child: child),
+          ),
+        ),
+      );
+    }
+    final theme = Theme.of(context);
+    final dialogTheme = theme.dialogTheme;
+    final shape =
+        dialogTheme.shape ??
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(isLinuxDesktop ? 12 : 28),
+        );
+    return Dialog(
+      backgroundColor:
+          dialogTheme.backgroundColor ?? theme.colorScheme.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 18),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 /// Shared Material dialog surface for confirmation, notices and input.
 class AppDialog extends StatelessWidget {
   const AppDialog({

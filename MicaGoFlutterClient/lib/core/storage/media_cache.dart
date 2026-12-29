@@ -21,6 +21,10 @@ class MediaCache {
   final Duration maxDiskAge;
   final LruByteCache _memoryCache;
   Future<void> _diskSerial = Future.value();
+  int _approxDiskBytes = 0;
+  int _writesSincePrune = 0;
+  static const int _pruneWriteInterval = 64;
+  static const Duration _touchThreshold = Duration(hours: 24);
 
   bool accessAllowed = true;
   Directory? _dir;
@@ -179,26 +183,37 @@ class MediaCache {
     return future;
   }
 
+  Future<Uint8List?> _readDiskUnlocked(String key) async {
+    final file = _fileFor(key);
+    if (file == null) return null;
+    try {
+      final stat = await file.stat();
+      if (stat.type != FileSystemEntityType.file || stat.size == 0) {
+        return null;
+      }
+      final now = DateTime.now();
+      final age = now.difference(stat.modified);
+      if (age > maxDiskAge) {
+        unawaited(file.delete().catchError((_) => file));
+        return null;
+      }
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) return null;
+      if (age > _touchThreshold) {
+        unawaited(file.setLastModified(now).catchError((_) => file));
+      }
+      return bytes;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   Future<Uint8List> _loadInner(
     String key,
     Future<Uint8List> Function() fetch, {
     required bool urgent,
   }) async {
-    final cached = _dir == null
-        ? null
-        : await _disk(() async {
-            final file = _fileFor(key);
-            if (file == null || !await file.exists()) return null;
-            final stat = await file.stat();
-            if (DateTime.now().difference(stat.modified) > maxDiskAge) {
-              await file.delete();
-              return null;
-            }
-            final bytes = await file.readAsBytes();
-            if (bytes.isEmpty) return null;
-            await file.setLastModified(DateTime.now());
-            return bytes;
-          }, null);
+    final cached = _dir == null ? null : await _readDiskUnlocked(key);
     if (cached != null) {
       if (!accessAllowed) {
         throw const ApiException(
@@ -311,7 +326,12 @@ class MediaCache {
     final tmp = File('${file.path}.part');
     await tmp.writeAsBytes(bytes, flush: true);
     await tmp.rename(file.path);
-    await _pruneDisk();
+    _approxDiskBytes += bytes.length;
+    _writesSincePrune++;
+    if (_approxDiskBytes > maxDiskBytes ||
+        _writesSincePrune >= _pruneWriteInterval) {
+      await _pruneDisk();
+    }
   }, null);
 
   /// Waits for queued disk writes, then removes expired and least-used entries.
@@ -325,6 +345,8 @@ class MediaCache {
     _localOriginals.clear();
     _aspectRatios.clear();
     return _disk(() async {
+      _approxDiskBytes = 0;
+      _writesSincePrune = 0;
       final dir = _dir;
       if (dir == null || !await dir.exists()) return;
       await for (final entry in dir.list(followLinks: false)) {
@@ -364,6 +386,8 @@ class MediaCache {
       await entry.file.delete();
       total -= entry.stat.size;
     }
+    _approxDiskBytes = total;
+    _writesSincePrune = 0;
   }
 }
 

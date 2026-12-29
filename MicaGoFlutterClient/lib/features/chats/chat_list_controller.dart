@@ -151,8 +151,6 @@ class ChatListController extends ChangeNotifier {
       final result = await api.getAllChats(debug: includeDebug);
       if (_disposed || generation != _loadGeneration) return;
       await app.cache.upsertChats(result);
-      // C54: apply any restored pin/hide flags to chats as they sync in.
-      await app.cache.applyPendingChatFlags();
       if (_disposed || generation != _loadGeneration) return;
       // Display from the cache, restricted to the chats the server still returns.
       // The cache derives the unread dot (watermark) and pin order, so a full

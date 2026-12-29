@@ -4,9 +4,6 @@ import 'package:provider/provider.dart';
 
 import '../theme_controller.dart';
 
-bool isMiuixTheme(BuildContext context) =>
-    context.watch<ThemeController>().useMiuix;
-
 /// Safe Miuix-theme check for overlays/dialogs that may render in widget tests
 /// without a [ThemeController] ancestor.
 bool maybeIsMiuixTheme(BuildContext context, {bool listen = false}) {

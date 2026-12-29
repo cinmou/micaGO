@@ -1,7 +1,46 @@
 import 'dart:convert';
 import 'dart:math';
+
 import '../storage/local_cache_store.dart';
 import 'api_client.dart';
+
+class _ReadMark {
+  const _ReadMark({required this.markedUnread, required this.unreadRevision});
+
+  final bool markedUnread;
+  final int unreadRevision;
+
+  factory _ReadMark.fromMap(Map<Object?, Object?> map) => _ReadMark(
+    markedUnread: map['markedUnread'] == true,
+    unreadRevision: (map['unreadRevision'] as num?)?.toInt() ?? 0,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'markedUnread': markedUnread,
+    'unreadRevision': unreadRevision,
+  };
+}
+
+class _PendingReadMark {
+  const _PendingReadMark({
+    required this.markedUnread,
+    required this.baseUnreadRevision,
+  });
+
+  final bool markedUnread;
+  final int baseUnreadRevision;
+
+  factory _PendingReadMark.fromMap(Map<Object?, Object?> map) =>
+      _PendingReadMark(
+        markedUnread: map['markedUnread'] == true,
+        baseUnreadRevision: (map['baseUnreadRevision'] as num?)?.toInt() ?? 0,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'markedUnread': markedUnread,
+    'baseUnreadRevision': baseUnreadRevision,
+  };
+}
 
 /// Read positions form a monotonic MAX register per route; retries commute.
 class ReadStateSync {
@@ -19,13 +58,12 @@ class ReadStateSync {
   String? _savedState;
   Map<String, int>? _publishedPositions;
   final Map<String, int> _rows = {};
-  final Map<String, Map<String, dynamic>> _marks = {};
-  final Map<String, Map<String, dynamic>> _pendingMarks = {};
+  final Map<String, _ReadMark> _marks = {};
+  final Map<String, _PendingReadMark> _pendingMarks = {};
   Map<String, bool> get unreadMarks => {
-    for (final entry in _marks.entries)
-      entry.key: entry.value['markedUnread'] == true,
+    for (final entry in _marks.entries) entry.key: entry.value.markedUnread,
     for (final entry in _pendingMarks.entries)
-      entry.key: entry.value['markedUnread'] == true,
+      entry.key: entry.value.markedUnread,
   };
   Map<String, bool>? _publishedMarks;
   final Map<String, int> _pending = {};
@@ -41,7 +79,10 @@ class ReadStateSync {
   Future<void> _load() async {
     if (_loaded) return;
     final raw = await cache.readMetadata('read_state.v1');
-    if (raw != null) _decode(jsonDecode(raw) as Map<String, dynamic>);
+    if (raw != null) {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) _decode(decoded);
+    }
     _loaded = true;
   }
 
@@ -51,34 +92,59 @@ class ReadStateSync {
     _pending.clear();
     _marks.clear();
     _pendingMarks.clear();
-    for (final entry in ((state['marks'] as Map?) ?? {}).entries) {
-      _marks[entry.key as String] = Map<String, dynamic>.from(
-        entry.value as Map,
-      );
+    final rawMarks = state['marks'];
+    if (rawMarks is Map) {
+      for (final entry in rawMarks.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is String && value is Map) {
+          _marks[key] = _ReadMark.fromMap(value);
+        }
+      }
     }
-    for (final entry in ((state['pendingMarks'] as Map?) ?? {}).entries) {
-      _pendingMarks[entry.key as String] = Map<String, dynamic>.from(
-        entry.value as Map,
-      );
+    final rawPendingMarks = state['pendingMarks'];
+    if (rawPendingMarks is Map) {
+      for (final entry in rawPendingMarks.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is String && value is Map) {
+          _pendingMarks[key] = _PendingReadMark.fromMap(value);
+        }
+      }
     }
-    _rows.addAll(
-      (state['rows'] as Map).map(
-        (k, v) => MapEntry(k as String, (v as num).toInt()),
-      ),
-    );
-    _pending.addAll(
-      (state['pending'] as Map).map(
-        (k, v) => MapEntry(k as String, (v as num).toInt()),
-      ),
-    );
+    final rawRows = state['rows'];
+    if (rawRows is Map) {
+      for (final entry in rawRows.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is String && value is num) {
+          _rows[key] = value.toInt();
+        }
+      }
+    }
+    final rawPending = state['pending'];
+    if (rawPending is Map) {
+      for (final entry in rawPending.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is String && value is num) {
+          _pending[key] = value.toInt();
+        }
+      }
+    }
   }
 
   String _encode() => jsonEncode({
     'serverId': _serverId,
     'rows': _rows,
     'pending': _pending,
-    'marks': _marks,
-    'pendingMarks': _pendingMarks,
+    'marks': {
+      for (final entry in _marks.entries) entry.key: entry.value.toJson(),
+    },
+    'pendingMarks': {
+      for (final entry in _pendingMarks.entries)
+        entry.key: entry.value.toJson(),
+    },
   });
   Future<void> _publish() async {
     final encoded = _encode();
@@ -123,10 +189,10 @@ class ReadStateSync {
       for (final entry in positions.entries) {
         if (unreadMarks[entry.key] == true ||
             _pendingMarks.containsKey(entry.key)) {
-          _pendingMarks[entry.key] = {
-            'markedUnread': false,
-            'baseUnreadRevision': _marks[entry.key]?['unreadRevision'] ?? 0,
-          };
+          _pendingMarks[entry.key] = _PendingReadMark(
+            markedUnread: false,
+            baseUnreadRevision: _marks[entry.key]?.unreadRevision ?? 0,
+          );
         }
         if (entry.value >
             max(_rows[entry.key] ?? 0, _pending[entry.key] ?? 0)) {
@@ -149,31 +215,35 @@ class ReadStateSync {
       return;
     }
     for (final route in routes.toSet()) {
-      _pendingMarks[route] = {
-        'markedUnread': true,
-        'baseUnreadRevision': _marks[route]?['unreadRevision'] ?? 0,
-      };
+      _pendingMarks[route] = _PendingReadMark(
+        markedUnread: true,
+        baseUnreadRevision: _marks[route]?.unreadRevision ?? 0,
+      );
     }
     await _publish();
     await _sync();
   });
 
   void _apply(Map<String, dynamic> snapshot) {
-    for (final raw in snapshot['data'] as List) {
-      final row = raw as Map<String, dynamic>;
-      final route = row['chatGuid'] as String;
-      if (row.containsKey('markedUnread') &&
-          (row['unreadRevision'] as num? ?? 0) >=
-              (_marks[route]?['unreadRevision'] as num? ?? 0)) {
-        _marks[route] = {
-          'markedUnread': row['markedUnread'],
-          'unreadRevision': row['unreadRevision'] ?? 0,
-        };
+    final rawData = snapshot['data'];
+    if (rawData is! List) return;
+    for (final row in rawData.whereType<Map<String, dynamic>>()) {
+      final route = row['chatGuid'];
+      if (route is! String || route.isEmpty) continue;
+      if (row.containsKey('markedUnread')) {
+        final nextRevision = (row['unreadRevision'] as num?)?.toInt() ?? 0;
+        final currentRevision = _marks[route]?.unreadRevision ?? 0;
+        if (nextRevision >= currentRevision) {
+          _marks[route] = _ReadMark(
+            markedUnread: row['markedUnread'] == true,
+            unreadRevision: nextRevision,
+          );
+        }
       }
-      _rows[route] = max(
-        _rows[route] ?? 0,
-        (row['readThrough'] as num).toInt(),
-      );
+      final readThrough = (row['readThrough'] as num?)?.toInt();
+      if (readThrough != null) {
+        _rows[route] = max(_rows[route] ?? 0, readThrough);
+      }
     }
   }
 
@@ -183,7 +253,8 @@ class ReadStateSync {
     try {
       final snapshot = await client.getReadState();
       if (!identical(client, api())) return;
-      final server = snapshot['serverId'] as String;
+      final server = snapshot['serverId'];
+      if (server is! String || server.isEmpty) return;
       if (_serverId != null && _serverId != server) {
         await cache.applyUnreadMarks({
           for (final route in unreadMarks.keys) route: false,
@@ -197,7 +268,8 @@ class ReadStateSync {
           'read_state.archived.$server',
         );
         if (archived != null) {
-          _decode(jsonDecode(archived) as Map<String, dynamic>);
+          final decoded = jsonDecode(archived);
+          if (decoded is Map<String, dynamic>) _decode(decoded);
         }
       }
       _serverId = server;
@@ -215,8 +287,7 @@ class ReadStateSync {
         };
         final markBatch = {
           for (final route in routes)
-            if (_pendingMarks.containsKey(route))
-              route: Map<String, dynamic>.of(_pendingMarks[route]!),
+            if (_pendingMarks.containsKey(route)) route: _pendingMarks[route]!,
         };
         final reply = await client.patchReadState({
           'serverId': server,
@@ -225,7 +296,7 @@ class ReadStateSync {
               {
                 'chatGuid': entry.key,
                 'readThrough': entry.value,
-                ...?markBatch[entry.key],
+                ...?markBatch[entry.key]?.toJson(),
               },
           ],
         });
@@ -239,9 +310,8 @@ class ReadStateSync {
         for (final entry in markBatch.entries) {
           final current = _marks[entry.key];
           if (current != null &&
-              ((current['unreadRevision'] as int) >
-                      (entry.value['baseUnreadRevision'] as int) ||
-                  current['markedUnread'] == entry.value['markedUnread'])) {
+              (current.unreadRevision > entry.value.baseUnreadRevision ||
+                  current.markedUnread == entry.value.markedUnread)) {
             _pendingMarks.remove(entry.key);
           } else {
             // An older backend cannot acknowledge manual marks. Retain them

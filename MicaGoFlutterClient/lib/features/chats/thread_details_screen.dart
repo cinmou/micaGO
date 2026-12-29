@@ -16,7 +16,6 @@ import '../../core/l10n/app_localizations.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/favicon_service.dart';
 import '../../core/platform/linux_desktop.dart';
-import '../../core/storage/media_cache.dart';
 import '../../core/theme_controller.dart';
 import '../../core/ui/glass_theme_widgets.dart';
 import '../../core/ui/miuix_theme_widgets.dart';
@@ -25,6 +24,7 @@ import '../contacts/contacts_service.dart';
 import 'attachment_views.dart';
 import 'avatar.dart';
 import 'avatar_crop_screen.dart';
+import 'cached_attachment_image.dart';
 import 'chat_service.dart';
 import 'image_input_helpers.dart';
 import 'media_viewer.dart';
@@ -33,65 +33,6 @@ import 'models/chat_summary.dart';
 import 'models/merged_chat.dart';
 import 'models/message_model.dart';
 import 'url_preview.dart';
-
-/// Bounded concurrency queue for media-grid thumbnails so fast scrolling never
-/// floods the server or UI thread with dozens of simultaneous decodes.
-class _MediaGridLoadQueue {
-  static const int _maxConcurrent = 4;
-  static int _active = 0;
-  static final Queue<_QueuedThumbTask> _queue = Queue<_QueuedThumbTask>();
-
-  static _QueuedThumbTask enqueue(Future<Uint8List?> Function() run) {
-    final task = _QueuedThumbTask(run);
-    // Prioritize most recently mounted (currently visible) tiles first.
-    _queue.addFirst(task);
-    _pump();
-    return task;
-  }
-
-  static void _pump() {
-    while (_active < _maxConcurrent && _queue.isNotEmpty) {
-      final next = _queue.removeFirst();
-      if (next.cancelled) continue;
-      _active++;
-      next._execute().whenComplete(() {
-        _active--;
-        _pump();
-      });
-    }
-  }
-}
-
-class _QueuedThumbTask {
-  final Future<Uint8List?> Function() _run;
-  final Completer<Uint8List?> _completer = Completer<Uint8List?>();
-  bool cancelled = false;
-
-  _QueuedThumbTask(this._run);
-
-  Future<Uint8List?> get future => _completer.future;
-
-  void cancel() {
-    cancelled = true;
-    if (!_completer.isCompleted) {
-      _completer.complete(null);
-    }
-  }
-
-  Future<void> _execute() async {
-    if (cancelled) return;
-    try {
-      final result = await _run();
-      if (!_completer.isCompleted) {
-        _completer.complete(cancelled ? null : result);
-      }
-    } catch (_) {
-      if (!_completer.isCompleted) {
-        _completer.complete(null);
-      }
-    }
-  }
-}
 
 enum _DetailsTab { members, media, files, links }
 
@@ -643,10 +584,7 @@ class _ThreadDetailsScreenState extends State<ThreadDetailsScreen> {
   ImageProvider? _backdropImageProvider(String? customAvatarPath) {
     final custom = customAvatarPath?.trim() ?? '';
     if (custom.isNotEmpty) {
-      final file = File(custom);
-      if (file.existsSync()) {
-        return ResizeImage(FileImage(file), width: 96);
-      }
+      return ResizeImage(FileImage(File(custom)), width: 96);
     }
     final bytes = _contactBackdropPhoto;
     if (bytes != null && bytes.isNotEmpty) {
@@ -692,7 +630,7 @@ class _ThreadDetailsScreenState extends State<ThreadDetailsScreen> {
     }
 
     final pageBg = glass
-        ? liquidGlassPageColor(context)
+        ? liquidGlassHeaderColor(context)
         : miuix
         ? MiuixTheme.of(context).colors.surface
         : scheme.surface;
@@ -1407,6 +1345,7 @@ class _DetailsHeroHeader extends StatelessWidget {
                         image: backdropImage!,
                         fit: BoxFit.cover,
                         filterQuality: FilterQuality.low,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
                       ),
                     ),
                   ),
@@ -1733,7 +1672,7 @@ class _DetailsItemSurface extends StatelessWidget {
 /// - Bounded max-4 concurrent thumbnail fetch queue with offscreen cancellation.
 /// - Static placeholder while loading (no 20 animating CircularProgressIndicators).
 /// - Decodes at `cacheWidth: 320` with `FilterQuality.low`.
-class _FastMediaTile extends StatefulWidget {
+class _FastMediaTile extends StatelessWidget {
   final ApiClient api;
   final AttachmentModel attachment;
   final List<AttachmentModel> images;
@@ -1748,73 +1687,9 @@ class _FastMediaTile extends StatefulWidget {
   });
 
   @override
-  State<_FastMediaTile> createState() => _FastMediaTileState();
-}
-
-class _FastMediaTileState extends State<_FastMediaTile> {
-  Uint8List? _bytes;
-  bool _failed = false;
-  _QueuedThumbTask? _task;
-
-  @override
-  void initState() {
-    super.initState();
-    _kickLoad();
-  }
-
-  @override
-  void didUpdateWidget(covariant _FastMediaTile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.attachment.guid != widget.attachment.guid) {
-      _task?.cancel();
-      _bytes = null;
-      _failed = false;
-      _kickLoad();
-    }
-  }
-
-  @override
-  void dispose() {
-    _task?.cancel();
-    super.dispose();
-  }
-
-  void _kickLoad() {
-    final att = widget.attachment;
-    if (!att.canRenderInlineImage && !att.isVideo) {
-      _failed = true;
-      return;
-    }
-    final hit = MediaCache.instance.memoryHit(MediaCache.previewMediaKey(att));
-    if (hit != null && hit.isNotEmpty) {
-      _bytes = hit;
-      return;
-    }
-    final task = _MediaGridLoadQueue.enqueue(() async {
-      try {
-        return await MediaCache.instance.attachmentPreview(widget.api, att);
-      } catch (_) {
-        return null;
-      }
-    });
-    _task = task;
-    task.future.then((data) {
-      if (!mounted || task.cancelled) return;
-      setState(() {
-        if (data != null && data.isNotEmpty) {
-          _bytes = data;
-          _failed = false;
-        } else {
-          _failed = true;
-        }
-      });
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final att = widget.attachment;
+    final att = attachment;
     return Material(
       color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
       borderRadius: BorderRadius.circular(10),
@@ -1824,14 +1699,14 @@ class _FastMediaTileState extends State<_FastMediaTile> {
           if (att.canRenderInlineImage) {
             MediaGalleryViewer.open(
               context,
-              api: widget.api,
-              images: widget.images,
-              initialIndex: widget.imageIndex,
+              api: api,
+              images: images,
+              initialIndex: imageIndex,
             );
           } else if (att.isVideo) {
             FullscreenVideo.open(
               context,
-              api: widget.api,
+              api: api,
               attachment: att,
             );
           }
@@ -1839,59 +1714,62 @@ class _FastMediaTileState extends State<_FastMediaTile> {
         onSecondaryTap: isLinuxDesktop
             ? () => showAttachmentActions(
                 context,
-                api: widget.api,
+                api: api,
                 attachment: att,
               )
             : null,
         onLongPress: () => showAttachmentActions(
           context,
-          api: widget.api,
+          api: api,
           attachment: att,
         ),
-        child: _bytes != null
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.memory(
-                    _bytes!,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    cacheWidth: 320,
-                    filterQuality: FilterQuality.low,
-                  ),
-                  if (att.isVideo)
-                    Positioned(
-                      left: 6,
-                      bottom: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.62),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Icon(
-                          Icons.play_arrow_rounded,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                      ),
+        child: CachedAttachmentImage(
+          api: api,
+          attachment: att,
+          skipLoad: !att.canRenderInlineImage && !att.isVideo,
+          placeholderBuilder: (_) => const SizedBox.expand(),
+          errorBuilder: (_) => Center(
+            child: Icon(
+              att.isVideo
+                  ? Icons.videocam_outlined
+                  : Icons.broken_image_outlined,
+              size: 22,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
+          ),
+          builder: (_, bytes) => Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.memory(
+                bytes,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                cacheWidth: 320,
+                filterQuality: FilterQuality.low,
+              ),
+              if (att.isVideo)
+                Positioned(
+                  left: 6,
+                  bottom: 6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
                     ),
-                ],
-              )
-            : _failed
-            ? Center(
-                child: Icon(
-                  att.isVideo
-                      ? Icons.videocam_outlined
-                      : Icons.broken_image_outlined,
-                  size: 22,
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Icon(
+                      Icons.play_arrow_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                  ),
                 ),
-              )
-            : const SizedBox.expand(),
+            ],
+          ),
+        ),
       ),
     );
   }

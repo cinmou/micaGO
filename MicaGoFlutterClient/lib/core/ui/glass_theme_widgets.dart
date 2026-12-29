@@ -11,14 +11,20 @@ import 'miuix_theme_widgets.dart';
 
 const double _kMicaGlassToolbarHeight = 52.0;
 
-bool isGlassTheme(BuildContext context) =>
-    context.watch<ThemeController>().useLiquidGlass;
-
 /// Safe glass-theme check for overlays/dialogs that may render in widget tests
 /// without a [ThemeController] ancestor.
 bool maybeIsGlassTheme(BuildContext context, {bool listen = false}) {
   try {
     return Provider.of<ThemeController>(context, listen: listen).useLiquidGlass;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Safe ink-wash (black & white) check backed by [ThemeController.useBlackWhite].
+bool maybeIsInkWashTheme(BuildContext context, {bool listen = false}) {
+  try {
+    return Provider.of<ThemeController>(context, listen: listen).useBlackWhite;
   } catch (_) {
     return false;
   }
@@ -275,11 +281,6 @@ Color liquidGlassHeaderColor(BuildContext context) {
   return dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
 }
 
-Color liquidGlassPageColor(BuildContext context) {
-  final dark = Theme.of(context).brightness == Brightness.dark;
-  return dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
-}
-
 /// Pure Apple Messages chat thread canvas (`#FFFFFF` light / `#000000` dark).
 Color liquidGlassChatCanvasColor(BuildContext context) {
   final dark = Theme.of(context).brightness == Brightness.dark;
@@ -287,7 +288,7 @@ Color liquidGlassChatCanvasColor(BuildContext context) {
 }
 
 BoxDecoration liquidGlassPageDecoration(BuildContext context) =>
-    BoxDecoration(color: liquidGlassPageColor(context));
+    BoxDecoration(color: liquidGlassHeaderColor(context));
 
 Color liquidGlassSurfaceColor(BuildContext context, {double? alpha}) {
   final dark = Theme.of(context).brightness == Brightness.dark;
@@ -378,7 +379,7 @@ class MicaGlassScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = backgroundColor ?? liquidGlassPageColor(context);
+    final bg = backgroundColor ?? liquidGlassHeaderColor(context);
     final barHeight = appBar?.preferredSize.height ?? 0.0;
     final statusTop = MediaQuery.paddingOf(context).top;
     final topInset = statusTop + barHeight;

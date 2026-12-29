@@ -22,7 +22,6 @@ import 'release_notes_markdown.dart';
 import 'top_banner.dart';
 
 bool _updateDialogOpen = false;
-_UpdateDialogState? _activeUpdateDialog;
 
 typedef UpdatePackageDownloader =
     Future<File> Function(
@@ -113,8 +112,8 @@ class _UpdateDialog extends StatefulWidget {
 class _UpdateDialogState extends State<_UpdateDialog>
     with WidgetsBindingObserver {
   _UpdatePhase _phase = _UpdatePhase.idle;
-  int _receivedBytes = 0;
-  int? _totalBytes;
+  final ValueNotifier<({int received, int? total})> _downloadProgress =
+      ValueNotifier<({int received, int? total})>((received: 0, total: null));
   bool _cancelled = false;
   bool _cachedReady = false;
   String? _errorMessage;
@@ -131,7 +130,6 @@ class _UpdateDialogState extends State<_UpdateDialog>
   @override
   void initState() {
     super.initState();
-    _activeUpdateDialog = this;
     WidgetsBinding.instance.addObserver(this);
     if (_canInAppInstall) {
       unawaited(_probeCachedPackage());
@@ -140,12 +138,10 @@ class _UpdateDialogState extends State<_UpdateDialog>
 
   @override
   void dispose() {
-    if (identical(_activeUpdateDialog, this)) {
-      _activeUpdateDialog = null;
-      _updateDialogOpen = false;
-    }
+    _updateDialogOpen = false;
     WidgetsBinding.instance.removeObserver(this);
     _abortDownload();
+    _downloadProgress.dispose();
     super.dispose();
   }
 
@@ -278,11 +274,13 @@ class _UpdateDialogState extends State<_UpdateDialog>
       return;
     }
 
+    _downloadProgress.value = (
+      received: 0,
+      total: widget.result.assetSizeBytes,
+    );
     setState(() {
       _cancelled = false;
       _errorMessage = null;
-      _receivedBytes = 0;
-      _totalBytes = widget.result.assetSizeBytes;
       _phase = _UpdatePhase.downloading;
     });
 
@@ -304,13 +302,13 @@ class _UpdateDialogState extends State<_UpdateDialog>
         isCancelled: () => _cancelled || !mounted,
         onProgress: (received, total) {
           if (!mounted) return;
-          setState(() {
-            _receivedBytes = received;
-            _totalBytes = total;
-            if (total != null && total > 0 && received >= total) {
-              _phase = _UpdatePhase.verifying;
-            }
-          });
+          _downloadProgress.value = (received: received, total: total);
+          if (total != null &&
+              total > 0 &&
+              received >= total &&
+              _phase != _UpdatePhase.verifying) {
+            setState(() => _phase = _UpdatePhase.verifying);
+          }
         },
       );
       if (!mounted) return;
@@ -394,13 +392,16 @@ class _UpdateDialogState extends State<_UpdateDialog>
     return strings.t('settings.updateOpenRelease');
   }
 
-  String _progressLabel(MicaLocalizations strings) {
+  String _progressLabel(
+    MicaLocalizations strings,
+    int receivedBytes,
+    int? totalBytes,
+  ) {
     if (_phase == _UpdatePhase.verifying) {
       return strings.t('settings.updateVerifying');
     }
-    final total = _totalBytes;
-    if (total != null && total > 0) {
-      final percent = ((_receivedBytes / total) * 100).clamp(0, 100).round();
+    if (totalBytes != null && totalBytes > 0) {
+      final percent = ((receivedBytes / totalBytes) * 100).clamp(0, 100).round();
       return strings
           .t('settings.updateDownloading')
           .replaceAll('{percent}', '$percent');
@@ -408,10 +409,10 @@ class _UpdateDialogState extends State<_UpdateDialog>
     return strings.t('settings.updateDownloadingUnknown');
   }
 
-  String? _progressBytesLabel() {
+  String? _progressBytesLabel(int receivedBytes, int? totalBytes) {
     if (_phase != _UpdatePhase.downloading) return null;
-    final receivedText = formatUpdateSize(_receivedBytes);
-    final totalText = formatUpdateSize(_totalBytes);
+    final receivedText = formatUpdateSize(receivedBytes);
+    final totalText = formatUpdateSize(totalBytes);
     if (receivedText != null && totalText != null) {
       return '$receivedText / $totalText';
     }
@@ -492,13 +493,6 @@ class _UpdateDialogState extends State<_UpdateDialog>
     final sizeText = formatUpdateSize(widget.result.assetSizeBytes);
     final assetMeta = [?widget.result.assetName, ?sizeText].join(' · ');
     final notes = widget.result.releaseNotes;
-    final progressValue =
-        _phase == _UpdatePhase.downloading &&
-            _totalBytes != null &&
-            _totalBytes! > 0
-        ? (_receivedBytes / _totalBytes!).clamp(0.0, 1.0)
-        : null;
-    final progressBytes = _progressBytesLabel();
 
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -645,8 +639,6 @@ class _UpdateDialogState extends State<_UpdateDialog>
       errorColor: errorColor,
       mutedColor: mutedColor,
       progressTrackColor: progressTrackColor,
-      progressValue: progressValue,
-      progressBytes: progressBytes,
     );
 
     final actionsSection = _buildActionsSection(
@@ -674,73 +666,6 @@ class _UpdateDialogState extends State<_UpdateDialog>
       ],
     );
 
-    final Widget dialogShell;
-    if (miuix && miuixColors != null) {
-      dialogShell = Dialog(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        insetPadding: EdgeInsets.symmetric(
-          horizontal: MiuixDialogDefaults.outsideMargin.width,
-          vertical: MiuixDialogDefaults.outsideMargin.height,
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: MiuixDialogDefaults.maxWidth,
-          ),
-          child: Material(
-            color: miuixColors.background,
-            shape: const MiuixSquircleBorder(
-              cornerRadius: MiuixDialogDefaults.cornerRadius,
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: MiuixDialogDefaults.insideMargin.width,
-                vertical: MiuixDialogDefaults.insideMargin.height,
-              ),
-              child: body,
-            ),
-          ),
-        ),
-      );
-    } else if (glass) {
-      dialogShell = Dialog(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: MicaGlassSurface(
-            borderRadius: 28,
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-            child: Material(type: MaterialType.transparency, child: body),
-          ),
-        ),
-      );
-    } else {
-      final dialogTheme = theme.dialogTheme;
-      final shape =
-          dialogTheme.shape ??
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(isLinuxDesktop ? 12 : 28),
-          );
-      dialogShell = Dialog(
-        backgroundColor:
-            dialogTheme.backgroundColor ?? scheme.surfaceContainerHigh,
-        surfaceTintColor: Colors.transparent,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 22, 24, 18),
-            child: body,
-          ),
-        ),
-      );
-    }
-
     return PopScope(
       canPop: true,
       onPopInvokedWithResult: (didPop, _) {
@@ -748,7 +673,7 @@ class _UpdateDialogState extends State<_UpdateDialog>
           _abortDownload();
         }
       },
-      child: dialogShell,
+      child: AppDialogShell(miuix: miuix, glass: glass, child: body),
     );
   }
 
@@ -759,47 +684,64 @@ class _UpdateDialogState extends State<_UpdateDialog>
     required Color errorColor,
     required Color mutedColor,
     required Color progressTrackColor,
-    required double? progressValue,
-    required String? progressBytes,
   }) {
     if (_busy) {
       return KeyedSubtree(
         key: const ValueKey('update-dialog-progress-section'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
+        child: ValueListenableBuilder<({int received, int? total})>(
+          valueListenable: _downloadProgress,
+          builder: (context, progress, _) {
+            final progressValue =
+                _phase == _UpdatePhase.downloading &&
+                    progress.total != null &&
+                    progress.total! > 0
+                ? (progress.received / progress.total!).clamp(0.0, 1.0)
+                : null;
+            final progressBytes = _progressBytesLabel(
+              progress.received,
+              progress.total,
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Text(
-                    _progressLabel(strings),
-                    style: textTheme.bodySmall?.copyWith(
-                      color: accentColor,
-                      fontWeight: FontWeight.w600,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _progressLabel(
+                          strings,
+                          progress.received,
+                          progress.total,
+                        ),
+                        style: textTheme.bodySmall?.copyWith(
+                          color: accentColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
+                    if (progressBytes != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        progressBytes,
+                        style: textTheme.labelSmall?.copyWith(color: mutedColor),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: progressValue,
+                    minHeight: 6,
+                    color: accentColor,
+                    backgroundColor: progressTrackColor,
                   ),
                 ),
-                if (progressBytes != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    progressBytes,
-                    style: textTheme.labelSmall?.copyWith(color: mutedColor),
-                  ),
-                ],
               ],
-            ),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: progressValue,
-                minHeight: 6,
-                color: accentColor,
-                backgroundColor: progressTrackColor,
-              ),
-            ),
-          ],
+            );
+          },
         ),
       );
     }

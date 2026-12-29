@@ -12,6 +12,21 @@ class MicaGoTheme {
   /// Brand seed color. Also the fallback when system dynamic color is unavailable.
   static const Color seed = Color(0xFF007AFF);
 
+  /// Tinted MD3 page surface (`accent1_50`). Ink-wash keeps a neutral surface.
+  static Color tintedPageSurface(ColorScheme scheme, {bool inkWash = false}) =>
+      inkWash
+      ? scheme.surface
+      : Color.alphaBlend(scheme.primary.withValues(alpha: 0.10), scheme.surface);
+
+  /// Tinted MD3 header surface (`accent1_100`). Ink-wash keeps a neutral surface.
+  static Color tintedHeaderSurface(
+    ColorScheme scheme, {
+    bool inkWash = false,
+  }) => Color.alphaBlend(
+    scheme.primary.withValues(alpha: inkWash ? 0.0 : 0.18),
+    scheme.surfaceContainerLowest,
+  );
+
   static ThemeData light() => fromSeed(seed, Brightness.light);
   static ThemeData dark() => fromSeed(seed, Brightness.dark);
 

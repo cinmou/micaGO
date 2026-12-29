@@ -11,6 +11,12 @@ import 'package:mica_go/core/storage/secure_store.dart';
 
 class _NoopCache extends LocalCacheStore {
   @override
+  Future<void> open() async {}
+
+  @override
+  Future<String?> readMetadata(String key) async => null;
+
+  @override
   Future<Map<String, String>> readMetadataWithPrefix(String prefix) async => {};
 }
 
@@ -117,7 +123,7 @@ void main() {
 
       final app = _TestApp(store);
       addTearDown(app.dispose);
-      await app.reloadAfterRestore();
+      await app.bootstrap();
 
       expect(app.selectedPushTransport, 'up:io.heckel.ntfy');
       expect(app.pushConfigured, isTrue);
@@ -143,7 +149,7 @@ void main() {
 
       final app2 = _TestApp(store);
       addTearDown(app2.dispose);
-      await app2.reloadAfterRestore();
+      await app2.bootstrap();
 
       expect(app2.selectedPushTransport, 'fcm');
       expect(app2.pushConfigured, isTrue);

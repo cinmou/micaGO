@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mica_go/core/network/api_client.dart';
-import 'package:mica_go/core/network/message_preference_sync.dart';
+import 'package:mica_go/core/network/hidden_preference_sync.dart';
 import 'package:mica_go/core/storage/local_cache_store.dart';
 
 class MemoryCache extends LocalCacheStore {
@@ -90,7 +90,8 @@ class PreferenceServer {
       return http.Response(reply, 200);
     }),
   );
-  MessagePreferenceSync device([MemoryCache? cache]) => MessagePreferenceSync(
+  HiddenPreferenceSync device([MemoryCache? cache]) => HiddenPreferenceSync(
+    kind: HiddenPreferenceKind.message,
     cache: cache ?? MemoryCache(),
     api: () => client,
     onChanged: () {},

@@ -100,9 +100,8 @@ class ThreadController extends ChangeNotifier {
   /// configured sync window (default 200), switching to an explicit top
   /// "Load more" button for deeper history backfills.
   int get autoHistoryLimit {
-    final raw = app.syncSettings?['recentMessagesPerChat'];
-    if (raw is int && raw >= _pageSize) return raw;
-    if (raw is num && raw.toInt() >= _pageSize) return raw.toInt();
+    final raw = app.syncSettings?.recentMessagesPerChat;
+    if (raw != null && raw >= _pageSize) return raw;
     return defaultAutoHistoryLimit;
   }
 

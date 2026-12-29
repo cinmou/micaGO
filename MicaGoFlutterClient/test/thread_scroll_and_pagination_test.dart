@@ -90,9 +90,9 @@ class _MemoryCache extends LocalCacheStore {
 class _TestApp extends AppController {
   final ApiClient _api;
   final _MemoryCache _cache;
-  Map<String, dynamic>? _syncSettings;
+  SyncSettings? _syncSettings;
 
-  _TestApp(this._api, this._cache, {Map<String, dynamic>? syncSettings})
+  _TestApp(this._api, this._cache, {SyncSettings? syncSettings})
     : _syncSettings = syncSettings,
       super(store: _MemoryStore());
 
@@ -103,7 +103,7 @@ class _TestApp extends AppController {
   LocalCacheStore get cache => _cache;
 
   @override
-  Map<String, dynamic>? get syncSettings => _syncSettings;
+  SyncSettings? get syncSettings => _syncSettings;
 }
 
 Map<String, dynamic> _msgJson(int i, {String chatGuid = 'chat-1'}) => {
@@ -208,7 +208,11 @@ void main() {
         token: 'test',
         httpClient: client,
       );
-      final app = _TestApp(api, cache, syncSettings: {'recentMessagesPerChat': 100});
+      final app = _TestApp(
+        api,
+        cache,
+        syncSettings: SyncSettings(recentMessagesPerChat: 100),
+      );
       final controller = ThreadController(app: app, chatGuid: 'chat-1');
       addTearDown(controller.dispose);
 

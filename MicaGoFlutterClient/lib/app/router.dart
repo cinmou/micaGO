@@ -30,7 +30,7 @@ GoRouter createRouter(AppController app, {bool settingsOnly = false}) {
         : app.hasProfile
         ? Routes.home
         : Routes.connection,
-    refreshListenable: app,
+    refreshListenable: _RouterRefreshListenable(app),
     redirect: (context, state) {
       final loc = state.matchedLocation;
       // Editing the connection in this window returns to its settings view.
@@ -105,5 +105,68 @@ class _ShellNavigationBackBridgeState
         child: widget.child,
       ),
     );
+  }
+}
+
+/// Narrow [Listenable] for [GoRouter.refreshListenable]: notifies only when
+/// redirect-relevant routing state (`bootstrapped`, `hasProfile`, or
+/// `tokenRejected`) changes, avoiding router re-evaluation on every unrelated
+/// [AppController] update. Attaches/detaches lazily as listeners come and go so
+/// disposing the [GoRouter] leaves no subscriptions behind.
+class _RouterRefreshListenable extends ChangeNotifier {
+  final AppController _app;
+  bool _attached = false;
+  late bool _bootstrapped = _app.bootstrapped;
+  late bool _hasProfile = _app.hasProfile;
+  late bool _tokenRejected = _app.tokenRejected.value;
+
+  _RouterRefreshListenable(this._app);
+
+  void _sync() {
+    final bootstrapped = _app.bootstrapped;
+    final hasProfile = _app.hasProfile;
+    final tokenRejected = _app.tokenRejected.value;
+    if (bootstrapped == _bootstrapped &&
+        hasProfile == _hasProfile &&
+        tokenRejected == _tokenRejected) {
+      return;
+    }
+    _bootstrapped = bootstrapped;
+    _hasProfile = hasProfile;
+    _tokenRejected = tokenRejected;
+    notifyListeners();
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    if (!_attached) {
+      _attached = true;
+      _bootstrapped = _app.bootstrapped;
+      _hasProfile = _app.hasProfile;
+      _tokenRejected = _app.tokenRejected.value;
+      _app.addListener(_sync);
+      _app.tokenRejected.addListener(_sync);
+    }
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (_attached && !hasListeners) {
+      _attached = false;
+      _app.removeListener(_sync);
+      _app.tokenRejected.removeListener(_sync);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_attached) {
+      _attached = false;
+      _app.removeListener(_sync);
+      _app.tokenRejected.removeListener(_sync);
+    }
+    super.dispose();
   }
 }

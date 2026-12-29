@@ -224,7 +224,6 @@ class _ChatsPaneState extends State<ChatsPane> {
                       initialRouteGuid: _selectedInitialRouteGuid,
                       openRequestId: _selectedOpenRequestId,
                       embedded: true,
-                      flatSplitView: true,
                       embeddedHeaderHeight: _tabletHeaderHeight,
                     ),
             ),

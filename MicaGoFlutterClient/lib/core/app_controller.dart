@@ -10,10 +10,11 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'models/connection_profile.dart';
+import 'models/sync_settings.dart';
+export 'models/sync_settings.dart';
 import 'models/server_urls.dart';
 import 'network/api_client.dart';
-import 'network/chat_preference_sync.dart';
-import 'network/message_preference_sync.dart';
+import 'network/hidden_preference_sync.dart';
 import 'network/read_state_sync.dart';
 import 'network/connection_candidate.dart';
 import 'network/endpoint_utils.dart';
@@ -45,6 +46,9 @@ import '../features/chats/message_render.dart';
 import '../features/chats/models/chat_summary.dart';
 import '../features/chats/models/message_model.dart';
 import '../features/chats/realtime_event_helpers.dart';
+import '../features/chats/thread_details_screen.dart' show ThreadDetailsCache;
+import '../features/chats/thread_scroll_memory.dart';
+import '../features/chats/url_preview.dart' show UrlPreviewService;
 
 class _CandidateProbeResult {
   final ConnectionCandidate candidate;
@@ -129,7 +133,8 @@ class ForegroundMessageAlert {
 class AppController extends ChangeNotifier {
   final SecureStore store;
   final LocalCacheStore cache = LocalCacheStore();
-  late final ChatPreferenceSync chatPreferences = ChatPreferenceSync(
+  late final HiddenPreferenceSync chatPreferences = HiddenPreferenceSync(
+    kind: HiddenPreferenceKind.chat,
     cache: cache,
     api: () => api,
     onChanged: () {
@@ -138,7 +143,8 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     },
   );
-  late final MessagePreferenceSync messagePreferences = MessagePreferenceSync(
+  late final HiddenPreferenceSync messagePreferences = HiddenPreferenceSync(
+    kind: HiddenPreferenceKind.message,
     cache: cache,
     api: () => api,
     onChanged: () {
@@ -194,10 +200,10 @@ class AppController extends ChangeNotifier {
   static const rejectedCredentialKey = 'micago.credential_rejected.v1';
   Future<void>? _rejectionCleanup;
 
-  /// A verified authenticated 401 is terminal for this exact credential.
-  void rejectCredential(ConnectionProfile rejected) {
-    if (tokenRejected.value || _profile?.token != rejected.token) return;
-    tokenRejected.value = true;
+  Future<void> _resetSessionState({
+    required bool blockAccess,
+    required bool clearPushState,
+  }) {
     ++_selectionEpoch;
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
@@ -215,20 +221,41 @@ class AppController extends ChangeNotifier {
     _foregroundAlertGuidOrder.clear();
     pendingOpenChat.value = null;
     _customAvatarPaths.clear();
-    cache.accessAllowed = false;
-    MediaCache.instance.accessAllowed = false;
+    _redeemedInvitationCode = null;
+    _redeemedProfile = null;
+    if (clearPushState) {
+      _pushProvider = 'none';
+      _pushToken = null;
+      _pushEnabled = false;
+    }
+    if (blockAccess) {
+      cache.accessAllowed = false;
+      MediaCache.instance.accessAllowed = false;
+      TopBanner.blocked = true;
+      TopBanner.dismiss();
+    }
+    ThreadDetailsCache.clear();
+    ThreadScrollMemory.clear();
+    UrlPreviewService.clearCache();
     final clearMedia = MediaCache.instance.clear();
-    TopBanner.blocked = true;
-    TopBanner.dismiss();
     _clearConnectionProblem();
     connectionHealthy.value = false;
     _refresh.dispose();
     unawaited(_applyKeepAlive(false));
     ws.disconnect();
     _closeAllApis();
-    _redeemedInvitationCode = null;
-    _redeemedProfile = null;
     notifyListeners();
+    return clearMedia;
+  }
+
+  /// A verified authenticated 401 is terminal for this exact credential.
+  void rejectCredential(ConnectionProfile rejected) {
+    if (tokenRejected.value || _profile?.token != rejected.token) return;
+    tokenRejected.value = true;
+    final clearMedia = _resetSessionState(
+      blockAccess: true,
+      clearPushState: false,
+    );
     _rejectionCleanup = () async {
       try {
         await store.writeValue(rejectedCredentialKey, '1');
@@ -261,9 +288,9 @@ class AppController extends ChangeNotifier {
   /// C20: the server's authoritative sync settings (incl. allowSmsSend),
   /// fetched on connect. The composer reads [allowSmsSend] from here — the
   /// client never guesses SMS sendability.
-  Map<String, dynamic>? _syncSettings;
-  bool get allowSmsSend => _syncSettings?['allowSmsSend'] == true;
-  Map<String, dynamic>? get syncSettings => _syncSettings;
+  SyncSettings? _syncSettings;
+  bool get allowSmsSend => _syncSettings?.allowSmsSend == true;
+  SyncSettings? get syncSettings => _syncSettings;
 
   ConnectionProfile? _profile;
   ApiClient? _api;
@@ -900,8 +927,16 @@ class AppController extends ChangeNotifier {
         cache.open,
         timeout: const Duration(seconds: 4),
       );
-      await chatPreferences.initialize();
-      await messagePreferences.initialize();
+      await _bootstrapStep(
+        'chatPreferences.initialize',
+        chatPreferences.initialize,
+        timeout: const Duration(seconds: 4),
+      );
+      await _bootstrapStep(
+        'messagePreferences.initialize',
+        messagePreferences.initialize,
+        timeout: const Duration(seconds: 4),
+      );
       // C63: arm the persistent media disk cache (photos/videos/previews);
       // until/unless this resolves, media falls back to memory+network.
       await _bootstrapStep(
@@ -959,31 +994,6 @@ class AppController extends ChangeNotifier {
     } finally {
       _bootstrapped = true;
       notifyListeners();
-    }
-  }
-
-  /// Reload storage-backed settings and the server-issued device credential.
-  Future<void> reloadAfterRestore() async {
-    _heartbeatTimer?.cancel();
-    _heartbeatTimer = null;
-    _syncCursor = null;
-    _mutedChats.clear();
-    await _loadNotificationPreferences();
-    await _loadCustomAvatars();
-    await _loadKeepAlive();
-    _profile = await store.loadProfile();
-    _serverReachable = false;
-    if (_profile != null && _profile!.deviceId.isEmpty) {
-      _profile = null;
-      await store.clearProfile();
-    }
-    _activeCandidate = _profile == null
-        ? null
-        : connectionCandidatesForProfile(_profile!).firstOrNull;
-    _rebuildApi();
-    notifyListeners();
-    if (_profile != null) {
-      unawaited(selectReachableCandidate(reason: 'restore'));
     }
   }
 
@@ -2077,7 +2087,7 @@ class AppController extends ChangeNotifier {
     try {
       final settings = await api.getSyncSettings();
       if (tokenRejected.value || !identical(api, this.api)) return;
-      _syncSettings = settings;
+      _syncSettings = SyncSettings.fromJson(settings);
       notifyListeners();
     } on ApiException catch (error) {
       debugPrint(
@@ -2091,12 +2101,12 @@ class AppController extends ChangeNotifier {
   Future<bool> setAllowSmsSend(bool value) async {
     final api = _api;
     if (api == null) return false;
-    final current = _syncSettings ?? await api.getSyncSettings();
-    final updated = await api.putSyncSettings({
-      ...current,
-      'allowSmsSend': value,
-    });
-    _syncSettings = updated;
+    final current =
+        _syncSettings ?? SyncSettings.fromJson(await api.getSyncSettings());
+    final updated = await api.putSyncSettings(
+      current.copyWith(allowSmsSend: value).toJson(),
+    );
+    _syncSettings = SyncSettings.fromJson(updated);
     notifyListeners();
     return true;
   }
@@ -3131,36 +3141,10 @@ class AppController extends ChangeNotifier {
 
   /// Clears the saved profile and tears down clients.
   Future<void> signOut() async {
-    ++_selectionEpoch;
-    _heartbeatTimer?.cancel();
-    _heartbeatTimer = null;
-    _profile = null;
-    _activeCandidate = null;
-    _serverReachable = false;
-    _syncCursor = null;
-    _mutedChats.clear();
-    _syncSettings = null;
-    _testContactEnabled = null;
-    _routeProbes.clear();
-    _probingRoutes.clear();
-    _switchingRoute = null;
-    _foregroundAlertGuids.clear();
-    _foregroundAlertGuidOrder.clear();
-    pendingOpenChat.value = null;
-    _customAvatarPaths.clear();
-    _redeemedInvitationCode = null;
-    _redeemedProfile = null;
-    _pushProvider = 'none';
-    _pushToken = null;
-    _pushEnabled = false;
-    _clearConnectionProblem();
-    connectionHealthy.value = false;
-    _refresh.dispose();
-    unawaited(_applyKeepAlive(false));
-    _closeAllApis();
-    ws.disconnect();
-    notifyListeners();
-    final clearMedia = MediaCache.instance.clear();
+    final clearMedia = _resetSessionState(
+      blockAccess: false,
+      clearPushState: true,
+    );
     await store.clearProfile();
     await store.deleteValue(unifiedPushTokenKey);
     await store.deleteValue(fcmTokenStorageKey);
@@ -3320,6 +3304,8 @@ class AppController extends ChangeNotifier {
     connectionProblemConfirmed.dispose();
     tokenRejected.dispose();
     connectionHealthy.dispose();
+    pinnedChatsVersion.dispose();
+    pendingOpenChat.dispose();
     unawaited(cache.close());
     super.dispose();
   }

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,11 +9,6 @@ import '../contacts/contacts_service.dart';
 
 /// A deterministic, colored contact avatar: a group icon for groups, otherwise
 /// initials derived from the title on a stable per-contact color.
-///
-/// When [photo] bytes are supplied (a local contact thumbnail), the photo is
-/// shown instead. Photos are loaded lazily/by-id (see [HandleAvatar]) —
-/// `flutter_contacts` can't bulk-fetch thumbnails cheaply, so we never bulk
-/// load; the initials remain the performant fallback.
 class ContactAvatar extends StatelessWidget {
   final String title;
   final bool isGroup;
@@ -66,7 +62,6 @@ class ContactAvatar extends StatelessWidget {
     return first(words[0]) + first(words[1]);
   }
 
-  /// Stable color from the title, chosen from a small Material palette.
   static Color _colorFor(String s) {
     const palette = [
       Color(0xFF3949AB), // indigo
@@ -87,10 +82,9 @@ class ContactAvatar extends StatelessWidget {
 }
 
 /// A [ContactAvatar] that lazily loads the matched contact's local thumbnail
-/// for [handle] (cached in memory by [ContactsService]). Falls back to initials
-/// while loading or when there is no photo / no match. For 1:1 chats only;
-/// groups always show the group glyph.
-class HandleAvatar extends StatelessWidget {
+/// for [handle] (cached in memory by [ContactsService]). Checks synchronous
+/// memory hits first and caches its resolved future across rebuilds.
+class HandleAvatar extends StatefulWidget {
   final String title;
   final String? handle;
   final List<String> participantHandles;
@@ -111,56 +105,156 @@ class HandleAvatar extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final override = localAvatarPath?.trim() ?? '';
-    if (override.isNotEmpty) {
-      final file = File(override);
-      if (file.existsSync()) {
-        return CircleAvatar(radius: radius, backgroundImage: FileImage(file));
+  State<HandleAvatar> createState() => _HandleAvatarState();
+}
+
+class _HandleAvatarState extends State<HandleAvatar> {
+  bool _localFileFailed = false;
+  ContactsService? _lastContacts;
+  int _lastContactsVersion = -1;
+  bool _lastContactsReady = false;
+  String? _lastHandle;
+  List<String> _lastParticipants = const [];
+  bool _lastIsGroup = false;
+
+  Future<Uint8List?>? _singleFuture;
+  Future<List<_GroupAvatarEntry>>? _groupFuture;
+  List<String> _resolvedHandles = const [];
+
+  @override
+  void didUpdateWidget(covariant HandleAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.localAvatarPath != widget.localAvatarPath) {
+      _localFileFailed = false;
+    }
+  }
+
+  void _syncFutures(ContactsService contacts) {
+    final normalizedParticipants = widget.isGroup
+        ? widget.participantHandles
+              .map((h) => h.trim())
+              .where((h) => h.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+    final changed =
+        !identical(_lastContacts, contacts) ||
+        _lastContactsVersion != contacts.version ||
+        _lastContactsReady != contacts.isReady ||
+        _lastIsGroup != widget.isGroup ||
+        _lastHandle != widget.handle ||
+        !listEquals(_lastParticipants, normalizedParticipants);
+    if (!changed) return;
+
+    _lastContacts = contacts;
+    _lastContactsVersion = contacts.version;
+    _lastContactsReady = contacts.isReady;
+    _lastIsGroup = widget.isGroup;
+    _lastHandle = widget.handle;
+    _lastParticipants = normalizedParticipants;
+    _resolvedHandles = normalizedParticipants;
+
+    if (!contacts.isReady) {
+      _singleFuture = null;
+      _groupFuture = null;
+      return;
+    }
+
+    if (widget.isGroup) {
+      _singleFuture = null;
+      _groupFuture = normalizedParticipants.length >= 2
+          ? _loadGroupEntries(contacts, normalizedParticipants)
+          : null;
+    } else {
+      _groupFuture = null;
+      final handle = widget.handle;
+      if (handle == null || handle.isEmpty) {
+        _singleFuture = null;
+      } else {
+        final memHit = contacts.cachedThumbnailForHandle(handle);
+        _singleFuture = memHit != null
+            ? null
+            : contacts.thumbnailForHandle(handle);
       }
     }
-    final asset = assetAvatarPath?.trim() ?? '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final override = widget.localAvatarPath?.trim() ?? '';
+    if (override.isNotEmpty && !_localFileFailed) {
+      return CircleAvatar(
+        radius: widget.radius,
+        backgroundImage: FileImage(File(override)),
+        onBackgroundImageError: (_, _) {
+          if (mounted && !_localFileFailed) {
+            setState(() => _localFileFailed = true);
+          }
+        },
+      );
+    }
+    final asset = widget.assetAvatarPath?.trim() ?? '';
     if (asset.isNotEmpty) {
-      return CircleAvatar(radius: radius, backgroundImage: AssetImage(asset));
+      return CircleAvatar(
+        radius: widget.radius,
+        backgroundImage: AssetImage(asset),
+      );
     }
     final fallback = ContactAvatar(
-      title: title,
-      isGroup: isGroup,
-      radius: radius,
+      title: widget.title,
+      isGroup: widget.isGroup,
+      radius: widget.radius,
     );
     final contacts = context.watch<ContactsService>();
-    if (isGroup) {
-      final handles = participantHandles
-          .map((h) => h.trim())
-          .where((h) => h.isNotEmpty)
-          .toList(growable: false);
-      if (handles.length < 2 || !contacts.isReady) return fallback;
+    _syncFutures(contacts);
+
+    if (widget.isGroup) {
+      final groupFuture = _groupFuture;
+      if (groupFuture == null) return fallback;
+      final handles = _resolvedHandles;
       return FutureBuilder<List<_GroupAvatarEntry>>(
-        future: _loadGroupEntries(contacts, handles),
+        future: groupFuture,
         builder: (context, snap) {
           final entries =
               snap.data ??
-              [for (final h in handles.take(4)) _GroupAvatarEntry(handle: h)];
+              [
+                for (final h in handles.take(4))
+                  _GroupAvatarEntry(
+                    handle: h,
+                    photo: contacts.cachedThumbnailForHandle(h),
+                  ),
+              ];
           return _GroupAvatar(
-            title: title,
+            title: widget.title,
             entries: entries,
             totalCount: handles.length,
-            radius: radius,
+            radius: widget.radius,
           );
         },
       );
     }
-    if (handle == null || handle!.isEmpty) return fallback;
-    if (!contacts.isReady) return fallback;
+
+    final handle = widget.handle;
+    if (handle == null || handle.isEmpty || !contacts.isReady) return fallback;
+    final memHit = contacts.cachedThumbnailForHandle(handle);
+    if (memHit != null && memHit.isNotEmpty) {
+      return ContactAvatar(
+        title: widget.title,
+        isGroup: false,
+        radius: widget.radius,
+        photo: memHit,
+      );
+    }
+    final singleFuture = _singleFuture;
+    if (singleFuture == null) return fallback;
     return FutureBuilder<Uint8List?>(
-      future: contacts.thumbnailForHandle(handle),
+      future: singleFuture,
       builder: (context, snap) {
         final bytes = snap.data;
         if (bytes == null || bytes.isEmpty) return fallback;
         return ContactAvatar(
-          title: title,
-          isGroup: isGroup,
-          radius: radius,
+          title: widget.title,
+          isGroup: false,
+          radius: widget.radius,
           photo: bytes,
         );
       },

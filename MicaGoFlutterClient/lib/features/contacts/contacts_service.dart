@@ -590,6 +590,32 @@ class ContactsService extends ChangeNotifier {
   // live on disk keyed by content SHA-256.
   final Map<String, Uint8List> _thumbCache = {};
   final Set<String> _thumbMisses = {};
+  int _version = 0;
+
+  int get version => _version;
+
+  @override
+  void notifyListeners() {
+    _version++;
+    super.notifyListeners();
+  }
+
+  /// Synchronous memory-cache hit for a handle's thumbnail, or null if not yet
+  /// loaded into memory.
+  Uint8List? cachedThumbnailForHandle(String? handle) {
+    if (!isReady) return null;
+    final id = index.contactIdFor(handle);
+    if (id != null && id.isNotEmpty) {
+      final hit = _thumbCache[id];
+      if (hit != null && hit.isNotEmpty) return hit;
+    }
+    final serverHash = _serverAvatarHashForHandle(handle);
+    if (serverHash != null) {
+      final hit = _thumbCache['srv:$serverHash'];
+      if (hit != null && hit.isNotEmpty) return hit;
+    }
+    return null;
+  }
 
   /// Lazily loads a contact's low-res thumbnail for a handle, cached in memory
   /// and on disk. Tries local contact photo first, then falls back to Mac

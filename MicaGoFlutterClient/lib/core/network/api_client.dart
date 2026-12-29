@@ -746,7 +746,7 @@ class ApiClient {
       );
     }
     return {
-      for (final rule in rules.cast<Map<String, dynamic>>())
+      for (final rule in rules.whereType<Map<String, dynamic>>())
         if (rule['targetKind'] == 'chat' &&
             rule['pushMode'] == 'muted' &&
             (rule['targetValue'] as String?)?.trim().isNotEmpty == true)

@@ -19,6 +19,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/router.dart' show appRouteObserver;
+import '../../app/theme.dart';
 import '../../core/app_controller.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/network/api_client.dart';
@@ -42,6 +43,7 @@ import 'attachment_panel.dart';
 import 'chat_composer_input.dart';
 import 'attachment_views.dart';
 import 'avatar.dart';
+import 'cached_attachment_image.dart';
 import 'chat_service.dart';
 import '../settings/message_display_controller.dart';
 import 'emoji_catalog.dart';
@@ -79,7 +81,6 @@ class MessageThreadScreen extends StatefulWidget {
   /// When true, render as a detail pane (slim header, no Scaffold/back button)
   /// for the two-pane tablet layout.
   final bool embedded;
-  final bool flatSplitView;
   final double? embeddedHeaderHeight;
 
   const MessageThreadScreen({
@@ -88,7 +89,6 @@ class MessageThreadScreen extends StatefulWidget {
     this.initialRouteGuid,
     this.openRequestId = 0,
     this.embedded = false,
-    this.flatSplitView = false,
     this.embeddedHeaderHeight,
   });
 
@@ -104,6 +104,13 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   Object? _presentationSignature;
   List<ThreadViewItem> _presentationItems = const [];
   List<AttachmentModel> _threadImages = const [];
+  List<ThreadViewItem>? _cachedSplitItems;
+  String? _cachedSplitAnchorKey;
+  bool _cachedAnchorActive = false;
+  List<ThreadViewItem> _cachedOlderAndAnchor = const [];
+  List<ThreadViewItem> _cachedNewerItems = const [];
+  Map<String, int> _cachedOlderRowIndices = const {};
+  Map<String, int> _cachedNewerRowIndices = const {};
   final _scroll = ScrollController();
   late final ScrollCaptureRegistration _scrollCapture;
   late final LocalCacheStore _cache;
@@ -126,7 +133,6 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   bool _composerFocused = false;
   bool _hasOtherUnreadChats = false;
   late final AnimationController _timestampRevealController;
-  double _timestampRevealProgress = 0;
   bool _timestampRevealDragging = false;
   double _timestampRevealDragX = 0;
   double _timestampRevealDragY = 0;
@@ -173,24 +179,14 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     _confettiController = ConfettiController(
       duration: const Duration(milliseconds: 1400),
     );
-    _timestampRevealController =
-        AnimationController(
-          vsync: this,
-          duration: const Duration(milliseconds: 220),
-        )..addListener(() {
-          if (mounted) {
-            setState(() {
-              _timestampRevealProgress = _timestampRevealController.value;
-            });
-          }
-        });
-    _selectModeController =
-        AnimationController(
-          vsync: this,
-          duration: const Duration(milliseconds: 220),
-        )..addListener(() {
-          if (mounted) setState(() {});
-        });
+    _timestampRevealController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    );
+    _selectModeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    );
     _active = _resolveInitialRoute(widget.merged, widget.initialRouteGuid);
     _routeGuids = widget.merged.routes.map((r) => r.guid).toSet();
     final app = context.read<AppController>();
@@ -334,14 +330,12 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   Future<void> _refreshOtherUnreadChats() async {
     if (!mounted) return;
     final app = context.read<AppController>();
-    final contacts = context.read<ContactsService>();
-    final chats = await app.cache.listChats();
-    final merged = mergeChatsByContact(chats, contacts.contactIdFor);
-    final hasOtherUnread = merged.any(
-      (m) =>
-          m.hasUnread &&
-          !m.routes.any((route) => _routeGuids.contains(route.guid)),
-    );
+    final bool hasOtherUnread;
+    try {
+      hasOtherUnread = await app.cache.hasOtherUnreadChats(_routeGuids);
+    } catch (_) {
+      return;
+    }
     if (!mounted || hasOtherUnread == _hasOtherUnreadChats) return;
     setState(() => _hasOtherUnreadChats = hasOtherUnread);
   }
@@ -443,6 +437,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     _lastTailItemKey = null;
     _entranceBaselineTaken = false;
     _entranceSeenKeys.clear();
+    _messageKeys.clear();
   }
 
   @override
@@ -1691,7 +1686,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         Positioned.fill(child: SendEffectOverlay(controller: _sendEffects)),
       ],
     );
-    final glass = _isLiquidGlassTheme(context);
+    final glass = maybeIsGlassTheme(context, listen: true);
     final theme = context.watch<ThemeController>();
     final miuix = theme.useMiuix && !theme.useLinuxTheme;
     final neutralSurfaces =
@@ -1701,7 +1696,10 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         ? liquidGlassHeaderColor(context)
         : neutralSurfaces
         ? scheme.surface
-        : _accent1_100(scheme);
+        : MicaGoTheme.tintedHeaderSurface(
+            scheme,
+            inkWash: theme.useBlackWhite,
+          );
     final effectiveHeaderBg = _selectMode
         ? (miuix ? scheme.surface : scheme.surfaceContainerHigh)
         : headerBg;
@@ -1710,9 +1708,9 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
         : DecoratedBox(
             decoration: BoxDecoration(color: effectiveHeaderBg),
             child: ClipRRect(
-              borderRadius: widget.flatSplitView
-                  ? const BorderRadius.vertical(top: Radius.circular(24))
-                  : const BorderRadius.vertical(top: Radius.circular(24)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
               child: _ChatBackground(child: content),
             ),
           );
@@ -2233,6 +2231,17 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                   item.message.dateRetracted == null)
                 ...item.message.attachments.where((a) => a.canRenderInlineImage),
           ];
+          if (_messageKeys.isNotEmpty) {
+            final liveKeys = <String>{};
+            for (final item in _presentationItems) {
+              if (item is MessageViewItem) {
+                liveKeys.add(item.presentationKey);
+                final serverKey = item.message.serverKey;
+                if (serverKey.isNotEmpty) liveKeys.add(serverKey);
+              }
+            }
+            _messageKeys.removeWhere((k, _) => !liveKeys.contains(k));
+          }
         }
         final items = _presentationItems;
         final threadImages = _threadImages;
@@ -2247,23 +2256,41 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
             _entranceSeenKeys.add(_controller.presentationKeyFor(m));
           }
         }
-        final anchorIdx = _anchorItemKey == null
-            ? -1
-            : items.indexWhere((it) => it.key == _anchorItemKey);
-        final anchorActive = anchorIdx >= 0;
-        final olderAndAnchor = anchorActive
-            ? items.sublist(0, anchorIdx + 1)
-            : items;
-        final newerItems = anchorActive && anchorIdx < items.length - 1
-            ? items.sublist(anchorIdx + 1)
-            : const <ThreadViewItem>[];
-        final olderRowIndices = <String, int>{
-          for (var i = 0; i < olderAndAnchor.length; i++)
-            olderAndAnchor[i].key: olderAndAnchor.length - 1 - i,
-        };
-        final newerRowIndices = <String, int>{
-          for (var i = 0; i < newerItems.length; i++) newerItems[i].key: i,
-        };
+        if (!identical(_cachedSplitItems, items) ||
+            _cachedSplitAnchorKey != _anchorItemKey) {
+          _cachedSplitItems = items;
+          _cachedSplitAnchorKey = _anchorItemKey;
+          final anchorIdx = _anchorItemKey == null
+              ? -1
+              : items.indexWhere((it) => it.key == _anchorItemKey);
+          _cachedAnchorActive = anchorIdx >= 0;
+          _cachedOlderAndAnchor = _cachedAnchorActive
+              ? items.sublist(0, anchorIdx + 1)
+              : items;
+          _cachedNewerItems =
+              _cachedAnchorActive && anchorIdx < items.length - 1
+              ? items.sublist(anchorIdx + 1)
+              : const <ThreadViewItem>[];
+          _cachedOlderRowIndices = <String, int>{
+            for (var i = 0; i < _cachedOlderAndAnchor.length; i++)
+              _cachedOlderAndAnchor[i].key:
+                  _cachedOlderAndAnchor.length - 1 - i,
+          };
+          _cachedNewerRowIndices = <String, int>{
+            for (var i = 0; i < _cachedNewerItems.length; i++)
+              _cachedNewerItems[i].key: i,
+          };
+        }
+        final anchorActive = _cachedAnchorActive;
+        final olderAndAnchor = _cachedOlderAndAnchor;
+        final newerItems = _cachedNewerItems;
+        final olderRowIndices = _cachedOlderRowIndices;
+        final newerRowIndices = _cachedNewerRowIndices;
+        final bubbleLiquidGlass = maybeIsGlassTheme(context, listen: true);
+        final bubbleMiuix = maybeIsMiuixTheme(context, listen: true);
+        final bubbleMiuixColors = bubbleMiuix
+            ? MiuixTheme.of(context).colors
+            : null;
 
         // Dual-sliver reversed CustomScrollView anchored on `_centerKey`:
         // prepending older history grows upward beyond the center sliver, and
@@ -2280,7 +2307,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                 ? ((paneWidth - 920) / 2) + 12
                 : 8.0;
             final floatingGlassTop =
-                !widget.embedded && _isLiquidGlassTheme(context);
+                !widget.embedded && maybeIsGlassTheme(context, listen: true);
             final topPad = floatingGlassTop
                 ? micaGlassTopClearance(context, extra: 8)
                 : 8.0;
@@ -2335,6 +2362,9 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                                     item,
                                     api,
                                     threadImages,
+                                    liquidGlass: bubbleLiquidGlass,
+                                    miuix: bubbleMiuix,
+                                    miuixColors: bubbleMiuixColors,
                                   ),
                                 );
                               },
@@ -2358,7 +2388,15 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                             olderAndAnchor[olderAndAnchor.length - 1 - i];
                         return KeyedSubtree(
                           key: ValueKey(item.key),
-                          child: _buildRow(context, item, api, threadImages),
+                          child: _buildRow(
+                            context,
+                            item,
+                            api,
+                            threadImages,
+                            liquidGlass: bubbleLiquidGlass,
+                            miuix: bubbleMiuix,
+                            miuixColors: bubbleMiuixColors,
+                          ),
                         );
                       },
                     ),
@@ -2461,20 +2499,18 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
       _timestampRevealDragging = true;
     }
     final delta = -details.delta.dx / 72;
-    final next = (_timestampRevealProgress + delta).clamp(0.0, 1.0);
-    if (next == _timestampRevealProgress) return;
+    final current = _timestampRevealController.value;
+    final next = (current + delta).clamp(0.0, 1.0);
+    if (next == current) return;
     _timestampRevealController.stop();
-    setState(() {
-      _timestampRevealProgress = next;
-      _timestampRevealController.value = next;
-    });
+    _timestampRevealController.value = next;
   }
 
   void _releaseTimestampReveal([DragEndDetails? _]) {
     _timestampRevealDragging = false;
     _timestampRevealDragX = 0;
     _timestampRevealDragY = 0;
-    if (_timestampRevealProgress == 0) return;
+    if (_timestampRevealController.value == 0) return;
     _timestampRevealController.animateTo(
       0,
       curve: Curves.easeOutCubic,
@@ -2795,8 +2831,11 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     BuildContext context,
     ThreadViewItem item,
     ApiClient? api,
-    List<AttachmentModel> threadImages,
-  ) {
+    List<AttachmentModel> threadImages, {
+    required bool liquidGlass,
+    required bool miuix,
+    required MiuixColors? miuixColors,
+  }) {
     if (item is DateSeparatorItem) {
       return _DateSeparator(label: item.label);
     }
@@ -2853,7 +2892,10 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
           ? null
           : () => _playMessageEffect(m.sendEffect, effectKey),
       showStatus: !_active.isGroup && m.showStatus,
-      timestampRevealProgress: _timestampRevealProgress,
+      timestampReveal: _timestampRevealController,
+      liquidGlass: liquidGlass,
+      miuix: miuix,
+      miuixColors: miuixColors,
       showBubbleTail: m.showBubbleTail,
       compactWithPrevious: m.compactWithPrevious,
       compactWithNext: m.compactWithNext,
@@ -2921,15 +2963,14 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
             child: entrance,
           )
         : entrance;
-    final progress = _selectModeController.value;
-    if (progress == 0 && !_selectMode) return withCtrlSelect;
     return _SelectableMessageRow(
-      progress: progress,
+      progress: _selectModeController,
       active: _selectMode,
       selectable: guid.isNotEmpty,
       selected: _selectedGuids.contains(guid),
       fromMe: m.message.isFromMe,
       onToggle: () => _toggleSelected(guid),
+      idleChild: withCtrlSelect,
       child: entrance,
     );
   }
@@ -3014,12 +3055,13 @@ class _BubbleEntranceState extends State<_BubbleEntrance>
 /// timestamp-reveal translation) so the indicator never covers incoming
 /// messages, while outgoing right-aligned bubbles stay put at full row width.
 class _SelectableMessageRow extends StatelessWidget {
-  final double progress; // 0..1 select-mode reveal
+  final Animation<double> progress; // 0..1 select-mode reveal
   final bool active;
   final bool selectable;
   final bool selected;
   final bool fromMe;
   final VoidCallback onToggle;
+  final Widget idleChild;
   final Widget child;
 
   const _SelectableMessageRow({
@@ -3029,6 +3071,7 @@ class _SelectableMessageRow extends StatelessWidget {
     required this.selected,
     required this.fromMe,
     required this.onToggle,
+    required this.idleChild,
     required this.child,
   });
 
@@ -3037,43 +3080,51 @@ class _SelectableMessageRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final shifted = Transform.translate(
-      offset: Offset(fromMe ? 0 : _revealWidth * progress, 0),
+    return AnimatedBuilder(
+      animation: progress,
       child: child,
-    );
-    final content = Stack(
-      children: [
-        if (selectable)
-          Positioned.fill(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Opacity(
-                opacity: progress,
-                child: Transform.translate(
-                  offset: Offset(-14 * (1 - progress), 0),
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Icon(
-                      selected
-                          ? Icons.check_circle
-                          : Icons.radio_button_unchecked,
-                      size: 22,
-                      color: selected ? scheme.primary : scheme.outline,
+      builder: (context, cachedChild) {
+        final value = progress.value;
+        if (value == 0 && !active) return idleChild;
+        final shifted = Transform.translate(
+          offset: Offset(fromMe ? 0 : _revealWidth * value, 0),
+          child: cachedChild,
+        );
+        final content = Stack(
+          children: [
+            if (selectable)
+              Positioned.fill(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Opacity(
+                    opacity: value,
+                    child: Transform.translate(
+                      offset: Offset(-14 * (1 - value), 0),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Icon(
+                          selected
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          size: 22,
+                          color: selected ? scheme.primary : scheme.outline,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-        shifted,
-      ],
-    );
-    if (!active) return content;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: selectable ? onToggle : null,
-      onLongPress: selectable ? onToggle : null,
-      child: AbsorbPointer(child: content),
+            shifted,
+          ],
+        );
+        if (!active) return content;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: selectable ? onToggle : null,
+          onLongPress: selectable ? onToggle : null,
+          child: AbsorbPointer(child: content),
+        );
+      },
     );
   }
 }
@@ -3429,7 +3480,7 @@ class _JumpToBottomButton extends StatelessWidget {
         ),
       );
     }
-    final glass = _isLiquidGlassTheme(context);
+    final glass = maybeIsGlassTheme(context, listen: true);
     if (glass) {
       return MicaGlassPill(
         onTap: onTap,
@@ -3520,7 +3571,7 @@ class _LoadMoreHistoryButton extends StatelessWidget {
         ),
       );
     }
-    if (_isLiquidGlassTheme(context)) {
+    if (maybeIsGlassTheme(context, listen: true)) {
       return MicaGlassPill(
         onTap: onTap,
         minHeight: 34,
@@ -3620,44 +3671,19 @@ class _ChatBackground extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final theme = context.watch<ThemeController>();
     final path = theme.chatBackgroundPath;
+    final fallbackBg = theme.useLiquidGlass
+        ? liquidGlassChatCanvasColor(context)
+        : (theme.useBlackWhite || theme.useLinuxTheme || theme.useMiuix)
+        ? scheme.surface
+        : MicaGoTheme.tintedPageSurface(scheme, inkWash: theme.useBlackWhite);
+
     if (path == null || path.isEmpty) {
-      if (theme.useLiquidGlass) {
-        return DecoratedBox(
-          decoration: BoxDecoration(color: liquidGlassChatCanvasColor(context)),
-          child: child,
-        );
-      }
-      if (theme.useBlackWhite || theme.useLinuxTheme || theme.useMiuix) {
-        return DecoratedBox(
-          decoration: BoxDecoration(color: scheme.surface),
-          child: child,
-        );
-      }
       return DecoratedBox(
-        decoration: BoxDecoration(color: _accent1_50(scheme)),
+        decoration: BoxDecoration(color: fallbackBg),
         child: child,
       );
     }
 
-    final file = File(path);
-    if (!file.existsSync()) {
-      if (theme.useLiquidGlass) {
-        return DecoratedBox(
-          decoration: BoxDecoration(color: liquidGlassChatCanvasColor(context)),
-          child: child,
-        );
-      }
-      if (theme.useBlackWhite || theme.useLinuxTheme || theme.useMiuix) {
-        return DecoratedBox(
-          decoration: BoxDecoration(color: scheme.surface),
-          child: child,
-        );
-      }
-      return DecoratedBox(
-        decoration: BoxDecoration(color: _accent1_50(scheme)),
-        child: child,
-      );
-    }
     final brightness = Theme.of(context).brightness;
     final overlay = brightness == Brightness.dark
         ? Colors.black.withValues(alpha: 0.38)
@@ -3666,9 +3692,21 @@ class _ChatBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeSemantics(child: Image.file(file, fit: BoxFit.cover)),
         ExcludeSemantics(
-          child: DecoratedBox(decoration: BoxDecoration(color: overlay)),
+          child: Image.file(
+            File(path),
+            fit: BoxFit.cover,
+            frameBuilder: (context, img, frame, wasSynchronouslyLoaded) =>
+                Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(color: fallbackBg),
+                    img,
+                    DecoratedBox(decoration: BoxDecoration(color: overlay)),
+                  ],
+                ),
+            errorBuilder: (_, _, _) => ColoredBox(color: fallbackBg),
+          ),
         ),
         child,
       ],
@@ -3676,44 +3714,15 @@ class _ChatBackground extends StatelessWidget {
   }
 }
 
-Color _accent1_10(ColorScheme scheme) => _isInkWashScheme(scheme)
+Color _accent1_10(ColorScheme scheme, {required bool inkWash}) => inkWash
     ? scheme.surfaceContainerHigh
     : Color.alphaBlend(scheme.primary.withValues(alpha: 0.06), scheme.surface);
 
-Color _accent1_50(ColorScheme scheme) => _isInkWashScheme(scheme)
-    ? scheme.surface
-    : Color.alphaBlend(scheme.primary.withValues(alpha: 0.10), scheme.surface);
-
-Color _accent1_100(ColorScheme scheme) => Color.alphaBlend(
-  scheme.primary.withValues(alpha: _isInkWashScheme(scheme) ? 0.0 : 0.18),
-  scheme.surfaceContainerLowest,
-);
-
-Color _accent1_500(ColorScheme scheme) => scheme.primary;
-
-Color _accent1_600(ColorScheme scheme) => scheme.primary;
-
-Color _accent1_800(ColorScheme scheme) => scheme.primary;
-
-Color _accent2_600(ColorScheme scheme) => scheme.secondary;
-
-Color _accent2_800(ColorScheme scheme) => Color.alphaBlend(
-  scheme.secondary.withValues(alpha: _isInkWashScheme(scheme) ? 1.0 : 0.94),
-  scheme.surfaceContainerHighest,
-);
-
-Color _accent3_500(ColorScheme scheme) => scheme.tertiary;
-
-Color _accent3_600(ColorScheme scheme) => scheme.tertiary;
-
-bool _isLiquidGlassTheme(BuildContext context) =>
-    context.watch<ThemeController>().useLiquidGlass;
-
-bool _isInkWashScheme(ColorScheme scheme) =>
-    (scheme.brightness == Brightness.light &&
-        scheme.primary == const Color(0xFF111111)) ||
-    (scheme.brightness == Brightness.dark &&
-        scheme.primary == const Color(0xFFFFFFFF));
+Color _accent2_800(ColorScheme scheme, {required bool inkWash}) =>
+    Color.alphaBlend(
+      scheme.secondary.withValues(alpha: inkWash ? 1.0 : 0.94),
+      scheme.surfaceContainerHighest,
+    );
 
 Color _glassIncomingBubble(BuildContext context) {
   final dark = Theme.of(context).brightness == Brightness.dark;
@@ -3948,7 +3957,7 @@ Future<void> showMessageActionMenu(
     context: context,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
     color: Color.alphaBlend(
-      _accent3_600(scheme).withValues(alpha: 0.08),
+      scheme.tertiary.withValues(alpha: 0.08),
       scheme.surface,
     ),
     position: RelativeRect.fromRect(
@@ -4801,7 +4810,7 @@ class _DateSeparator extends StatelessWidget {
   }
 }
 
-class _MessageBubble extends StatefulWidget {
+class _MessageBubble extends StatelessWidget {
   final MessageModel message;
   final ApiClient? api;
   final List<AttachmentModel> threadImages;
@@ -4816,7 +4825,10 @@ class _MessageBubble extends StatefulWidget {
   /// Part I: whether to render the delivery-status line.
   final bool showStatus;
 
-  final double timestampRevealProgress;
+  final Animation<double> timestampReveal;
+  final bool liquidGlass;
+  final bool miuix;
+  final MiuixColors? miuixColors;
   final bool showBubbleTail;
   final bool compactWithPrevious;
   final bool compactWithNext;
@@ -4853,7 +4865,10 @@ class _MessageBubble extends StatefulWidget {
     required this.showSenderAvatar,
     required this.body,
     required this.showStatus,
-    required this.timestampRevealProgress,
+    required this.timestampReveal,
+    required this.liquidGlass,
+    required this.miuix,
+    required this.miuixColors,
     required this.showBubbleTail,
     required this.compactWithPrevious,
     required this.compactWithNext,
@@ -4871,11 +4886,6 @@ class _MessageBubble extends StatefulWidget {
     this.uploadProgress,
   });
 
-  @override
-  State<_MessageBubble> createState() => _MessageBubbleState();
-}
-
-class _MessageBubbleState extends State<_MessageBubble> {
   int _imageGalleryIndex(
     AttachmentModel attachment,
     List<AttachmentModel> galleryImages,
@@ -4892,65 +4902,33 @@ class _MessageBubbleState extends State<_MessageBubble> {
 
   @override
   Widget build(BuildContext context) {
-    final message = widget.message;
-    final api = widget.api;
-    final reactions = widget.reactions;
-    final stickers = widget.stickers;
-    // Only reactions that resolve to a glyph take space: a chip with nothing to
-    // draw must not push the bubble down or force its tail.
+    final api = this.api;
     final reactionEmojis = activeReactionEmojis(reactions);
-    final reply = widget.reply;
-    final effectHint = widget.effectHint;
+    final reply = this.reply;
     final scheme = Theme.of(context).colorScheme;
-    final liquidGlass = _isLiquidGlassTheme(context);
     final fromMe = message.isFromMe;
-    final showGroupSender = !fromMe && widget.senderName != null;
+    final showGroupSender = !fromMe && senderName != null;
     final hasMedia =
         !message.isRetracted &&
         message.dateRetracted == null &&
         message.hasAttachments &&
         api != null;
-    // C24: emoji-only messages render larger and without the colored bubble
-    // (BlueBubbles-style). Mixed text + emoji stays a normal text bubble.
-    final body = widget.body;
+    final body = this.body;
     final bigEmoji = body != null && !hasMedia && isBigEmoji(body);
-    // C27: a media-only message (renderable images/stickers, no text or reply)
-    // renders as a clean media bubble — no colored chat bubble wrapping it,
-    // matching BlueBubbles. Mixed media + text keeps the normal bubble.
     final attachmentOnly =
-        hasMedia && widget.body == null && message.attachments.isNotEmpty;
-    final cleanMediaOnly =
-        attachmentOnly &&
-        message.attachments.every((a) => a.canRenderInlineImage);
-    final stickerOnly =
-        hasMedia &&
-        widget.body == null &&
-        message.attachments.isNotEmpty &&
-        message.attachments.every((a) => a.isStickerLike);
+        hasMedia && body == null && message.attachments.isNotEmpty;
     final interactiveOnly =
         (message.isInteractiveApp || message.isEmbeddedMedia) &&
-        widget.body == null &&
+        body == null &&
         !hasMedia;
-    // C37: handwriting / Digital Touch ship their rendered media as the
-    // attachment — show it with no chat bubble behind it (like a sticker).
-    final embeddedMedia =
-        message.isEmbeddedMedia && hasMedia && widget.body == null;
-    final stripBubble =
-        bigEmoji ||
-        attachmentOnly ||
-        cleanMediaOnly ||
-        stickerOnly ||
-        interactiveOnly ||
-        embeddedMedia;
-    final miuix = maybeIsMiuixTheme(context, listen: true);
-    final miuixColors = miuix ? MiuixTheme.of(context).colors : null;
+    final stripBubble = bigEmoji || attachmentOnly || interactiveOnly;
     final bubbleColor = stripBubble
         ? Colors.transparent
         : miuix
         ? (fromMe ? miuixColors!.primary : miuixColors!.surfaceContainer)
         : liquidGlass
         ? (fromMe ? scheme.primary : _glassIncomingBubble(context))
-        : (fromMe ? _accent1_600(scheme) : _accent2_600(scheme));
+        : (fromMe ? scheme.primary : scheme.secondary);
     final textColor = miuix
         ? (fromMe ? miuixColors!.onPrimary : miuixColors!.onSurfaceContainer)
         : liquidGlass
@@ -4964,23 +4942,19 @@ class _MessageBubbleState extends State<_MessageBubble> {
     final messageImages = message.attachments
         .where((a) => a.canRenderInlineImage)
         .toList(growable: false);
-    final galleryImages = widget.threadImages.isEmpty
-        ? messageImages
-        : widget.threadImages;
-    // Local copies so Dart can flow-promote the nullable presentation fields.
-    final sender = widget.senderName;
-    final senderText = sender ?? '';
-    final bodyText = widget.body;
+    final galleryImages = threadImages.isEmpty ? messageImages : threadImages;
+    final senderText = senderName ?? '';
+    final bodyText = body;
     final effect = effectHint;
     final bodyUrls = bodyText == null ? const <String>[] : urlsInText(bodyText);
     final previewUrl = bodyUrls.length == 1 ? bodyUrls.first : null;
     final hasLinkAttachment = message.attachments.any((a) => a.isLinkPreview);
-    final tightTop = widget.compactWithPrevious && !widget.showSenderName;
-    final tightBottom = widget.compactWithNext && !widget.showStatus;
+    final tightTop = compactWithPrevious && !showSenderName;
+    final tightBottom = compactWithNext && !showStatus;
     final bubbleTopPadding = tightTop ? 0.5 : 2.0;
     final bubbleBottomPadding = tightBottom ? 0.5 : 2.0;
     final groupOutgoingWithoutFooter =
-        widget.isGroup && fromMe && !widget.showStatus && effectHint == null;
+        isGroup && fromMe && !showStatus && effectHint == null;
     final rowTopPadding = tightTop ? 0.5 : 3.0;
     final rowBottomPadding = groupOutgoingWithoutFooter
         ? (tightBottom ? 0.5 : 1.0)
@@ -5009,7 +4983,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
             galleryImages: galleryImages,
             galleryIndexFor: (a) => _imageGalleryIndex(a, galleryImages),
             onLongPress: (position, attachment) =>
-                widget.onActions(position, attachment),
+                onActions(position, attachment),
           ),
         ),
       if (hasMedia)
@@ -5028,7 +5002,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                     ? _imageGalleryIndex(a, galleryImages)
                     : 0,
                 onLongPress: (position, attachment) =>
-                    widget.onActions(position, attachment),
+                    onActions(position, attachment),
               ),
             ),
     ];
@@ -5064,7 +5038,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
             padding: const EdgeInsets.only(top: 2, left: 4, right: 4),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: widget.onPlayEffect,
+              onTap: onPlayEffect,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -5094,7 +5068,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
           color: bubbleColor,
           fromMe: fromMe,
           showTail:
-              widget.showBubbleTail ||
+              showBubbleTail ||
               reactionEmojis.isNotEmpty ||
               stickers.isNotEmpty,
           liquidGlass: liquidGlass,
@@ -5185,23 +5159,23 @@ class _MessageBubbleState extends State<_MessageBubble> {
     // Invisible Ink covers the message with shimmering "dust" until tapped;
     // the others are one-shot bubble animations replayed from the label.
     final Widget effectedBubble =
-        widget.sendEffect == MessageSendEffect.invisibleInk
+        sendEffect == MessageSendEffect.invisibleInk
         ? _InvisibleInkBubble(
-            trigger: widget.effectTrigger,
+            trigger: effectTrigger,
             coverColor: stripBubble ? const Color(0xFF8E8E93) : bubbleColor,
             radius: stripBubble ? 12 : 18,
             child: bubbleWithOverlays,
           )
         : _EffectBubble(
-            effect: widget.sendEffect,
-            trigger: widget.effectTrigger,
+            effect: sendEffect,
+            trigger: effectTrigger,
             child: bubbleWithOverlays,
           );
 
     // C63: while an attachment send is uploading, overlay a progress ring on
     // the bubble; when it failed, dim the media and show a tappable "not
     // delivered" badge right on it (plus the footer's retry line).
-    final uploadProgress = widget.uploadProgress;
+    final uploadProgress = this.uploadProgress;
     final sendingUpload =
         uploadProgress != null &&
         message.hasAttachments &&
@@ -5215,7 +5189,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
       overlay: sendingUpload
           ? IgnorePointer(child: _UploadProgressBadge(progress: uploadProgress))
           : failedAttachmentSend
-          ? _SendFailedBadge(onRetry: widget.onRetry)
+          ? _SendFailedBadge(onRetry: onRetry)
           : null,
       child: effectedBubble,
     );
@@ -5226,7 +5200,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
           : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (showGroupSender && widget.showSenderName && senderText.isNotEmpty)
+        if (showGroupSender && showSenderName && senderText.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(left: 2, bottom: 2, top: 2),
             child: Text(
@@ -5244,9 +5218,9 @@ class _MessageBubbleState extends State<_MessageBubble> {
         if (reply != null)
           _ReplyPreviewBlock(
             reply: reply,
-            api: widget.api,
+            api: api,
             fromMe: fromMe,
-            onTap: () => widget.onReplyTap(reply.targetGuid),
+            onTap: () => onReplyTap(reply.targetGuid),
           ),
         statusBubble,
         ?effectLabel,
@@ -5269,13 +5243,13 @@ class _MessageBubbleState extends State<_MessageBubble> {
             ),
             child: KeyedSubtree(
               key: ValueKey(
-                'footer:${widget.showStatus}:'
+                'footer:$showStatus:'
                 '${deliveryStateFor(message).name}:${message.isEdited}',
               ),
               child: _Footer(
                 message: message,
-                showStatus: widget.showStatus,
-                onRetry: widget.onRetry,
+                showStatus: showStatus,
+                onRetry: onRetry,
               ),
             ),
           ),
@@ -5285,7 +5259,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
     // C64: every bubble opens the unified menu on long-press — media bubbles
     // included (their tiles pass the pressed attachment through onActions).
     final messageColumn = LinuxContextActions(
-      onOpen: (position) => widget.onActions(position),
+      onOpen: (position) => onActions(position),
       child: Tooltip(
         message: isLinuxDesktop && message.dateCreated != null
             ? _threadTimestampLabel(
@@ -5295,8 +5269,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
             : '',
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onLongPressStart: (details) =>
-              widget.onActions(details.globalPosition),
+          onLongPressStart: (details) => onActions(details.globalPosition),
           child: messageColumnBody,
         ),
       ),
@@ -5313,7 +5286,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                     : (message.handleId ??
                           MicaLocalizations.of(context).t('common.unknown')),
                 handle: message.handleId,
-                showAvatar: widget.showSenderAvatar,
+                showAvatar: showSenderAvatar,
               ),
               const SizedBox(width: 8),
               Flexible(child: messageColumn),
@@ -5354,7 +5327,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                 rowBottomPadding,
               ),
               decoration: BoxDecoration(
-                color: widget.highlighted
+                color: highlighted
                     ? scheme.tertiary.withValues(alpha: 0.24)
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(24),
@@ -5378,35 +5351,36 @@ class _MessageBubbleState extends State<_MessageBubble> {
       label: semanticLabel,
       child: SizedBox(
         width: double.infinity,
-        child: Stack(
-          alignment: Alignment.centerRight,
-          children: [
-            if (timestamp != null)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Opacity(
-                      opacity: widget.timestampRevealProgress,
-                      child: Transform.translate(
-                        offset: Offset(
-                          18 * (1 - widget.timestampRevealProgress),
-                          0,
+        child: AnimatedBuilder(
+          animation: timestampReveal,
+          child: bubbleContent,
+          builder: (context, cachedBubble) {
+            final progress = timestampReveal.value;
+            return Stack(
+              alignment: Alignment.centerRight,
+              children: [
+                if (timestamp != null && progress > 0)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Opacity(
+                          opacity: progress,
+                          child: Transform.translate(
+                            offset: Offset(18 * (1 - progress), 0),
+                            child: _RevealTimestampLabel(label: timestamp),
+                          ),
                         ),
-                        child: _RevealTimestampLabel(label: timestamp),
                       ),
                     ),
                   ),
+                Transform.translate(
+                  offset: Offset(fromMe ? -56 * progress : 0, 0),
+                  child: cachedBubble,
                 ),
-              ),
-            Transform.translate(
-              offset: Offset(
-                fromMe ? -56 * widget.timestampRevealProgress : 0,
-                0,
-              ),
-              child: bubbleContent,
-            ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -5950,7 +5924,7 @@ class _ReplyPreviewBlock extends StatelessWidget {
   }
 }
 
-class _ReplyMediaThumb extends StatefulWidget {
+class _ReplyMediaThumb extends StatelessWidget {
   final ApiClient api;
   final AttachmentModel attachment;
 
@@ -5961,51 +5935,13 @@ class _ReplyMediaThumb extends StatefulWidget {
   });
 
   @override
-  State<_ReplyMediaThumb> createState() => _ReplyMediaThumbState();
-}
-
-class _ReplyMediaThumbState extends State<_ReplyMediaThumb> {
-  Uint8List? _bytes;
-  int _gen = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(covariant _ReplyMediaThumb oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.attachment.guid != widget.attachment.guid) {
-      _bytes = null;
-      _load();
-    }
-  }
-
-  void _load() {
-    final key = MediaCache.previewMediaKey(widget.attachment);
-    final hit = MediaCache.instance.memoryHit(key);
-    if (hit != null && hit.isNotEmpty) {
-      _bytes = hit;
-      return;
-    }
-    final gen = ++_gen;
-    unawaited(
-      MediaCache.instance
-          .attachmentPreview(widget.api, widget.attachment)
-          .then((bytes) {
-            if (!mounted || gen != _gen || bytes.isEmpty) return;
-            setState(() => _bytes = bytes);
-          })
-          .catchError((_) {}),
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final bytes = _bytes;
+    final fallbackIcon = Icon(
+      attachment.isVideo ? Icons.videocam_outlined : Icons.photo_outlined,
+      size: 16,
+      color: scheme.onSurfaceVariant,
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: SizedBox(
@@ -6016,23 +5952,21 @@ class _ReplyMediaThumbState extends State<_ReplyMediaThumb> {
           children: [
             ColoredBox(
               color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-              child: bytes != null
-                  ? Image.memory(
-                      bytes,
-                      fit: BoxFit.cover,
-                      cacheWidth: 96,
-                      gaplessPlayback: true,
-                      filterQuality: FilterQuality.low,
-                    )
-                  : Icon(
-                      widget.attachment.isVideo
-                          ? Icons.videocam_outlined
-                          : Icons.photo_outlined,
-                      size: 16,
-                      color: scheme.onSurfaceVariant,
-                    ),
+              child: CachedAttachmentImage(
+                api: api,
+                attachment: attachment,
+                placeholderBuilder: (_) => fallbackIcon,
+                errorBuilder: (_) => fallbackIcon,
+                builder: (_, bytes) => Image.memory(
+                  bytes,
+                  fit: BoxFit.cover,
+                  cacheWidth: 96,
+                  gaplessPlayback: true,
+                  filterQuality: FilterQuality.low,
+                ),
+              ),
             ),
-            if (widget.attachment.isVideo)
+            if (attachment.isVideo)
               Center(
                 child: Container(
                   width: 18,
@@ -6532,7 +6466,7 @@ class _VoiceRecordingBarState extends State<_VoiceRecordingBar> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (_isLiquidGlassTheme(context)) {
+    if (maybeIsGlassTheme(context, listen: true)) {
       final bar = Container(
         margin: const EdgeInsets.fromLTRB(10, 6, 10, 10),
         child: Row(
@@ -6606,9 +6540,12 @@ class _VoiceRecordingBarState extends State<_VoiceRecordingBar> {
       return SafeArea(top: false, child: RepaintBoundary(child: bar));
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final outerColor = dark ? _accent2_800(scheme) : _accent1_500(scheme);
-    final inputColor = _accent1_10(scheme);
-    final inputIconColor = _accent1_800(scheme);
+    final inkWash = maybeIsInkWashTheme(context, listen: true);
+    final outerColor = dark
+        ? _accent2_800(scheme, inkWash: inkWash)
+        : scheme.primary;
+    final inputColor = _accent1_10(scheme, inkWash: inkWash);
+    final inputIconColor = scheme.primary;
     final bar = Container(
       margin: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       child: Row(
@@ -6694,7 +6631,7 @@ class _VoiceRecordingBarState extends State<_VoiceRecordingBar> {
               : IconButton.filled(
                   tooltip: MicaLocalizations.of(context).t('chat.stop'),
                   style: IconButton.styleFrom(
-                    backgroundColor: _accent3_500(scheme),
+                    backgroundColor: scheme.tertiary,
                     foregroundColor: scheme.onTertiary,
                     fixedSize: const Size(52, 52),
                   ),
@@ -6731,7 +6668,7 @@ class _VoiceReviewBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (_isLiquidGlassTheme(context)) {
+    if (maybeIsGlassTheme(context, listen: true)) {
       final bar = Container(
         margin: const EdgeInsets.fromLTRB(10, 6, 10, 10),
         child: Row(
@@ -6800,9 +6737,12 @@ class _VoiceReviewBar extends StatelessWidget {
       return SafeArea(top: false, child: RepaintBoundary(child: bar));
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final outerColor = dark ? _accent2_800(scheme) : _accent1_500(scheme);
-    final inputColor = _accent1_10(scheme);
-    final inputIconColor = _accent1_800(scheme);
+    final inkWash = maybeIsInkWashTheme(context, listen: true);
+    final outerColor = dark
+        ? _accent2_800(scheme, inkWash: inkWash)
+        : scheme.primary;
+    final inputColor = _accent1_10(scheme, inkWash: inkWash);
+    final inputIconColor = scheme.primary;
     final bar = Container(
       margin: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       child: Row(
@@ -6884,7 +6824,7 @@ class _VoiceReviewBar extends StatelessWidget {
               : IconButton.filled(
                   tooltip: MicaLocalizations.of(context).t('chat.send'),
                   style: IconButton.styleFrom(
-                    backgroundColor: _accent3_500(scheme),
+                    backgroundColor: scheme.tertiary,
                     foregroundColor: scheme.onTertiary,
                     fixedSize: const Size(52, 52),
                   ),
@@ -7134,19 +7074,23 @@ class _ComposerState extends State<_Composer> {
       return _buildMiuixComposer(context);
     }
 
-    if (_isLiquidGlassTheme(context)) {
+    if (maybeIsGlassTheme(context, listen: true)) {
       return _buildLiquidComposer(context);
     }
 
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final outerColor = dark ? _accent2_800(scheme) : _accent1_500(scheme);
-    final attachIconColor = context.watch<ThemeController>().useLinuxTheme
+    final theme = context.watch<ThemeController>();
+    final inkWash = theme.useBlackWhite;
+    final outerColor = dark
+        ? _accent2_800(scheme, inkWash: inkWash)
+        : scheme.primary;
+    final attachIconColor = theme.useLinuxTheme
         ? (dark ? scheme.onSurface : scheme.onPrimary)
         : dark
-        ? _accent1_50(scheme)
+        ? MicaGoTheme.tintedPageSurface(scheme, inkWash: inkWash)
         : scheme.onPrimary;
-    final inputColor = _accent1_10(scheme);
-    final inputIconColor = _accent1_800(scheme);
+    final inputColor = _accent1_10(scheme, inkWash: inkWash);
+    final inputIconColor = scheme.primary;
     final onInput = scheme.onSurface;
     final hintColor = scheme.onSurface.withValues(alpha: 0.68);
     // Linux keeps emoji visible even when the input is unfocused.
@@ -7229,7 +7173,7 @@ class _ComposerState extends State<_Composer> {
                                     ).t('chat.emoji'),
                                     visualDensity: VisualDensity.compact,
                                     color: widget.emojiOpen
-                                        ? _accent3_500(scheme)
+                                        ? scheme.tertiary
                                         : inputIconColor,
                                     icon: const Icon(
                                       Icons.emoji_emotions_outlined,
@@ -7266,7 +7210,7 @@ class _ComposerState extends State<_Composer> {
               opacity: widget.canSend ? 1.0 : 0.5,
               child: IconButton.filled(
                 style: IconButton.styleFrom(
-                  backgroundColor: _accent3_500(scheme),
+                  backgroundColor: scheme.tertiary,
                   foregroundColor: scheme.onTertiary,
                   fixedSize: const Size(52, 52),
                 ),

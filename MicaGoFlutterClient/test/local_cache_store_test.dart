@@ -183,13 +183,14 @@ void main() {
       await store.close();
       final legacy = await sqlite.databaseFactoryFfi.openDatabase(path);
       await legacy.execute('ALTER TABLE chats DROP COLUMN marked_unread');
+      await legacy.execute('ALTER TABLE chats DROP COLUMN unread_count');
       await legacy.execute(
         "UPDATE messages SET key=CASE WHEN guid!='' THEN 'guid:' || guid ELSE 'temp:' || temp_id END",
       );
       await legacy.execute('PRAGMA user_version=5');
       await legacy.close();
       await store.open();
-      expect(store.schemaVersion, 7);
+      expect(store.schemaVersion, 8);
       expect(await store.readMetadata('read_state.v1'), 'durable read queue');
       expect(
         await store.readMetadata('message_preferences.v1'),
@@ -829,67 +830,6 @@ void main() {
       }),
     );
     expect((await store.listMessages('chat-1')), hasLength(1));
-  });
-
-  test('synced hiding overrides always-visible debug flags', () async {
-    await store.upsertChats([
-      const ChatSummary(guid: 'noise', hasRenderableMessages: false),
-    ]);
-    expect(await store.listChats(), isEmpty);
-    expect(await store.listChats(includeDebug: true), hasLength(1));
-
-    await store.setPendingChatFlags({
-      'noise': {'always_visible': 1},
-    });
-    await store.applyPendingChatFlags();
-    expect(await store.listChats(), hasLength(1));
-
-    await store.applyChatVisibility({'noise'});
-    expect(await store.listChats(), isEmpty);
-  });
-
-  test('chat flags export + pending-restore round trip (C54)', () async {
-    await store.upsertChats([
-      const ChatSummary(guid: 'c1', lastMessageAt: 10, lastMessagePreview: 'x'),
-      const ChatSummary(guid: 'c2', lastMessageAt: 20, lastMessagePreview: 'y'),
-      const ChatSummary(
-        guid: 'plain',
-        lastMessageAt: 5,
-        lastMessagePreview: 'z',
-      ),
-    ]);
-    await store.setChatPinned('c1', true);
-    await store.applyChatVisibility({'c2'});
-
-    final exported = await store.exportChatFlags();
-    expect(exported.keys, ['c1']);
-    expect(exported.containsKey('plain'), isFalse);
-    expect(exported['c1']!['pinned'], 1);
-    expect(exported['c1']!.containsKey('hidden'), isFalse);
-
-    // Simulate a restore onto a fresh cache: pending flags applied as chats sync.
-    await store.clearAll();
-    await store.setPendingChatFlags(exported);
-    await store.upsertChats([
-      const ChatSummary(guid: 'c2', lastMessageAt: 20, lastMessagePreview: 'y'),
-    ]);
-    await store.applyPendingChatFlags();
-    // Cache clearing preserves synced visibility.
-    expect((await store.listChats()).where((c) => c.guid == 'c2'), isEmpty);
-    expect(
-      (await store.listChats(includeHidden: true)).where((c) => c.guid == 'c2'),
-      isNotEmpty,
-    );
-
-    // c1 syncs later → its pending pin now applies.
-    await store.upsertChats([
-      const ChatSummary(guid: 'c1', lastMessageAt: 10, lastMessagePreview: 'x'),
-    ]);
-    await store.applyPendingChatFlags();
-    expect(
-      (await store.listChats()).firstWhere((c) => c.guid == 'c1').isPinned,
-      isTrue,
-    );
   });
 
   test('hiddenChatCount respects accessAllowed gate', () async {
