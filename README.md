@@ -104,4 +104,7 @@ For source builds and architecture (maintained in Chinese), start with [Architec
 
 Code is licensed under [MIT](LICENSE).
 
+<p align="center">
 Made with ❤️ for everyone.
+</p>
+
