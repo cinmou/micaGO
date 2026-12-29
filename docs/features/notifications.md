@@ -10,19 +10,15 @@ Windows 运行时通过自己的实时连接显示原生通知，不依赖 FCM�
 
 Linux 在进程仍运行且窗口不在前台时，通过现有 WebSocket 和桌面通知服务显示通知，不依赖 FCM 或 Android 保活。关闭窗口仅最小化，显式退出后不能收通知。通知按会话替换、按消息去重，正文转义为文本。通知头像优先使用发送者头像，其次使用会话头像，生成透明外角的圆形 PNG 遮罩并按图片内容缓存。文件不可用时使用默认应用图标。隐藏全部预览时省略联系人头像。遵守已有预览、静音、隐藏与已读规则；完全隐藏预览时使用通用应用标题。点击校验当前设备身份后打开会话并尝试恢复窗口，Wayland 是否允许前置由桌面决定。具备有效会话与时间戳的通知提供“标为已读”操作按钮，复用 `handleNotificationAction` 推进已读并按截止时间清理对应通知；桌面通知协议不支持内联回复输入框，因此不提供通知内回复。打开、标读、静音、隐藏、解绑或凭据撤销会清理对应通知，标读截止点不能删除更新的通知；通知服务不可用时不影响消息连接。
 
-服务端支持 `none`（关闭）、`webhook`、`fcm` 和 `unifiedpush`。HMS、Harmony Push 的未实现占位已移除，新配置和设备注册不接受这些渠道；旧配置中的 `hms` 段会被忽略，废弃的默认渠道回退为 `none`。FCM 未配置或服务账号无效时不列为可用投递渠道。
+服务端支持 `none`（关闭）、`webhook`、`fcm` 和 `unifiedpush`；旧配置中的废弃 `hms` 段会被忽略。FCM 未配置或服务账号无效时不列为可用投递渠道。
 
 ## UnifiedPush
 
-`unifiedpush` 渠道发送标准 Web Push：载荷与 FCM data 相同的扁平字段，按 RFC 8291 加密到设备公钥，用 VAPID 签名。VAPID 私钥首次加载时生成于 `~/.micago/vapid_private_key.pem`，文件损坏时报错而不是静默重建。客户端通过 `GET /api/push/unifiedpush` 取 VAPID 公钥，注册时 pushToken 为 `{endpoint,p256dh,auth}` JSON；服务端只接受 https endpoint，不跟随重定向，404/410 时清除该设备令牌，设备列表只返回 `pushEndpointHost`。
+`unifiedpush` 渠道发送标准 Web Push：载荷与 FCM data 相同的扁平字段，按 RFC 8291 加密到设备公钥并用 VAPID 签名。VAPID 私钥首次加载时原子生成于 `~/.micago/vapid_private_key.pem`，文件损坏时报错而不是静默重建。客户端通过 `GET /api/push/unifiedpush` 获取 VAPID 公钥，注册时 `pushToken` 为 `{endpoint,p256dh,auth}` JSON；服务端在 404/410 时清除该设备令牌，设备列表只返回 `pushEndpointHost`，投递错误只记录主机与 HTTP 状态而不记录响应正文。
 
-Web Push 在连接前检查所有 DNS 解析结果。公网 IPv6 目标须位于 `2000::/3`，并排除 IETF 专用分配、文档和旧隧道网段。IPv4 映射地址按 IPv4 检查。管理员显式允许的本地推送主机仍可使用私网或回环地址。
+Mac 默认只向公网 HTTPS 推送地址投递：每次建连前校验全部 DNS 解析结果（IPv6 限 `2000::/3` 并排除保留/文档/隧道段，IPv4 映射地址按 IPv4 校验）并直连已核验 IP，不走环境代理、不跟随重定向、拒绝链路本地/组播/保留地址。局域网自建分发器须由 Mac 管理员在 `config.yaml` 的 `unifiedpush.private_hosts` 中列出准确主机名或 IP（不支持通配符，配对设备不可修改，仍校验 TLS 证书）。
 
-Android 设置 → 通知 → 推送服务列出已安装的 distributor 和内置的 “FCM (Google Play)”，另可选旧 Firebase 路径或关闭。用户需明确选择 distributor，未选择时沿用已有 Firebase 配置。选定的 distributor 失败时保持该选择，不自动切换推送服务。进程存活时，可见状态下由 WebSocket / delta 处理，后台则与 FCM 后台处理器一样显示本地通知并按消息去重。
-
-Mac 默认只向公网 HTTPS 推送地址投递，每次建立连接时校验全部 DNS 结果并直连已核验的 IP，不经过环境代理，不跟随重定向。局域网自建分发器需由 Mac 管理员在 config.yaml 的 `unifiedpush.private_hosts` 列出准确主机名或 IP，例如 `private_hosts: [ntfy.home.example]`。该允许列表不能由配对设备修改，不支持通配符；允许私有主机仍校验 TLS 证书。链路本地、组播和保留地址不接受。
-
-VAPID 私钥原子写入，多个进程首次加载时复用同一份完整密钥。投递错误只记录主机和 HTTP 状态，不记录推送服务响应正文，避免能力 URL 被响应回显到日志。
+Android「设置 → 通知 → 推送服务」列出已安装分发器与内置的 `FCM (Google Play)`，也可保留旧 Firebase 路径或关闭。分发器需由用户显式选择，失败时保持当前选择不自动切换。前台/进程存活且会话可见时由 WebSocket / delta 处理；后台与 FCM 后台处理器共用本地通知展示与按消息去重逻辑。
 
 技术取舍见 [ADR 0005](../decisions/0005-unifiedpush.md)。
 

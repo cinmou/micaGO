@@ -110,11 +110,11 @@ sudo zypper install ./micaGO-<version>-Linux-x86_64.rpm
 cd MicaGoFlutterClient/linux/packaging/aur && makepkg -si
 ```
 
-> `.deb` 与 `.rpm` 会自动安装到 `/opt/micago`、创建 `/usr/bin/micaGO` 命令并注册桌面入口与图标（随后续 CI 发版产物提供；各发行版仍可继续使用便携版 `micaGO-<version>-Linux.tar.gz`）。
+> `.deb` 与 `.rpm` 会自动安装到 `/opt/micago`、创建 `/usr/bin/micaGO` 命令并注册桌面入口与图标；各发行版也可继续使用便携版 `micaGO-<version>-Linux.tar.gz`。
 
 下载 Mac 与对应客户端，把 Companion 放进应用程序，授权并启动后端，再生成邀请供客户端扫码或粘贴 JSON。[快速上手](docs/getting-started.zh-Hans.md)有完整步骤。
 
-开发从[架构](docs/ARCHITECTURE.md)、[构建测试发布](docs/DEVELOPMENT.md)进入，再按任务阅读功能和平台说明，不必先读全部文档。
+开发从[架构](docs/ARCHITECTURE.md)和[构建测试发布](docs/DEVELOPMENT.md)进入，再按需阅读对应功能与平台文档。
 
 ## 致谢
 

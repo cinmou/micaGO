@@ -11,7 +11,7 @@ import (
 )
 
 // Version is the semantic version of the backend. Bumped per milestone.
-var Version = "v1.0.2"
+var Version = "v1.1.0"
 
 // BuildNumber is the monotonic build number aligned with Flutter, macOS Companion, and Windows.
 var BuildNumber = 130

@@ -18,7 +18,7 @@ micaGO Companion 创建 v4 配对邀请，内容包括可用的 LAN / Public 地
 
 设备 TLS 端口是配置端口加一，最低 TLS 版本为 1.2。HTTP 不对局域网开放。不要通过关闭证书校验或退回明文来解决连接失败。
 
-REST 和原生 WebSocket 都在 `Authorization: Bearer …` 中传递凭据。URL 查询参数令牌和 `--disable-auth` 已移除。仓库里的 Web 构建相关代码不代表目前有可用、安全配对的网页客户端。
+REST 和原生 WebSocket 都在 `Authorization: Bearer …` 中传递凭据，不支持 URL 查询参数令牌或无鉴权模式。
 
 ## 线路如何选择
 
@@ -45,8 +45,6 @@ Flutter 后台通知操作按当前网络顺序尝试已保存的候选线路（
 Android 默认使用独立的无生物识别限制 AndroidKeyStore AES-256-GCM 原子文件（`micago_hw_credentials_v1`）保存凭据，旧版 `flutter_secure_storage` 中的凭据会在首次读取后平滑迁移；非机密偏好不写入 Keystore。若此前正常设备被误困在兼容模式，重新配对探测硬件 Keystore 正常后会自动退出兼容模式。仅当设备硬件 Keystore 确实不可用时，才经用户明确同意改用软件加密存储；不能自动回退到明文。Windows 用 Credential Manager，普通连接配置文件不包含凭据。Linux 的存储行为需要在目标桌面环境核对。
 
 Linux 使用系统 Secret Service 保存设备凭据。读取已有配对及开始新配对时，先通过 D-Bus 激活 `org.freedesktop.secrets`。若该服务名不能自动激活，则尝试 KDE 已安装的 `org.kde.secretservicecompat`，由 KSecretD 提供标准接口。兑换一次性邀请码前，复用安全存储读写探针确认凭据能写入并读回。服务不可用或密钥环锁定时给出对应提示，保留已有凭据，用户恢复服务后可重试。
-
-客户端设置备份不携带设备凭据和待同步操作队列。恢复设置后仍需建立有效配对。
 
 设备凭据只能访问明确允许的聊天、消息、附件和自身设备接口。全局通知预览、同步范围/深度、同步规则、同步策略和测试联系人的修改由 Mac 本机管理员执行，设备调用返回 403。读取同步设置、规则及测试联系人状态仍允许。`PUT /api/chats/mute` 单独允许设备修改聊天静音（仅更新推送模式）；`PUT /api/sync/settings` 对已配对设备仅允许修改 `allowSmsSend`，其余同步配置保持原值不变。
 

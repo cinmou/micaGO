@@ -16,8 +16,6 @@
 
 ## 边界
 
-当前没有网页客户端或 Telegram 入口。目录中的平台工程、历史设想和实验代码都不能当作已经发布的能力。
-
-这份记录整理现有组件边界，不推测当初选择 WinUI 而非其他 UI 框架的完整过程。
+内嵌网页端由 `micago-server` 按需提供（默认关闭，密码登录）；当前不提供 Telegram 入口。仓库中的未验收平台工程或实验代码不代表已发布能力。
 
 证据：[架构](../ARCHITECTURE.md)、[Flutter](../platforms/flutter.md)、[Windows](../platforms/windows.md)。

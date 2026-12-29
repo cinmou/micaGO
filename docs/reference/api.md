@@ -1,6 +1,6 @@
 # API 阅读导航
 
-这页记录接口分工和容易误用的规则。路由是否存在以 [router.go](../../MicaGoServer/micago-server/internal/httpapi/router.go) 为准；JSON 字段以 [store/models.go](../../MicaGoServer/micago-server/internal/store/models.go) 和对应 handler 为准。新增接口时更新相关功能说明，不再追加一个版本规格。
+这页记录接口分工和容易误用的规则。路由以 [router.go](../../MicaGoServer/micago-server/internal/httpapi/router.go) 为准，JSON 字段以 [store/models.go](../../MicaGoServer/micago-server/internal/store/models.go) 和对应 handler 为准。
 
 ## 鉴权
 
