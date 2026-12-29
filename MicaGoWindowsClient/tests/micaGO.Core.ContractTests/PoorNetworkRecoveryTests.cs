@@ -67,7 +67,7 @@ internal static class PoorNetworkRecoveryTests
             await using var sync = new RealtimeSyncService(api, cache);
 
             var live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            sync.StatusChanged += (_, s) => { if (s == "Live") live.TrySetResult(); };
+            sync.StatusChanged += (_, s) => { if (s == RealtimeSyncStatus.Live) live.TrySetResult(); };
 
             api.AddMessage("m-init", "chat-1", 1000);
             sync.Start();
@@ -85,7 +85,7 @@ internal static class PoorNetworkRecoveryTests
                 "in-stream delta skipped log");
 
             var afterFail = sync.GetDiagnostics();
-            Equal("Live", afterFail.Status);
+            Equal(RealtimeSyncStatus.Live.ToString(), afterFail.Status.ToString());
             Equal(initialReconnects.ToString(), afterFail.ReconnectCount.ToString());
 
             api.AddMessage("m-next-2", "chat-1", 3000);
@@ -116,7 +116,7 @@ internal static class PoorNetworkRecoveryTests
             await using var sync = new RealtimeSyncService(api, cache, credentialRejected: () => rejected);
 
             var live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            sync.StatusChanged += (_, s) => { if (s == "Live") live.TrySetResult(); };
+            sync.StatusChanged += (_, s) => { if (s == RealtimeSyncStatus.Live) live.TrySetResult(); };
 
             sync.Start();
             await live.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -167,7 +167,7 @@ internal static class PoorNetworkRecoveryTests
             await using var sync = new RealtimeSyncService(api, cache, chatPrefs, readState: readState);
 
             var live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            sync.StatusChanged += (_, s) => { if (s == "Live") live.TrySetResult(); };
+            sync.StatusChanged += (_, s) => { if (s == RealtimeSyncStatus.Live) live.TrySetResult(); };
 
             api.AddMessage("m-chaos-0", "chat-1", 1000);
             sync.Start();
@@ -357,6 +357,8 @@ internal static class PoorNetworkRecoveryTests
         public Task<ReadState> GetReadStateAsync(CancellationToken ct = default) =>
             FailReadState is { } ex ? Task.FromException<ReadState>(ex) : Task.FromResult(new ReadState("srv", 1, []));
         public Task<ChatPreferences> PatchChatPreferencesAsync(ChatPreferenceMutation mutation, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task SetChatsMutedAsync(IReadOnlyList<string> chatGuids, bool muted, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<HashSet<string>> GetMutedChatGuidsAsync(CancellationToken cancellationToken = default) => Task.FromResult(new HashSet<string>(StringComparer.Ordinal));
         public Task<MessagePreferences> PatchMessagePreferencesAsync(MessagePreferenceMutation mutation, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ReadState> PatchReadStateAsync(ReadStateMutation mutation, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<ChatSummary>> GetChatsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ChatSummary>>([]);

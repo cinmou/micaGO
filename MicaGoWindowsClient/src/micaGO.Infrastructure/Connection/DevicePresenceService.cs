@@ -53,7 +53,7 @@ public sealed class DevicePresenceService : IDisposable
                 {
                     if(!registered)
                     {
-                        var background=await _cache.GetSettingAsync("settings.tray",cancellationToken)=="true";
+                        var background=await _cache.GetSettingAsync(SettingKeys.Tray,cancellationToken)=="true";
                         await api.RegisterDeviceAsync(CreateRegistration(profile,id,background),cancellationToken);
                         registered=true;
                     }

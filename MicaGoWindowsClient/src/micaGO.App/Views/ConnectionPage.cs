@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using MicaGo.App.Services;
 using MicaGo.Core.Connection;
+using MicaGo.Core.Models;
 using MicaGo.Infrastructure.Connection;
 
 namespace MicaGo.App.Views;
@@ -82,7 +83,7 @@ public sealed class ConnectionPage : Page
         if (_restoreAttempted) return;
         _restoreAttempted = true;
         await AppServices.Current.Cache.InitializeAsync();
-        var language = await AppServices.Current.Cache.GetSettingAsync("settings.language");
+        var language = await AppServices.Current.Cache.GetSettingAsync(SettingKeys.Language);
         if (!string.IsNullOrWhiteSpace(language)) AppServices.Current.Localization.SetLanguage(language);
         ApplyText();
         if (AppServices.Current.Connection.TokenRejected) await ShowRejectedDialogAsync();

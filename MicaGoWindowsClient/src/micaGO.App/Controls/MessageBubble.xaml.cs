@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -10,6 +9,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using MicaGo.App.Services;
 using MicaGo.Core.Models;
+using MicaGo.Core.Utilities;
 using Windows.Storage;
 using Windows.Storage.Streams;
 
@@ -29,9 +29,7 @@ public sealed partial class MessageBubble : UserControl
     private const double MediaMaxHeight = 306;
     private const double StickerMaxSize = 180;
     private const int ThumbnailCacheLimit = 96;
-    private static readonly Dictionary<string, BitmapImage> ThumbnailCache = [];
-    private static readonly LinkedList<string> ThumbnailLru = [];
-    private static readonly object ThumbnailGate = new();
+    private static readonly LruCache<string, BitmapImage> ThumbnailCache = new(ThumbnailCacheLimit, StringComparer.OrdinalIgnoreCase);
 
     // Transient invisible-ink state, reset when another chat is opened.
     private static readonly HashSet<string> RevealedInkKeys = [];
@@ -55,7 +53,12 @@ public sealed partial class MessageBubble : UserControl
     public static void RefreshAppearance() => AppearanceChanged?.Invoke(null, EventArgs.Empty);
 
     /// <summary>Clears transient per-thread effect state when another chat opens.</summary>
-    public static void ClearPrivateMedia() { lock (ThumbnailGate) { ThumbnailCache.Clear(); ThumbnailLru.Clear(); } ResetTransientState(); }
+    public static void ClearPrivateMedia()
+    {
+        ThumbnailCache.Clear();
+        Ui.ClearAvatarCache();
+        ResetTransientState();
+    }
 
     public static void ResetTransientState()
     {
@@ -97,6 +100,14 @@ public sealed partial class MessageBubble : UserControl
         };
         Loaded += (_, _) => AppearanceChanged += OnAppearanceChanged;
         Unloaded += (_, _) => AppearanceChanged -= OnAppearanceChanged;
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_message is { } message && !message.IsSeparator && !message.IsPresentationSystem && MediaPanel.Children.Count > 0)
+            {
+                var body = MessageSemantics.VisibleText(message.Text);
+                BuildMediaPanel(message, !message.IsRetracted && message.Media.Count > 0, body.Length > 0);
+            }
+        };
     }
 
     private void OnAppearanceChanged(object? sender, EventArgs e)
@@ -234,19 +245,22 @@ public sealed partial class MessageBubble : UserControl
 
         SenderAvatar.Visibility = message.ShowSenderAvatar ? Visibility.Visible : Visibility.Collapsed;
         SenderAvatar.DisplayName = senderName;
-        SenderAvatar.ProfilePicture = null;
-        if (message.ShowSenderAvatar && !string.IsNullOrWhiteSpace(message.SenderAvatarPath))
-        {
-            _ = LoadAvatarAsync(message);
-        }
+        SenderAvatar.ProfilePicture = message.ShowSenderAvatar ? Ui.Image(message.SenderAvatarPath) : null;
     }
 
     private void ApplyReply(Message message)
     {
         var hasReply = !string.IsNullOrWhiteSpace(message.ReplyPreview);
         ReplyPanel.Visibility = hasReply ? Visibility.Visible : Visibility.Collapsed;
-        FlagEmojiTextRenderer.SetText(ReplyText, message.ReplyPreview ?? string.Empty, ReplyText.FontSize,
-            AppServices.Current.Appearance.TwemojiFlagsEnabled);
+        if (hasReply)
+        {
+            FlagEmojiTextRenderer.SetText(ReplyText, message.ReplyPreview!, ReplyText.FontSize,
+                AppServices.Current.Appearance.TwemojiFlagsEnabled);
+        }
+        else if (ReplyText.Blocks.Count > 0)
+        {
+            ReplyText.Blocks.Clear();
+        }
 
         var media = hasReply ? message.ReplyAttachment : null;
         if (media is not null && (media.IsImage || media.IsVideo))
@@ -319,6 +333,11 @@ public sealed partial class MessageBubble : UserControl
             : outgoing ? AppServices.Current.Appearance.BubbleFollowsSystem ? "Sent" : "CustomColor"
             : "Received", false);
         Bubble.Visibility = hasBody ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasBody)
+        {
+            if (BodyText.Blocks.Count > 0) BodyText.Blocks.Clear();
+            return;
+        }
         if (message.IsBigEmoji)
         {
             Bubble.Padding = new Thickness(2, 6, 2, 6);
@@ -410,7 +429,7 @@ public sealed partial class MessageBubble : UserControl
             return CreateCardTile(
                 attachment.IsVoiceMessage ? "\uE767" : "\uE8D6",
                 attachment.IsVoiceMessage ? VoiceMessageLabel() : attachment.FileName,
-                SizeLabel(attachment.Size),
+                ByteSizeFormatter.Format(attachment.Size),
                 onTap: () => OpenInViewerAsync(message, attachment));
         }
         if (attachment.IsLocation)
@@ -422,7 +441,7 @@ public sealed partial class MessageBubble : UserControl
         {
             return new LinkPreviewCard(attachment.FileName, compact: true);
         }
-        return CreateCardTile("\uE8A5", attachment.FileName, SizeLabel(attachment.Size),
+        return CreateCardTile("\uE8A5", attachment.FileName, ByteSizeFormatter.Format(attachment.Size),
             onTap: () => OpenFileAsync(attachment));
     }
 
@@ -600,15 +619,11 @@ public sealed partial class MessageBubble : UserControl
     private async Task LoadTileImageAsync(Message message, Attachment attachment, Action<BitmapImage, bool> apply)
     {
         if (!AppServices.Current.Media.AccessAllowed) return;
-        lock (ThumbnailGate)
+        if (ThumbnailCache.TryGet(attachment.Id, out var cached))
         {
-            if (ThumbnailCache.TryGetValue(attachment.Id, out var cached))
-            {
-                TouchThumbnail(attachment.Id);
-                // Memory hits render directly with no fade (Flutter C51 rule).
-                apply(cached, true);
-                return;
-            }
+            // Memory hits render directly with no fade (Flutter C51 rule).
+            apply(cached, true);
+            return;
         }
 
         try
@@ -633,28 +648,13 @@ public sealed partial class MessageBubble : UserControl
             var bitmap = new BitmapImage { DecodePixelWidth = 720 };
             await bitmap.SetSourceAsync(stream);
             if (!AppServices.Current.Media.AccessAllowed) return;
-            lock (ThumbnailGate)
-            {
-                ThumbnailCache[attachment.Id] = bitmap;
-                TouchThumbnail(attachment.Id);
-                while (ThumbnailCache.Count > ThumbnailCacheLimit && ThumbnailLru.First is { } oldest)
-                {
-                    ThumbnailLru.RemoveFirst();
-                    ThumbnailCache.Remove(oldest.Value);
-                }
-            }
+            ThumbnailCache.Set(attachment.Id, bitmap);
             if (_message?.PresentationKey == message.PresentationKey)
             {
                 apply(bitmap, false);
             }
         }
         catch { }
-    }
-
-    private static void TouchThumbnail(string key)
-    {
-        ThumbnailLru.Remove(key);
-        ThumbnailLru.AddLast(key);
     }
 
     private async Task OpenInViewerAsync(Message message, Attachment attachment)
@@ -697,8 +697,15 @@ public sealed partial class MessageBubble : UserControl
         var reactions = message.Reactions ?? [];
         var visible = reactions.Count > 0;
         ReactionChip.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        FlagEmojiTextRenderer.SetText(ReactionText, string.Join(" ", reactions), 13,
-            AppServices.Current.Appearance.TwemojiFlagsEnabled);
+        if (visible)
+        {
+            FlagEmojiTextRenderer.SetText(ReactionText, string.Join(" ", reactions), 13,
+                AppServices.Current.Appearance.TwemojiFlagsEnabled);
+        }
+        else if (ReactionText.Blocks.Count > 0)
+        {
+            ReactionText.Blocks.Clear();
+        }
         // The chip overlays the bubble's top corner on the side opposite the
         // sender, exactly like the Flutter client's _ReactionChips placement.
         ReactionChip.HorizontalAlignment = outgoing ? HorizontalAlignment.Left : HorizontalAlignment.Right;
@@ -929,31 +936,6 @@ public sealed partial class MessageBubble : UserControl
         ToolTipService.SetToolTip(BubbleStack, stamp.ToString("f", CultureInfo.CurrentCulture));
     }
 
-    private async Task LoadAvatarAsync(Message message)
-    {
-        try
-        {
-            var file = await StorageFile.GetFileFromPathAsync(message.SenderAvatarPath!);
-            using var stream = await file.OpenAsync(FileAccessMode.Read);
-            var bitmap = new BitmapImage { DecodePixelWidth = 64 };
-            await bitmap.SetSourceAsync(stream);
-            if (_message?.PresentationKey == message.PresentationKey)
-            {
-                SenderAvatar.ProfilePicture = bitmap;
-            }
-        }
-        catch { }
-    }
-
-    private static string SizeLabel(long bytes) => bytes switch
-    {
-        <= 0 => string.Empty,
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
-        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} MB",
-        _ => $"{bytes / (1024.0 * 1024 * 1024):0.##} GB",
-    };
-
     private static string VoiceMessageLabel() => AppServices.Current.Localization.Language switch
     {
         "zh-Hans" => "语音消息",
@@ -989,10 +971,40 @@ public sealed partial class MessageBubble : UserControl
         _ => "Not delivered · right-click to retry",
     };
 
-    private static Brush ThemeBrush(string key) =>
-        Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush
-            ? brush
-            : new SolidColorBrush(Microsoft.UI.Colors.Gray);
+    private Brush ThemeBrush(string key)
+    {
+        var themeKey = ActualTheme == ElementTheme.Light ? "Light" : "Default";
+        if (TryFindThemeBrush(Application.Current.Resources, themeKey, key) is { } themed)
+            return themed;
+        if (Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush)
+            return brush;
+        return new SolidColorBrush(Microsoft.UI.Colors.Gray);
+    }
+
+    private static Brush? TryFindThemeBrush(ResourceDictionary resources, string themeKey, string key)
+    {
+        if (resources.ThemeDictionaries.TryGetValue(themeKey, out var dictObj) &&
+            dictObj is ResourceDictionary themeDict &&
+            themeDict.TryGetValue(key, out var themedValue) &&
+            themedValue is Brush themedBrush)
+        {
+            return themedBrush;
+        }
+        if (themeKey == "Default" &&
+            resources.ThemeDictionaries.TryGetValue("Dark", out var darkObj) &&
+            darkObj is ResourceDictionary darkDict &&
+            darkDict.TryGetValue(key, out var darkValue) &&
+            darkValue is Brush darkBrush)
+        {
+            return darkBrush;
+        }
+        foreach (var merged in resources.MergedDictionaries)
+        {
+            if (TryFindThemeBrush(merged, themeKey, key) is { } found)
+                return found;
+        }
+        return null;
+    }
 
     private static string FooterLabel(Message message)
     {

@@ -8,7 +8,7 @@ namespace MicaGo.Infrastructure.Connection;
 public sealed record RealtimeMessageBatch(IReadOnlyList<Message> Messages, bool AllowNotifications);
 public sealed record RealtimeLogEntry(DateTimeOffset At, string Text);
 public sealed record RealtimeDiagnosticsSnapshot(
-    string Status,
+    RealtimeSyncStatus Status,
     long? LastCursor,
     DateTimeOffset? LastEventAt,
     DateTimeOffset? LastReconnectAt,
@@ -27,15 +27,16 @@ public sealed class RealtimeSyncService(
     Func<CancellationToken,Task>? refreshEndpoints = null,
     Func<bool>? credentialRejected = null) : IAsyncDisposable
 {
-    private const string CursorKey = "sync.cursor";
+    private const string CursorKey = SettingKeys.SyncCursor;
     private const int MaxLogEntries = 200;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _catchUpGate = new(1, 1);
     private readonly object _diagGate = new();
+    private readonly object _reconnectGate = new();
     private readonly Queue<RealtimeLogEntry> _log = new();
     private CancellationTokenSource? _reconnectCts;
     private Task? _loop;
-    private string _status = "Idle";
+    private RealtimeSyncStatus _status = RealtimeSyncStatus.Idle;
     private long? _lastCursor;
     private DateTimeOffset? _lastEventAt;
     private DateTimeOffset? _lastReconnectAt;
@@ -46,7 +47,7 @@ public sealed class RealtimeSyncService(
     public event EventHandler? ChatMuteChanged;
     public event EventHandler? ContactsChanged;
     public event EventHandler<RealtimeMessageBatch>? MessagesChanged;
-    public event EventHandler<string>? StatusChanged;
+    public event EventHandler<RealtimeSyncStatus>? StatusChanged;
     public event EventHandler<MessageActionCapabilities>? CapabilitiesChanged;
     public event EventHandler? DiagnosticsChanged;
 
@@ -75,7 +76,15 @@ public sealed class RealtimeSyncService(
     public void RequestReconnect()
     {
         AppendLog("manual reconnect requested");
-        try { _reconnectCts?.Cancel(); } catch { }
+        CancelReconnectCts();
+    }
+
+    private void CancelReconnectCts()
+    {
+        lock (_reconnectGate)
+        {
+            try { _reconnectCts?.Cancel(); } catch { }
+        }
     }
 
     private void AppendLog(string text)
@@ -88,7 +97,7 @@ public sealed class RealtimeSyncService(
         DiagnosticsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void SetStatus(string status)
+    private void SetStatus(RealtimeSyncStatus status)
     {
         lock (_diagGate) _status = status;
         StatusChanged?.Invoke(this, status);
@@ -116,7 +125,7 @@ public sealed class RealtimeSyncService(
         var prior = Interlocked.Read(ref _lastNetworkTriggerTicks);
         if (now - prior < 2000 || Interlocked.CompareExchange(ref _lastNetworkTriggerTicks, now, prior) != prior) return;
         AppendLog("network address changed; refreshing stream");
-        try { _reconnectCts?.Cancel(); } catch { }
+        CancelReconnectCts();
     }
 
     public Task CatchUpAsync(CancellationToken cancellationToken = default, bool allowNotifications = true) =>
@@ -202,14 +211,14 @@ public sealed class RealtimeSyncService(
         var completedInitialCatchUp = false;
         while (!cancellationToken.IsCancellationRequested && credentialRejected?.Invoke() != true)
         {
-            using var cycleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _reconnectCts = cycleCts;
+            var cycleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            lock (_reconnectGate) _reconnectCts = cycleCts;
             var cycleToken = cycleCts.Token;
             try
             {
                 if(refreshEndpoints is not null) await refreshEndpoints(cycleToken);
                 await RefreshCapabilitiesAsync(cycleToken);
-                SetStatus("Catching up");
+                SetStatus(RealtimeSyncStatus.CatchingUp);
                 // The first delta pass can contain everything accumulated while
                 // the app was closed (or the complete history when no cursor is
                 // stored). Cache and render it, but never surface it as a new
@@ -217,7 +226,7 @@ public sealed class RealtimeSyncService(
                 // eligible because those messages arrived during this run.
                 await CatchUpAsync(cycleToken, completedInitialCatchUp);
                 completedInitialCatchUp = true;
-                SetStatus("Live");
+                SetStatus(RealtimeSyncStatus.Live);
                 AppendLog("realtime stream live");
                 attempt = 0;
                 await foreach (var realtimeEvent in api.ListenRealtimeAsync(cycleToken))
@@ -267,7 +276,7 @@ public sealed class RealtimeSyncService(
             catch (OperationCanceledException) when (cycleCts.IsCancellationRequested)
             {
                 lock (_diagGate) { _reconnectCount++; _lastReconnectAt = DateTimeOffset.Now; }
-                SetStatus("Reconnecting");
+                SetStatus(RealtimeSyncStatus.Reconnecting);
                 if (reselectRoute is not null)
                 {
                     try { await reselectRoute(cancellationToken); }
@@ -281,7 +290,7 @@ public sealed class RealtimeSyncService(
                 if (credentialRejected?.Invoke() == true) break;
                 attempt++;
                 lock (_diagGate) { _reconnectCount++; _lastReconnectAt = DateTimeOffset.Now; }
-                SetStatus("Reconnecting");
+                SetStatus(RealtimeSyncStatus.Reconnecting);
                 AppendLog($"stream error ({error.GetType().Name}); retry #{attempt}");
                 // W-UI9: re-run route selection before reconnecting, so a dropped
                 // route falls back to another one (a manual switch also lands
@@ -296,7 +305,8 @@ public sealed class RealtimeSyncService(
             }
             finally
             {
-                _reconnectCts = null;
+                lock (_reconnectGate) _reconnectCts = null;
+                cycleCts.Dispose();
             }
         }
     }

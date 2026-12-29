@@ -1,64 +1,79 @@
 using System.Globalization;
-using MicaGo.Infrastructure.Connection;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net;
 using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json;
 using MicaGo.Core.Models;
+using MicaGo.Core.Utilities;
+using MicaGo.Infrastructure.Connection;
 using MicaGo.Infrastructure.Contracts;
 
 namespace MicaGo.Infrastructure.Api;
 
 public sealed class MicaGoApi : IMicaGoApi
 {
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+    private static readonly TimeSpan StandardRequestTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PreviewDownloadTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan AttachmentDownloadTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan AttachmentUploadTimeout = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan WebSocketHandshakeTimeout = TimeSpan.FromSeconds(15);
+
+    private readonly string _token;
+    private readonly CredentialSession _credential = new();
+    private readonly object _routeGate = new();
+    private readonly HashSet<TrackedClient> _retiringClients = [];
+    private string _baseUrl;
+    private string? _fingerprint;
+    private TrackedClient _http;
+    private Uri _webSocketUri;
+    private CancellationTokenSource _routeChanged = new();
+    private bool _disposed;
+
+    public event EventHandler? CredentialRejected
+    {
+        add => _credential.Rejected += value;
+        remove => _credential.Rejected -= value;
+    }
+
+    public MicaGoApi(string baseUrl, string webSocketUrl, string token, string? tlsFingerprint = null)
+    {
+        _baseUrl = baseUrl.TrimEnd('/');
+        _token = token;
+        _fingerprint = tlsFingerprint;
+        _webSocketUri = new Uri(webSocketUrl);
+        _http = CreateTrackedClient(_baseUrl, token, tlsFingerprint);
+    }
+
+    public string BaseUrl
+    {
+        get { lock (_routeGate) return _baseUrl; }
+    }
+
+    public Task<JsonDocument> GetServerUrlsAsync(CancellationToken ct = default) => GetJsonAsync("api/server/urls", ct);
+
     public Task SetChatsMutedAsync(IReadOnlyList<string> chatGuids, bool muted, CancellationToken cancellationToken = default) =>
         SendActionAsync(HttpMethod.Put, "api/chats/mute", new { chatGuids, muted }, cancellationToken);
 
     public async Task<HashSet<string>> GetMutedChatGuidsAsync(CancellationToken cancellationToken = default)
     {
         using var document = await GetJsonAsync("api/sync/rules", cancellationToken);
-        return document.RootElement.GetProperty("rules").EnumerateArray()
-            .Where(rule => rule.GetProperty("targetKind").GetString() == "chat" && rule.GetProperty("pushMode").GetString() == "muted")
-            .Select(rule => rule.GetProperty("targetValue").GetString()!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var muted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!document.RootElement.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array)
+            return muted;
+        foreach (var rule in rules.EnumerateArray().WhereObject())
+        {
+            if (string.Equals(GetString(rule, "targetKind"), "chat", StringComparison.Ordinal)
+                && string.Equals(GetString(rule, "pushMode"), "muted", StringComparison.Ordinal)
+                && GetString(rule, "targetValue") is { Length: > 0 } targetValue)
+            {
+                muted.Add(targetValue);
+            }
+        }
+        return muted;
     }
-
-    private readonly string _token;
-    private readonly CredentialSession _credential = new();
-    public event EventHandler? CredentialRejected { add => _credential.Rejected += value; remove => _credential.Rejected -= value; }
-    private string? _fingerprint;
-    private readonly object _routeGate = new();
-    private readonly List<HttpClient> _retiredClients = [];
-    private readonly List<CancellationTokenSource> _retiredRouteTokens = [];
-    private HttpClient _http;
-    private Uri _webSocketUri;
-    private CancellationTokenSource _routeChanged = new();
-
-    private HttpClient Client
-    {
-        get { lock (_routeGate) return _http; }
-    }
-
-    public MicaGoApi(string baseUrl, string webSocketUrl, string token, string? tlsFingerprint = null)
-    {
-        BaseUrl = baseUrl.TrimEnd('/');
-        _token = token;
-        _fingerprint = tlsFingerprint;
-        _webSocketUri = new Uri(webSocketUrl);
-        _http = CreateClient(BaseUrl, token, tlsFingerprint);
-    }
-
-    public string BaseUrl { get; private set; }
-    public Task<JsonDocument> GetServerUrlsAsync(CancellationToken ct = default) => GetJsonAsync("api/server/urls", ct);
-
-    private static readonly TimeSpan StandardRequestTimeout = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan PreviewDownloadTimeout = TimeSpan.FromSeconds(45);
-    private static readonly TimeSpan AttachmentDownloadTimeout = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan AttachmentUploadTimeout = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan WebSocketHandshakeTimeout = TimeSpan.FromSeconds(15);
 
     private static CancellationTokenSource WithTimeout(CancellationToken cancellationToken, TimeSpan timeout)
     {
@@ -67,7 +82,7 @@ public sealed class MicaGoApi : IMicaGoApi
         return cts;
     }
 
-    private HttpClient CreateClient(string baseUrl, string token, string? fingerprint)
+    private TrackedClient CreateTrackedClient(string baseUrl, string token, string? fingerprint)
     {
         var http = SecureTransport.CreateClient(baseUrl, fingerprint, new CredentialSessionHandler(_credential));
         // Per-operation CancellationTokenSources govern timeouts so large
@@ -75,84 +90,99 @@ public sealed class MicaGoApi : IMicaGoApi
         http.Timeout = Timeout.InfiniteTimeSpan;
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        return http;
+        return new TrackedClient(http, OnRetiringClientDisposed);
+    }
+
+    private void OnRetiringClientDisposed(TrackedClient client)
+    {
+        lock (_routeGate) _retiringClients.Remove(client);
+    }
+
+    private ClientLease AcquireClient()
+    {
+        while (true)
+        {
+            TrackedClient current;
+            lock (_routeGate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                current = _http;
+            }
+            if (current.TryAcquire()) return new ClientLease(current);
+        }
     }
 
     /// <summary>
     /// W-UI9: point this instance at another route. Every consumer keeps its
-    /// IMicaGoApi reference; requests already in flight finish on the old client
-    /// (retired, disposed with the API) and the live realtime socket is cancelled
-    /// so the reconnect loop reopens it on the new route.
+    /// IMicaGoApi reference; in-flight requests finish on the old client and
+    /// dispose it once they complete, while the live realtime socket cancels so
+    /// the reconnect loop reopens it on the new route.
     /// </summary>
     public void Rebase(string baseUrl, string webSocketUrl, string? tlsFingerprint = null)
     {
         var normalized = baseUrl.TrimEnd('/');
         var nextWsUri = new Uri(webSocketUrl);
-        CancellationTokenSource previous;
+        TrackedClient? previousClient = null;
+        CancellationTokenSource? previousRouteToken = null;
         lock (_routeGate)
         {
-            if (string.Equals(normalized, BaseUrl, StringComparison.OrdinalIgnoreCase)
+            if (_disposed) return;
+            if (string.Equals(normalized, _baseUrl, StringComparison.OrdinalIgnoreCase)
                 && _webSocketUri == nextWsUri
                 && string.Equals(_fingerprint, tlsFingerprint, StringComparison.OrdinalIgnoreCase)) return;
-            _retiredClients.Add(_http);
-            _http = CreateClient(normalized, _token, tlsFingerprint);
+
+            previousClient = _http;
+            _retiringClients.Add(previousClient);
+            _http = CreateTrackedClient(normalized, _token, tlsFingerprint);
             _fingerprint = tlsFingerprint;
-            BaseUrl = normalized;
+            _baseUrl = normalized;
             _webSocketUri = nextWsUri;
-            previous = _routeChanged;
-            _retiredRouteTokens.Add(previous);
+            previousRouteToken = _routeChanged;
             _routeChanged = new CancellationTokenSource();
         }
-        previous.Cancel();
+        previousClient.Retire();
+        try { previousRouteToken.Cancel(); }
+        finally { previousRouteToken.Dispose(); }
     }
 
-    public async Task<ChatPreferences> GetChatPreferencesAsync(CancellationToken cancellationToken = default)
+    private async Task<T> GetTypedAsync<T>(string path, string errorMessage, CancellationToken cancellationToken)
     {
-        using var document = await GetJsonAsync("api/chat-preferences", cancellationToken);
-        return document.RootElement.Deserialize<ChatPreferences>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            ?? throw new MicaGoApiException("Invalid chat preferences.");
+        using var document = await GetJsonAsync(path, cancellationToken);
+        return document.RootElement.Deserialize<T>(WebJson)
+            ?? throw new MicaGoApiException(errorMessage);
     }
 
-    public async Task<ChatPreferences> PatchChatPreferencesAsync(ChatPreferenceMutation mutation, CancellationToken cancellationToken = default)
-    {
-        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.PatchAsJsonAsync("api/chat-preferences", mutation, cts.Token);
-        using var document = await ReadJsonResponseAsync(response, cts.Token);
-        return document.RootElement.Deserialize<ChatPreferences>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            ?? throw new MicaGoApiException("Invalid chat preferences.");
-    }
-
-    public async Task<ReadState> GetReadStateAsync(CancellationToken cancellationToken = default)
-    {
-        using var document = await GetJsonAsync("api/read-state", cancellationToken);
-        return document.RootElement.Deserialize<ReadState>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            ?? throw new MicaGoApiException("Invalid read state.");
-    }
-
-    public async Task<ReadState> PatchReadStateAsync(ReadStateMutation mutation, CancellationToken cancellationToken = default)
+    private async Task<TResponse> PatchTypedAsync<TRequest, TResponse>(
+        string path,
+        TRequest payload,
+        string errorMessage,
+        CancellationToken cancellationToken)
     {
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.PatchAsJsonAsync("api/read-state", mutation, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.PatchAsJsonAsync(path, payload, cts.Token);
         using var document = await ReadJsonResponseAsync(response, cts.Token);
-        return document.RootElement.Deserialize<ReadState>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            ?? throw new MicaGoApiException("Invalid read state.");
+        return document.RootElement.Deserialize<TResponse>(WebJson)
+            ?? throw new MicaGoApiException(errorMessage);
     }
 
-    public async Task<MessagePreferences> GetMessagePreferencesAsync(CancellationToken cancellationToken = default)
-    {
-        using var document = await GetJsonAsync("api/message-preferences", cancellationToken);
-        return document.RootElement.Deserialize<MessagePreferences>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            ?? throw new MicaGoApiException("Invalid message preferences.");
-    }
+    public Task<ChatPreferences> GetChatPreferencesAsync(CancellationToken cancellationToken = default) =>
+        GetTypedAsync<ChatPreferences>("api/chat-preferences", "Invalid chat preferences.", cancellationToken);
 
-    public async Task<MessagePreferences> PatchMessagePreferencesAsync(MessagePreferenceMutation mutation, CancellationToken cancellationToken = default)
-    {
-        using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.PatchAsJsonAsync("api/message-preferences", mutation, cts.Token);
-        using var document = await ReadJsonResponseAsync(response, cts.Token);
-        return document.RootElement.Deserialize<MessagePreferences>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            ?? throw new MicaGoApiException("Invalid message preferences.");
-    }
+    public Task<ChatPreferences> PatchChatPreferencesAsync(ChatPreferenceMutation mutation, CancellationToken cancellationToken = default) =>
+        PatchTypedAsync<ChatPreferenceMutation, ChatPreferences>("api/chat-preferences", mutation, "Invalid chat preferences.", cancellationToken);
+
+    public Task<ReadState> GetReadStateAsync(CancellationToken cancellationToken = default) =>
+        GetTypedAsync<ReadState>("api/read-state", "Invalid read state.", cancellationToken);
+
+    public Task<ReadState> PatchReadStateAsync(ReadStateMutation mutation, CancellationToken cancellationToken = default) =>
+        PatchTypedAsync<ReadStateMutation, ReadState>("api/read-state", mutation, "Invalid read state.", cancellationToken);
+
+    public Task<MessagePreferences> GetMessagePreferencesAsync(CancellationToken cancellationToken = default) =>
+        GetTypedAsync<MessagePreferences>("api/message-preferences", "Invalid message preferences.", cancellationToken);
+
+    public Task<MessagePreferences> PatchMessagePreferencesAsync(MessagePreferenceMutation mutation, CancellationToken cancellationToken = default) =>
+        PatchTypedAsync<MessagePreferenceMutation, MessagePreferences>("api/message-preferences", mutation, "Invalid message preferences.", cancellationToken);
 
     public async Task<IReadOnlyList<ChatSummary>> GetChatsAsync(CancellationToken cancellationToken = default)
     {
@@ -279,7 +309,8 @@ public sealed class MicaGoApi : IMicaGoApi
     {
         if (string.IsNullOrWhiteSpace(hash)) return null;
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.GetAsync($"api/contacts/avatars/{Uri.EscapeDataString(hash.Trim())}", cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.GetAsync($"api/contacts/avatars/{Uri.EscapeDataString(hash.Trim())}", cts.Token);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         if (!response.IsSuccessStatusCode)
         {
@@ -298,12 +329,10 @@ public sealed class MicaGoApi : IMicaGoApi
         var encoded = Uri.EscapeDataString(chatId);
         var payload = new { tempGuid = tempId ?? Guid.NewGuid().ToString("N"), message = text };
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.PostAsJsonAsync($"api/chats/{encoded}/send", payload, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.PostAsJsonAsync($"api/chats/{encoded}/send", payload, cts.Token);
         using var document = await ReadJsonResponseAsync(response, cts.Token);
-        // Flutter parity: 202 means AppleScript accepted the send but chat.db
-        // confirmation is still pending. It is not a server Message and must
-        // never replace the optimistic row (the payload has no isFromMe/guid).
-        if (response.StatusCode == System.Net.HttpStatusCode.Accepted)
+        if (response.StatusCode == HttpStatusCode.Accepted)
         {
             throw new MicaGoApiException(
                 GetString(document.RootElement, "message") ?? "Message sent; confirmation is pending.",
@@ -323,10 +352,11 @@ public sealed class MicaGoApi : IMicaGoApi
             multipart.Add(new StringContent("true"), "isAudioMessage");
         }
         var content = new ProgressStreamContent(file, progress);
-        content.Headers.ContentType = new MediaTypeHeaderValue(MimeFor(filePath));
+        content.Headers.ContentType = new MediaTypeHeaderValue(MimeTypes.FromPath(filePath));
         multipart.Add(content, "file", Path.GetFileName(filePath));
         using var cts = WithTimeout(cancellationToken, AttachmentUploadTimeout);
-        using var response = await Client.PostAsync($"api/chats/{Uri.EscapeDataString(chatId)}/send-attachment", multipart, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.PostAsync($"api/chats/{Uri.EscapeDataString(chatId)}/send-attachment", multipart, cts.Token);
         using var document = await ReadJsonResponseAsync(response, cts.Token);
         return new AttachmentUploadResult(GetString(document.RootElement, "filename"));
     }
@@ -344,7 +374,8 @@ public sealed class MicaGoApi : IMicaGoApi
     private async Task CopyAttachmentCoreAsync(string relativeUrl, Stream destination, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var cts = WithTimeout(cancellationToken, timeout);
-        using var response = await Client.GetAsync(relativeUrl, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.GetAsync(relativeUrl, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         if (!response.IsSuccessStatusCode)
         {
             _credential.EnsureAllowed();
@@ -390,7 +421,8 @@ public sealed class MicaGoApi : IMicaGoApi
     public async Task<ServerSyncSettings> SetSyncSettingsAsync(ServerSyncSettings settings, CancellationToken cancellationToken = default)
     {
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.PutAsJsonAsync("api/sync/settings", settings, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.PutAsJsonAsync("api/sync/settings", settings, cts.Token);
         using var document = await ReadJsonResponseAsync(response, cts.Token);
         var root = document.RootElement;
         return MapSyncSettings(root.TryGetProperty("settings", out var nested) ? nested : root);
@@ -399,7 +431,8 @@ public sealed class MicaGoApi : IMicaGoApi
     public async Task<string> RegisterDeviceAsync(DeviceRegistration registration, CancellationToken cancellationToken = default)
     {
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.PostAsJsonAsync("api/devices/register", registration, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.PostAsJsonAsync("api/devices/register", registration, cts.Token);
         using var document = await ReadJsonResponseAsync(response, cts.Token);
         var root = document.RootElement;
         var data = root.TryGetProperty("data", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : root;
@@ -409,7 +442,8 @@ public sealed class MicaGoApi : IMicaGoApi
     public async Task HeartbeatDeviceAsync(string deviceId, CancellationToken cancellationToken = default)
     {
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.PostAsync($"api/devices/{Uri.EscapeDataString(deviceId)}/heartbeat", null, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.PostAsync($"api/devices/{Uri.EscapeDataString(deviceId)}/heartbeat", null, cts.Token);
         using var _ = await ReadJsonResponseAsync(response, cts.Token);
     }
 
@@ -420,6 +454,7 @@ public sealed class MicaGoApi : IMicaGoApi
         CancellationTokenSource linked;
         lock (_routeGate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             uri = _webSocketUri;
             pin = _fingerprint;
             linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _routeChanged.Token);
@@ -457,9 +492,6 @@ public sealed class MicaGoApi : IMicaGoApi
                 var type = GetString(root, "type") ?? "message:updated";
                 var chatGuid = GetString(data, "chatGuid");
                 var messageGuid = GetString(data, "guid") ?? GetString(data, "messageGuid");
-                // message:* frames carry the full message JSON — parse it so read
-                // receipts / edits / unsends apply even when the rowid-based
-                // delta cursor never re-surfaces the row.
                 Message? parsed = null;
                 if (type.Equals("send:match", StringComparison.OrdinalIgnoreCase)
                     && data.TryGetProperty("message", out var matched)
@@ -492,16 +524,18 @@ public sealed class MicaGoApi : IMicaGoApi
     private async Task SendActionAsync(HttpMethod method, string path, object? payload, CancellationToken cancellationToken)
     {
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
+        using var lease = AcquireClient();
         using var request = new HttpRequestMessage(method, path);
         if (payload is not null) request.Content = JsonContent.Create(payload);
-        using var response = await Client.SendAsync(request, cts.Token);
+        using var response = await lease.Http.SendAsync(request, cts.Token);
         using var _ = await ReadJsonResponseAsync(response, cts.Token);
     }
 
     private async Task<JsonDocument> GetJsonAsync(string path, CancellationToken cancellationToken)
     {
         using var cts = WithTimeout(cancellationToken, StandardRequestTimeout);
-        using var response = await Client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var lease = AcquireClient();
+        using var response = await lease.Http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         return await ReadJsonResponseAsync(response, cts.Token);
     }
 
@@ -510,7 +544,7 @@ public sealed class MicaGoApi : IMicaGoApi
         if (!response.IsSuccessStatusCode)
         {
             _credential.EnsureAllowed();
-            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
                 throw new MicaGoApiException("The connection endpoint returned HTTP 401.", 401, code: "http_401");
             throw new MicaGoApiException($"The server returned HTTP {(int)response.StatusCode}.", (int)response.StatusCode);
         }
@@ -533,9 +567,6 @@ public sealed class MicaGoApi : IMicaGoApi
         var displayName = GetString(json, "displayName");
         var identifier = GetString(json, "chatIdentifier");
         var participants = GetStringArray(json, "participants");
-        // Same heuristic as the Flutter client (chat_summary.dart): trust the
-        // server's isGroup; else `;+;` guid marker, an explicit display name,
-        // or 2+ participants all mean "group".
         var isGroup = GetBoolean(json, "isGroup")
             ?? (id.Contains(";+;", StringComparison.Ordinal)
                 || !string.IsNullOrWhiteSpace(displayName)
@@ -544,7 +575,7 @@ public sealed class MicaGoApi : IMicaGoApi
         var preview = GetString(json, "latestRenderablePreview") ?? GetString(json, "lastMessagePreview") ?? GetString(json, "lastMessage") ?? string.Empty;
         var timestamp = GetLong(json, "latestRenderableAt") ?? GetLong(json, "lastMessageAt") ?? GetLong(json, "lastMessageDate") ?? 0;
         var service = GetString(json, "effectiveService") ?? GetString(json, "serviceCategory") ?? GetString(json, "serviceName") ?? "unknown";
-        return new ChatSummary(id, string.IsNullOrWhiteSpace(title) ? "Conversation" : title, MessageSemantics.PreviewText(preview), string.Empty, GetInt(json, "unreadCount") ?? 0, BuildInitials(title), GetBoolean(json, "isMuted") ?? false, FormatService(service), GetBoolean(json, "canSendText") ?? service.Equals("imessage", StringComparison.OrdinalIgnoreCase), GetBoolean(json, "isPinned") ?? false, isGroup, timestamp, participants, LatestFromMe: GetBoolean(json, "latestRenderableFromMe") ?? false, CanSendAttachments:GetBoolean(json,"canSendAttachments")??GetBoolean(json,"canSendText")??service.Equals("imessage",StringComparison.OrdinalIgnoreCase));
+        return new ChatSummary(id, string.IsNullOrWhiteSpace(title) ? "Conversation" : title, MessageSemantics.PreviewText(preview), string.Empty, GetInt(json, "unreadCount") ?? 0, BuildInitials(title), GetBoolean(json, "isMuted") ?? false, FormatService(service), GetBoolean(json, "canSendText") ?? service.Equals("imessage", StringComparison.OrdinalIgnoreCase), GetBoolean(json, "isPinned") ?? false, isGroup, timestamp, participants, LatestFromMe: GetBoolean(json, "latestRenderableFromMe") ?? false, CanSendAttachments: GetBoolean(json, "canSendAttachments") ?? GetBoolean(json, "canSendText") ?? service.Equals("imessage", StringComparison.OrdinalIgnoreCase));
     }
 
     private static Message MapMessage(JsonElement json, string chatId)
@@ -558,7 +589,7 @@ public sealed class MicaGoApi : IMicaGoApi
             || string.Equals(semanticKind, "retracted", StringComparison.OrdinalIgnoreCase);
         var attachments = isRetracted ? Array.Empty<Attachment>() : MapAttachments(json);
         var handle = json.TryGetProperty("handle", out var handleJson) && handleJson.ValueKind == JsonValueKind.Object ? GetString(handleJson, "id") : null;
-        return new Message(GetString(json, "guid") ?? GetString(json, "tempGuid") ?? Guid.NewGuid().ToString("N"), GetString(json, "chatGuid") ?? chatId, GetString(json, "text") ?? string.Empty, FormatMessageTime(dateCreated), isOutgoing, state, isOutgoing ? null : handle, BuildAttachmentLabel(attachments), dateCreated, attachments, GetString(json, "associatedMessageGuid"), GetInt(json, "associatedMessageType") ?? 0, GetString(json, "threadOriginatorGuid"), GetString(json, "expressiveSendStyleId"), GetBoolean(json,"isEdited")==true||(GetLong(json, "dateEdited") ?? 0) > 0, Subject:GetString(json,"subject"), SemanticKind:semanticKind, RenderRecommendation:GetString(json,"renderRecommendation"), IsRetracted:isRetracted, ItemType:GetInt(json,"itemType")??0, GroupActionType:GetInt(json,"groupActionType")??0, GroupTitle:GetString(json,"groupTitle"), BalloonBundleId:GetString(json,"balloonBundleId"), SenderIdentity:handle, SourceRowId:GetLong(json,"sourceRowId")??0, AssociatedMessageEmoji:GetString(json,"associatedMessageEmoji"));
+        return new Message(GetString(json, "guid") ?? GetString(json, "tempGuid") ?? Guid.NewGuid().ToString("N"), GetString(json, "chatGuid") ?? chatId, GetString(json, "text") ?? string.Empty, FormatMessageTime(dateCreated), isOutgoing, state, isOutgoing ? null : handle, BuildAttachmentLabel(attachments), dateCreated, attachments, GetString(json, "associatedMessageGuid"), GetInt(json, "associatedMessageType") ?? 0, GetString(json, "threadOriginatorGuid"), GetString(json, "expressiveSendStyleId"), GetBoolean(json, "isEdited") == true || (GetLong(json, "dateEdited") ?? 0) > 0, Subject: GetString(json, "subject"), SemanticKind: semanticKind, RenderRecommendation: GetString(json, "renderRecommendation"), IsRetracted: isRetracted, ItemType: GetInt(json, "itemType") ?? 0, GroupActionType: GetInt(json, "groupActionType") ?? 0, GroupTitle: GetString(json, "groupTitle"), BalloonBundleId: GetString(json, "balloonBundleId"), SenderIdentity: handle, SourceRowId: GetLong(json, "sourceRowId") ?? 0, AssociatedMessageEmoji: GetString(json, "associatedMessageEmoji"));
     }
 
     private static IReadOnlyList<Attachment> MapAttachments(JsonElement message)
@@ -574,11 +605,11 @@ public sealed class MicaGoApi : IMicaGoApi
             GetBoolean(row, "isSticker") ?? false,
             GetInt(row, "width") ?? 0,
             GetInt(row, "height") ?? 0,
-            GetString(row,"originalMimeType"),
-            GetString(row,"uti"),
-            GetBoolean(row,"isVoiceMessage")??false,
-            GetString(row,"displayKind"),
-            GetBoolean(row,"needsPreviewConversion")??false)).Where(item => item.Id.Length > 0).ToArray();
+            GetString(row, "originalMimeType"),
+            GetString(row, "uti"),
+            GetBoolean(row, "isVoiceMessage") ?? false,
+            GetString(row, "displayKind"),
+            GetBoolean(row, "needsPreviewConversion") ?? false)).Where(item => item.Id.Length > 0).ToArray();
     }
 
     private static ServerSyncSettings MapSyncSettings(JsonElement json) => new(
@@ -596,37 +627,6 @@ public sealed class MicaGoApi : IMicaGoApi
     private static string BuildInitials(string? title) { var words = (title ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); return words.Length == 0 || char.IsDigit(words[0][0]) || words[0][0] == '+' ? "#" : words.Length == 1 ? words[0][..1].ToUpper(CultureInfo.CurrentCulture) : string.Concat(words[0][..1], words[1][..1]).ToUpper(CultureInfo.CurrentCulture); }
     private static string FormatService(string value) => value.Trim().ToLowerInvariant() switch { "imessage" => "iMessage", "sms" => "SMS", "rcs" => "RCS", _ => "Unknown" };
     private static string FormatMessageTime(long milliseconds) => milliseconds <= 0 ? DateTime.Now.ToString("HH:mm", CultureInfo.CurrentCulture) : DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
-    private static string MimeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".jpg" or ".jpeg" => "image/jpeg",
-        ".png" => "image/png",
-        ".gif" => "image/gif",
-        ".webp" => "image/webp",
-        ".heic" or ".heif" or ".heics" => "image/heic",
-        ".bmp" => "image/bmp",
-        ".svg" => "image/svg+xml",
-        ".tif" or ".tiff" => "image/tiff",
-        ".mp4" or ".m4v" => "video/mp4",
-        ".mov" => "video/quicktime",
-        ".3gp" => "video/3gpp",
-        ".mkv" => "video/x-matroska",
-        ".webm" => "video/webm",
-        ".avi" => "video/x-msvideo",
-        ".m4a" => "audio/mp4",
-        ".caf" => "audio/x-caf",
-        ".mp3" => "audio/mpeg",
-        ".wav" => "audio/wav",
-        ".aac" => "audio/aac",
-        ".aiff" => "audio/aiff",
-        ".ogg" => "audio/ogg",
-        ".opus" => "audio/opus",
-        ".flac" => "audio/flac",
-        ".pdf" => "application/pdf",
-        ".txt" => "text/plain",
-        ".vcf" => "text/vcard",
-        ".zip" => "application/zip",
-        _ => "application/octet-stream",
-    };
     private static string? GetString(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     private static int? GetInt(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.TryGetInt32(out var result) ? result : null;
     private static long? GetLong(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.TryGetInt64(out var result) ? result : null;
@@ -635,15 +635,77 @@ public sealed class MicaGoApi : IMicaGoApi
 
     public void Dispose()
     {
+        TrackedClient current;
+        TrackedClient[] retiring;
+        CancellationTokenSource routeToken;
         lock (_routeGate)
         {
-            _http.Dispose();
-            foreach (var client in _retiredClients) client.Dispose();
-            _retiredClients.Clear();
-            foreach (var cts in _retiredRouteTokens) cts.Dispose();
-            _retiredRouteTokens.Clear();
-            _routeChanged.Dispose();
+            if (_disposed) return;
+            _disposed = true;
+            current = _http;
+            retiring = _retiringClients.ToArray();
+            _retiringClients.Clear();
+            routeToken = _routeChanged;
         }
+        try { routeToken.Cancel(); }
+        finally { routeToken.Dispose(); }
+        current.ForceDispose();
+        foreach (var client in retiring) client.ForceDispose();
+    }
+
+    private sealed class TrackedClient(HttpClient http, Action<TrackedClient> onDisposed)
+    {
+        private int _active;
+        private int _retired;
+        private int _disposed;
+
+        public HttpClient Http => http;
+
+        public bool TryAcquire()
+        {
+            if (Volatile.Read(ref _retired) != 0) return false;
+            Interlocked.Increment(ref _active);
+            if (Volatile.Read(ref _retired) != 0)
+            {
+                Release();
+                return false;
+            }
+            return true;
+        }
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _active) == 0 && Volatile.Read(ref _retired) != 0)
+                DisposeOnce();
+        }
+
+        public void Retire()
+        {
+            Interlocked.Exchange(ref _retired, 1);
+            if (Volatile.Read(ref _active) == 0)
+                DisposeOnce();
+        }
+
+        public void ForceDispose()
+        {
+            Interlocked.Exchange(ref _retired, 1);
+            DisposeOnce();
+        }
+
+        private void DisposeOnce()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                onDisposed(this);
+                http.Dispose();
+            }
+        }
+    }
+
+    private readonly struct ClientLease(TrackedClient tracked) : IDisposable
+    {
+        public HttpClient Http => tracked.Http;
+        public void Dispose() => tracked.Release();
     }
 
     private sealed class ProgressStreamContent(Stream source, IProgress<double>? progress) : HttpContent

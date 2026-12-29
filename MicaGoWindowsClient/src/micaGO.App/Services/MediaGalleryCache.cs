@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MicaGo.App.Views;
+using MicaGo.Core.Utilities;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -14,138 +15,52 @@ namespace MicaGo.App.Services;
 /// </summary>
 internal static class MediaGalleryCache
 {
-    private const int GridBitmapLimit = 256;
-    private const int ReplyBitmapLimit = 128;
-    private const int FaviconBitmapLimit = 128;
-    private const int DetailsSnapshotLimit = 10;
     private const uint GridThumbMaxEdge = 320;
 
-    private static readonly object BitmapGate = new();
-    private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> GridBitmaps = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly LinkedList<string> GridBitmapLru = [];
-    private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> ReplyBitmaps = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly LinkedList<string> ReplyBitmapLru = [];
-    private static readonly Dictionary<string, (BitmapImage Bitmap, LinkedListNode<string> Node)> FaviconBitmaps = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly LinkedList<string> FaviconBitmapLru = [];
-
-    private static readonly object DetailsGate = new();
-    private static readonly Dictionary<string, (CachedDetailsSnapshot Snapshot, LinkedListNode<string> Node)> DetailsSnapshots = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly LinkedList<string> DetailsLru = [];
+    private static readonly LruCache<string, BitmapImage> GridBitmaps = new(256, StringComparer.OrdinalIgnoreCase);
+    private static readonly LruCache<string, BitmapImage> ReplyBitmaps = new(128, StringComparer.OrdinalIgnoreCase);
+    private static readonly LruCache<string, BitmapImage> FaviconBitmaps = new(128, StringComparer.OrdinalIgnoreCase);
+    private static readonly LruCache<string, CachedDetailsSnapshot> DetailsSnapshots = new(10, StringComparer.OrdinalIgnoreCase);
+    private static readonly object SubscribeGate = new();
     private static bool _subscribedHiddenChanges;
 
     private static readonly LifoSlotGate PreviewSlots = new(maxConcurrency: 6);
     private static readonly SemaphoreSlim EncodeGate = new(2, 2);
     private static readonly ConcurrentDictionary<string, byte> EncodingInFlight = new(StringComparer.OrdinalIgnoreCase);
 
-    public static BitmapImage? TryGetGridBitmap(string attachmentId)
-    {
-        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(attachmentId)) return null;
-        lock (BitmapGate)
-        {
-            if (!GridBitmaps.TryGetValue(attachmentId, out var entry)) return null;
-            GridBitmapLru.Remove(entry.Node);
-            GridBitmapLru.AddLast(entry.Node);
-            return entry.Bitmap;
-        }
-    }
+    public static BitmapImage? TryGetGridBitmap(string attachmentId) =>
+        AppServices.Current.Media.AccessAllowed && !string.IsNullOrEmpty(attachmentId) && GridBitmaps.TryGet(attachmentId, out var bitmap)
+            ? bitmap
+            : null;
 
     public static void PutGridBitmap(string attachmentId, BitmapImage bitmap)
     {
-        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(attachmentId)) return;
-        lock (BitmapGate)
-        {
-            if (GridBitmaps.TryGetValue(attachmentId, out var existing))
-            {
-                GridBitmapLru.Remove(existing.Node);
-                GridBitmapLru.AddLast(existing.Node);
-                GridBitmaps[attachmentId] = (bitmap, existing.Node);
-                return;
-            }
-            var node = GridBitmapLru.AddLast(attachmentId);
-            GridBitmaps[attachmentId] = (bitmap, node);
-            while (GridBitmaps.Count > GridBitmapLimit && GridBitmapLru.First is { } oldest)
-            {
-                GridBitmapLru.RemoveFirst();
-                GridBitmaps.Remove(oldest.Value);
-            }
-        }
+        if (AppServices.Current.Media.AccessAllowed && !string.IsNullOrEmpty(attachmentId))
+            GridBitmaps.Set(attachmentId, bitmap);
     }
 
     public static BitmapImage? TryGetReplyBitmap(string attachmentId)
     {
         if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(attachmentId)) return null;
-        lock (BitmapGate)
-        {
-            if (ReplyBitmaps.TryGetValue(attachmentId, out var replyEntry))
-            {
-                ReplyBitmapLru.Remove(replyEntry.Node);
-                ReplyBitmapLru.AddLast(replyEntry.Node);
-                return replyEntry.Bitmap;
-            }
-            if (GridBitmaps.TryGetValue(attachmentId, out var gridEntry))
-            {
-                GridBitmapLru.Remove(gridEntry.Node);
-                GridBitmapLru.AddLast(gridEntry.Node);
-                return gridEntry.Bitmap;
-            }
-            return null;
-        }
+        if (ReplyBitmaps.TryGet(attachmentId, out var reply)) return reply;
+        return GridBitmaps.TryGet(attachmentId, out var grid) ? grid : null;
     }
 
     public static void PutReplyBitmap(string attachmentId, BitmapImage bitmap)
     {
-        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(attachmentId)) return;
-        lock (BitmapGate)
-        {
-            if (ReplyBitmaps.TryGetValue(attachmentId, out var existing))
-            {
-                ReplyBitmapLru.Remove(existing.Node);
-                ReplyBitmapLru.AddLast(existing.Node);
-                ReplyBitmaps[attachmentId] = (bitmap, existing.Node);
-                return;
-            }
-            var node = ReplyBitmapLru.AddLast(attachmentId);
-            ReplyBitmaps[attachmentId] = (bitmap, node);
-            while (ReplyBitmaps.Count > ReplyBitmapLimit && ReplyBitmapLru.First is { } oldest)
-            {
-                ReplyBitmapLru.RemoveFirst();
-                ReplyBitmaps.Remove(oldest.Value);
-            }
-        }
+        if (AppServices.Current.Media.AccessAllowed && !string.IsNullOrEmpty(attachmentId))
+            ReplyBitmaps.Set(attachmentId, bitmap);
     }
 
-    public static BitmapImage? TryGetFaviconBitmap(string origin)
-    {
-        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(origin)) return null;
-        lock (BitmapGate)
-        {
-            if (!FaviconBitmaps.TryGetValue(origin, out var entry)) return null;
-            FaviconBitmapLru.Remove(entry.Node);
-            FaviconBitmapLru.AddLast(entry.Node);
-            return entry.Bitmap;
-        }
-    }
+    public static BitmapImage? TryGetFaviconBitmap(string origin) =>
+        AppServices.Current.Media.AccessAllowed && !string.IsNullOrEmpty(origin) && FaviconBitmaps.TryGet(origin, out var bitmap)
+            ? bitmap
+            : null;
 
     public static void PutFaviconBitmap(string origin, BitmapImage bitmap)
     {
-        if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(origin)) return;
-        lock (BitmapGate)
-        {
-            if (FaviconBitmaps.TryGetValue(origin, out var existing))
-            {
-                FaviconBitmapLru.Remove(existing.Node);
-                FaviconBitmapLru.AddLast(existing.Node);
-                FaviconBitmaps[origin] = (bitmap, existing.Node);
-                return;
-            }
-            var node = FaviconBitmapLru.AddLast(origin);
-            FaviconBitmaps[origin] = (bitmap, node);
-            while (FaviconBitmaps.Count > FaviconBitmapLimit && FaviconBitmapLru.First is { } oldest)
-            {
-                FaviconBitmapLru.RemoveFirst();
-                FaviconBitmaps.Remove(oldest.Value);
-            }
-        }
+        if (AppServices.Current.Media.AccessAllowed && !string.IsNullOrEmpty(origin))
+            FaviconBitmaps.Set(origin, bitmap);
     }
 
     public static Task<IDisposable> AcquirePreviewSlotAsync(CancellationToken cancellationToken) =>
@@ -230,58 +145,23 @@ internal static class MediaGalleryCache
     {
         if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(routeKey)) return null;
         EnsureSubscribed();
-        lock (DetailsGate)
-        {
-            if (!DetailsSnapshots.TryGetValue(routeKey, out var entry)) return null;
-            DetailsLru.Remove(entry.Node);
-            DetailsLru.AddLast(entry.Node);
-            return entry.Snapshot;
-        }
+        return DetailsSnapshots.TryGet(routeKey, out var snapshot) ? snapshot : null;
     }
 
     public static void SaveDetails(string routeKey, CachedDetailsSnapshot snapshot)
     {
         if (!AppServices.Current.Media.AccessAllowed || string.IsNullOrEmpty(routeKey)) return;
         EnsureSubscribed();
-        lock (DetailsGate)
-        {
-            if (DetailsSnapshots.TryGetValue(routeKey, out var existing))
-            {
-                DetailsLru.Remove(existing.Node);
-                DetailsLru.AddLast(existing.Node);
-                DetailsSnapshots[routeKey] = (snapshot, existing.Node);
-                return;
-            }
-            var node = DetailsLru.AddLast(routeKey);
-            DetailsSnapshots[routeKey] = (snapshot, node);
-            while (DetailsSnapshots.Count > DetailsSnapshotLimit && DetailsLru.First is { } oldest)
-            {
-                DetailsLru.RemoveFirst();
-                DetailsSnapshots.Remove(oldest.Value);
-            }
-        }
+        DetailsSnapshots.Set(routeKey, snapshot);
     }
 
-    public static void InvalidateDetails()
-    {
-        lock (DetailsGate)
-        {
-            DetailsSnapshots.Clear();
-            DetailsLru.Clear();
-        }
-    }
+    public static void InvalidateDetails() => DetailsSnapshots.Clear();
 
     public static void Clear()
     {
-        lock (BitmapGate)
-        {
-            GridBitmaps.Clear();
-            GridBitmapLru.Clear();
-            ReplyBitmaps.Clear();
-            ReplyBitmapLru.Clear();
-            FaviconBitmaps.Clear();
-            FaviconBitmapLru.Clear();
-        }
+        GridBitmaps.Clear();
+        ReplyBitmaps.Clear();
+        FaviconBitmaps.Clear();
         FaviconService.ClearNegativeCache();
         InvalidateDetails();
     }
@@ -289,7 +169,7 @@ internal static class MediaGalleryCache
     private static void EnsureSubscribed()
     {
         if (_subscribedHiddenChanges) return;
-        lock (DetailsGate)
+        lock (SubscribeGate)
         {
             if (_subscribedHiddenChanges) return;
             _subscribedHiddenChanges = true;

@@ -37,7 +37,6 @@ public sealed partial class ShellPage : Page
     private const uint KeyEventKeyUp = 0x0002;
     private const ushort VirtualKeyLeftWindows = 0x5B;
     private const ushort VirtualKeyOemPeriod = 0xBE;
-    private const string SidebarWidthRatioKey = "settings.sidebarWidthRatio";
     private const double MinimumDetailWidth = 380;
     private ShellViewModel? _viewModel;
     private readonly DispatcherTimer _timestampTimer=new(){Interval=TimeSpan.FromMinutes(1)};
@@ -84,7 +83,7 @@ public sealed partial class ShellPage : Page
     private readonly List<(MessageRow Row,MessageEntranceKind Kind)> _pendingMessageEntrances=[];
     private bool _messageEntranceDrainScheduled;
     private int _chatSelectionGeneration;
-    private string _currentSettingsSection = "general";
+    private SettingsSection _currentSettingsSection = SettingsSection.General;
     private int _unreadWhileScrolledUp;
     private bool _restoringScrollPosition;
     private readonly DispatcherTimer _scrollSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
@@ -158,7 +157,7 @@ public sealed partial class ShellPage : Page
 
     public async Task RefreshConnectionStatusVisibilityAsync()
     {
-        var visible=await AppServices.Current.Cache.GetSettingAsync("settings.showConnectionStatus")!="false";
+        var visible=await AppServices.Current.Cache.GetSettingAsync(SettingKeys.ShowConnectionStatus)!="false";
         ApplyConnectionStatusVisibility(visible);
     }
     private void ApplyConnectionStatusVisibility(bool visible)
@@ -180,8 +179,8 @@ public sealed partial class ShellPage : Page
         await AppServices.Current.Appearance.InitializeAsync();
         AppServices.Current.Appearance.AppearanceChanged += Appearance_AppearanceChanged;
         ApplyChatAppearance();
-        RestoreSidebarWidth(await AppServices.Current.Cache.GetSettingAsync(SidebarWidthRatioKey));
-        var language = await AppServices.Current.Cache.GetSettingAsync("settings.language");
+        RestoreSidebarWidth(await AppServices.Current.Cache.GetSettingAsync(SettingKeys.SidebarWidthRatio));
+        var language = await AppServices.Current.Cache.GetSettingAsync(SettingKeys.Language);
         if (!string.IsNullOrWhiteSpace(language)) AppServices.Current.Localization.SetLanguage(language);
         ApplyLocalizedText();
         var api = AppServices.Current.Connection.Api;
@@ -325,7 +324,10 @@ public sealed partial class ShellPage : Page
     private void ViewModel_StateChanged(object? sender, EventArgs e)
     {
         if (_viewModel is null) return;
-        ConnectionStatusText.Text = $"{StatusLabel(_viewModel.SyncStatus)} · {AppServices.Current.Connection.Api?.BaseUrl}";
+        var statusText = _viewModel.SyncStatusNoteKey is { } noteKey
+            ? AppServices.Current.Localization[noteKey]
+            : StatusLabel(_viewModel.SyncStatus);
+        ConnectionStatusText.Text = $"{statusText} · {AppServices.Current.Connection.Api?.BaseUrl}";
         OlderMessagesProgress.IsActive=_viewModel.IsLoadingOlder;
         OlderMessagesProgress.Visibility=_viewModel.IsLoadingOlder?Visibility.Visible:Visibility.Collapsed;
         LoadOlderButton.Visibility=_viewModel.ShowLoadMoreButton?Visibility.Visible:Visibility.Collapsed;
@@ -1042,9 +1044,9 @@ public sealed partial class ShellPage : Page
         SettingsSidebar.Visibility = Visibility.Visible;
         ConversationPane.Visibility = Visibility.Collapsed;
         DetailFrame.Visibility = Visibility.Visible;
-        _currentSettingsSection = "general";
+        _currentSettingsSection = SettingsSection.General;
         SettingsNavigationList.SelectedIndex = 0;
-        if (enteringFromChat) PlayFluentEntrance(SettingsSidebar, fromX: 20f, fromY: 0f);
+        if (enteringFromChat) FluentTransitions.PlayEntrance(SettingsSidebar, fromX: 20f, fromY: 0f, translationMs: 220);
         UpdateConversationViewed();
     }
 
@@ -1060,7 +1062,7 @@ public sealed partial class ShellPage : Page
     private void SettingsNavigationList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (SettingsSidebar.Visibility != Visibility.Visible || SettingsNavigationList.SelectedItem is not ListViewItem item) return;
-        ShowSettingsSection(item.Tag?.ToString() ?? "general");
+        ShowSettingsSection(SettingsSectionParser.Parse(item.Tag?.ToString()));
     }
 
     private void ChatRows_Mutated(object? sender,ChatListMutationEventArgs e)
@@ -1255,7 +1257,7 @@ public sealed partial class ShellPage : Page
         }
     }
 
-    private void ShowSettingsSection(string section)
+    private void ShowSettingsSection(SettingsSection section)
     {
         _currentSettingsSection = section;
         if (DetailFrame.Content is SettingsPage settings)
@@ -1272,7 +1274,7 @@ public sealed partial class ShellPage : Page
         DetailFrame.Navigate(typeof(HiddenItemsPage), HiddenItemsSource.Contacts(this),ForwardTransition());
     }
 
-    public void OpenThirdPartyNotices()=>DetailFrame.Navigate(typeof(ThirdPartyNoticesPage),new ShellNavigationContext(this,null,"about"),ForwardTransition());
+    public void OpenThirdPartyNotices()=>DetailFrame.Navigate(typeof(ThirdPartyNoticesPage),new ShellNavigationContext(this,null,SettingsSection.About),ForwardTransition());
 
     public void OpenHiddenMessages()=>DetailFrame.Navigate(typeof(HiddenItemsPage), HiddenItemsSource.Messages(this),ForwardTransition());
 
@@ -1321,49 +1323,14 @@ public sealed partial class ShellPage : Page
         SettingsNavigationList.SelectedItem = null;
         if (wasInSettings)
         {
-            PlayFluentEntrance(ChatSidebar, fromX: -20f, fromY: 0f);
-            PlayFluentEntrance(ConversationPane, fromX: -16f, fromY: 0f);
+            FluentTransitions.PlayEntrance(ChatSidebar, fromX: -20f, fromY: 0f, translationMs: 220);
+            FluentTransitions.PlayEntrance(ConversationPane, fromX: -16f, fromY: 0f, translationMs: 220);
         }
         else if (wasInDetail)
         {
-            PlayFluentEntrance(ConversationPane, fromX: -12f, fromY: 0f);
+            FluentTransitions.PlayEntrance(ConversationPane, fromX: -12f, fromY: 0f, translationMs: 220);
         }
         UpdateConversationViewed();
-    }
-
-    private static void PlayFluentEntrance(UIElement element, float fromX, float fromY)
-    {
-        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-        var visual = ElementCompositionPreview.GetElementVisual(element);
-        visual.StopAnimation("Translation");
-        visual.StopAnimation("Opacity");
-        bool animationsEnabled;
-        try { animationsEnabled = new UISettings().AnimationsEnabled; }
-        catch { animationsEnabled = false; }
-        if (!animationsEnabled)
-        {
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            visual.Opacity = 1f;
-            return;
-        }
-
-        var compositor = visual.Compositor;
-        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
-
-        var translation = compositor.CreateVector3KeyFrameAnimation();
-        translation.InsertKeyFrame(0f, new Vector3(fromX, fromY, 0f));
-        translation.InsertKeyFrame(1f, Vector3.Zero, easing);
-        translation.Duration = TimeSpan.FromMilliseconds(220);
-
-        var opacity = compositor.CreateScalarKeyFrameAnimation();
-        opacity.InsertKeyFrame(0f, 0f);
-        opacity.InsertKeyFrame(1f, 1f, easing);
-        opacity.Duration = TimeSpan.FromMilliseconds(160);
-
-        visual.Properties.InsertVector3("Translation", Vector3.Zero);
-        visual.Opacity = 1f;
-        visual.StartAnimation("Translation", translation);
-        visual.StartAnimation("Opacity", opacity);
     }
 
     public void NavigateToConnection()
@@ -1538,6 +1505,8 @@ public sealed partial class ShellPage : Page
     }
 
     public IReadOnlyList<ChatSummary> GetContactRoutes(ChatSummary chat)=>_viewModel?.GetContactRoutes(chat)??[];
+    public Task SetChatMutedAsync(ChatSummary chat, bool muted) => _viewModel?.SetChatsMutedAsync([chat], muted) ?? Task.CompletedTask;
+    public Task SetChatPinnedAsync(ChatSummary chat, bool pinned) => _viewModel?.SetChatsPinnedAsync([chat], pinned) ?? Task.CompletedTask;
 
     public async Task RefreshContactsAsync()
     {
@@ -1703,7 +1672,7 @@ public sealed partial class ShellPage : Page
 
         var ratio = SidebarColumn.ActualWidth / Math.Max(1, ShellRoot.ActualWidth);
         _preferredSidebarRatio = ratio;
-        await AppServices.Current.Cache.SetSettingAsync(SidebarWidthRatioKey, ratio.ToString("R", CultureInfo.InvariantCulture));
+        await AppServices.Current.Cache.SetSettingAsync(SettingKeys.SidebarWidthRatio, ratio.ToString("R", CultureInfo.InvariantCulture));
         e.Handled = true;
     }
 
@@ -2539,17 +2508,15 @@ public sealed partial class ShellPage : Page
         });
     }
 
-    // The realtime loop reports fixed English status words; translate them for display.
-    private static string StatusLabel(string status)
+    private static string StatusLabel(RealtimeSyncStatus status)
     {
         var l = AppServices.Current.Localization;
         return status switch
         {
-            "Live" => l["statusLive"],
-            "Catching up" => l["statusCatchingUp"],
-            "Reconnecting" => l["statusReconnecting"],
-            "Offline cache" => l["statusOfflineCache"],
-            _ => status,
+            RealtimeSyncStatus.Live => l["statusLive"],
+            RealtimeSyncStatus.CatchingUp => l["statusCatchingUp"],
+            RealtimeSyncStatus.Reconnecting => l["statusReconnecting"],
+            _ => status.ToString(),
         };
     }
 
@@ -2580,7 +2547,7 @@ public sealed partial class ShellPage : Page
     }
 }
 
-public sealed record ShellNavigationContext(ShellPage Host, ChatSummary? Chat = null, string Section = "general");
+public sealed record ShellNavigationContext(ShellPage Host, ChatSummary? Chat = null, SettingsSection Section = SettingsSection.General);
 
 public sealed record SearchSuggestionItem(string DisplayLabel, string? Subtitle, ChatSummary Chat, Message? Message)
 {

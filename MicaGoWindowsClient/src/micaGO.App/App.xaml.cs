@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
 using MicaGo.App.Services;
+using MicaGo.Core.Models;
 using System.Runtime.InteropServices;
 
 namespace MicaGo.App;
@@ -96,7 +97,7 @@ public partial class App : Application
             AppServices.Current.Notifications.ReplyRequested += OnNotificationReplyRequested;
             AppServices.Current.Notifications.MarkReadRequested += OnNotificationMarkReadRequested;
             AppServices.Current.Notifications.Register();
-            if (await AppServices.Current.Cache.GetSettingAsync("settings.tray") == "true") await SetTrayEnabledAsync(true);
+            if (await AppServices.Current.Cache.GetSettingAsync(SettingKeys.Tray) == "true") await SetTrayEnabledAsync(true);
             // An already-paired PC goes straight to the chat window (which
             // finishes the reconnect in the background) — the pairing window
             // only appears when nothing is saved or the restore fails.
@@ -129,6 +130,7 @@ public partial class App : Application
                 if (MainWindow is MainWindow main) await main.StopRejectedSessionAsync();
                 MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();
                 MicaGo.App.Services.MediaGalleryCache.Clear();
+                Ui.ClearAvatarCache();
                 await AppServices.Current.Notifications.DismissAllAsync();
                 await AppServices.Current.ClearRejectedContentAsync(rejected: true);
             }
@@ -140,10 +142,10 @@ public partial class App : Application
     private static async Task LoadNotificationPreferencesAsync()
     {
         var services = AppServices.Current;
-        var notificationsEnabled = await services.Cache.GetSettingAsync("settings.notifications") != "false";
+        var notificationsEnabled = await services.Cache.GetSettingAsync(SettingKeys.Notifications) != "false";
         services.Notifications.Enabled = notificationsEnabled && !services.Connection.TokenRejected;
-        services.Notifications.ShowMessageText = await services.Cache.GetSettingAsync("settings.notificationPreview") != "false";
-        var language = await services.Cache.GetSettingAsync("settings.language");
+        services.Notifications.ShowMessageText = await services.Cache.GetSettingAsync(SettingKeys.NotificationPreview) != "false";
+        var language = await services.Cache.GetSettingAsync(SettingKeys.Language);
         if (!string.IsNullOrWhiteSpace(language)) services.Localization.SetLanguage(language);
         services.Notifications.HiddenBodyText = services.Localization["newMessage"];
     }
@@ -240,24 +242,24 @@ public partial class App : Application
             {
                 var tray = new TrayIconService(Path.Combine(AppContext.BaseDirectory, "Assets", "micaGO.ico"));
                 tray.OpenRequested += (_, _) => ShowCurrentWindow();
-                tray.ExitRequested += (_, _) => ExitFromTray();
+                tray.ExitRequested += (_, _) => _ = ExitFromTrayAsync();
                 tray.ContactRequested += async (_, contact) => { ShowCurrentWindow(); if (MainWindow is MainWindow main) await main.OpenChatAsync(contact.Id); };
                 _tray = tray;
-                await AppServices.Current.Cache.SetSettingAsync("settings.tray", "true");
+                await AppServices.Current.Cache.SetSettingAsync(SettingKeys.Tray, "true");
             }
             catch (Exception exception)
             {
                 _tray?.Dispose();
                 _tray = null;
                 WriteStartupFailure(exception);
-                await AppServices.Current.Cache.SetSettingAsync("settings.tray", "false");
+                await AppServices.Current.Cache.SetSettingAsync(SettingKeys.Tray, "false");
             }
         }
         else if (!enabled)
         {
             _tray?.Dispose();
             _tray = null;
-            await AppServices.Current.Cache.SetSettingAsync("settings.tray", "false");
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.Tray, "false");
         }
     }
 
@@ -299,14 +301,23 @@ public partial class App : Application
         catch { }
     }
 
-    internal static void RequestGracefulExit() => ExitFromTray();
+    internal static void RequestGracefulExit() => _ = ExitFromTrayAsync();
 
-    private static void ExitFromTray()
+    private static async Task ExitFromTrayAsync()
     {
+        if (_isExiting) return;
         _isExiting = true;
         _shutdownWait?.Unregister(null); _shutdownWait = null;
         _shutdownEvent?.Dispose(); _shutdownEvent = null;
         _tray?.Dispose(); _tray = null;
+        try
+        {
+            if (MainWindow is MainWindow main) await main.ShutdownAsync();
+        }
+        catch (Exception error)
+        {
+            WriteStartupFailure(error);
+        }
         MainWindow?.Close();
         _connectionWindow?.Close();
         DisposeServices();

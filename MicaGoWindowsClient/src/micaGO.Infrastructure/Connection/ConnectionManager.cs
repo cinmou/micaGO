@@ -444,8 +444,15 @@ public sealed class ConnectionManager : IDisposable
         _api = null;
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         DisposeApi();
+        _restoreGate.Dispose();
+        _credentialGate.Dispose();
+        _endpointRefreshGate.Dispose();
     }
 }

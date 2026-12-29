@@ -1,15 +1,35 @@
 using Microsoft.UI.Xaml;
-using MicaGo.Core.Models;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using MicaGo.Core.Models;
+using MicaGo.Core.Utilities;
 
 namespace MicaGo.App;
 
 /// <summary>Small pure helpers for x:Bind function bindings in item templates.</summary>
 public static class Ui
 {
-    public static ImageSource? Image(string? path) =>
+    private const int AvatarCacheLimit = 192;
+    private static readonly LruCache<string, BitmapImage> AvatarCache = new(AvatarCacheLimit, StringComparer.OrdinalIgnoreCase);
+
+    public static ImageSource? Image(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (AvatarCache.TryGet(path, out var cached)) return cached;
+        if (!File.Exists(path)) return null;
+        var bitmap = new BitmapImage(new Uri(path))
+        {
+            DecodePixelWidth = 84,
+            DecodePixelType = DecodePixelType.Logical,
+        };
+        AvatarCache.Set(path, bitmap);
+        return bitmap;
+    }
+
+    public static ImageSource? ImageFull(string? path) =>
         string.IsNullOrWhiteSpace(path) || !File.Exists(path) ? null : new BitmapImage(new Uri(path));
+
+    public static void ClearAvatarCache() => AvatarCache.Clear();
 
     public static Visibility CountVisibility(bool hasUnread, int count, bool muted) =>
         ChatUnreadSemantics.Badge(hasUnread, count, muted) == UnreadBadgeKind.Count ? Visibility.Visible : Visibility.Collapsed;

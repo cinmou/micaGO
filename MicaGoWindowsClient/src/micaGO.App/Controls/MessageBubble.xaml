@@ -178,9 +178,6 @@
                             BorderThickness="1"
                             CornerRadius="12"
                             Visibility="Collapsed">
-                        <Border.RenderTransform>
-                            <TranslateTransform Y="0" />
-                        </Border.RenderTransform>
                         <RichTextBlock x:Name="ReactionText" FontSize="13" IsTextSelectionEnabled="False" />
                     </Border>
 

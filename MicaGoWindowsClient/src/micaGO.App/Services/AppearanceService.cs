@@ -9,17 +9,17 @@ namespace MicaGo.App.Services;
 
 public sealed class AppearanceService(LocalCacheStore cache)
 {
-    private const string BackgroundKey = "appearance.chatBackground";
-    private const string BubbleModeKey = "appearance.bubbleMode";
-    private const string BubbleColorKey = "appearance.bubbleColor";
-    private const string TwemojiFlagsKey = "appearance.twemojiFlags";
-    private const string BackgroundStretchKey = "appearance.chatBackgroundStretch";
-    private const string AvatarKeyPrefix = "appearance.avatar.";
-    private const string HideUnsupportedKey = "display.hideUnsupported";
-    private const string MergeSystemKey = "display.mergeSystem";
-    private const string MergeTapbacksKey = "display.mergeTapbacks";
-    private const string EffectHintsKey = "display.effectHints";
-    private const string DebugChatsKey = "display.debugChats";
+    private const string BackgroundKey = SettingKeys.AppearanceChatBackground;
+    private const string BubbleModeKey = SettingKeys.AppearanceBubbleMode;
+    private const string BubbleColorKey = SettingKeys.AppearanceBubbleColor;
+    private const string TwemojiFlagsKey = SettingKeys.AppearanceTwemojiFlags;
+    private const string BackgroundStretchKey = SettingKeys.AppearanceChatBackgroundStretch;
+    private const string AvatarKeyPrefix = SettingKeys.AppearanceAvatarPrefix;
+    private const string HideUnsupportedKey = SettingKeys.DisplayHideUnsupported;
+    private const string MergeSystemKey = SettingKeys.DisplayMergeSystem;
+    private const string MergeTapbacksKey = SettingKeys.DisplayMergeTapbacks;
+    private const string EffectHintsKey = SettingKeys.DisplayEffectHints;
+    private const string DebugChatsKey = SettingKeys.DisplayDebugChats;
     private readonly Dictionary<string, string> _customAvatars = new(StringComparer.OrdinalIgnoreCase);
     private bool _initialized;
 
@@ -142,11 +142,13 @@ public sealed class AppearanceService(LocalCacheStore cache)
         await InitializeAsync();
         if (DisplayOptions == options) return;
         DisplayOptions = options;
-        await cache.SetSettingAsync(HideUnsupportedKey, options.HideUnsupportedRows ? "true" : "false");
-        await cache.SetSettingAsync(MergeSystemKey, options.MergeConsecutiveSystem ? "true" : "false");
-        await cache.SetSettingAsync(MergeTapbacksKey, options.MergeTapbacks ? "true" : "false");
-        await cache.SetSettingAsync(EffectHintsKey, options.ShowEffectHints ? "true" : "false");
-        await cache.SetSettingAsync(DebugChatsKey, options.ShowDebugChats ? "true" : "false");
+        await cache.SetSettingsAsync([
+            new KeyValuePair<string, string>(HideUnsupportedKey, options.HideUnsupportedRows ? "true" : "false"),
+            new KeyValuePair<string, string>(MergeSystemKey, options.MergeConsecutiveSystem ? "true" : "false"),
+            new KeyValuePair<string, string>(MergeTapbacksKey, options.MergeTapbacks ? "true" : "false"),
+            new KeyValuePair<string, string>(EffectHintsKey, options.ShowEffectHints ? "true" : "false"),
+            new KeyValuePair<string, string>(DebugChatsKey, options.ShowDebugChats ? "true" : "false"),
+        ]);
         DisplayOptionsChanged?.Invoke(this, EventArgs.Empty);
     }
 

@@ -1,13 +1,11 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MicaGo.Core.Models;
+using MicaGo.Infrastructure.Connection;
 
 namespace MicaGo.App.Controls;
 
@@ -15,12 +13,11 @@ namespace MicaGo.App.Controls;
 public sealed partial class LinkPreviewCard : UserControl
 {
     private const int MaxHtmlBytes = 64 * 1024;
-    private const int MaxRedirects = 3;
-    private static readonly HttpClient Http = CreateHttpClient();
-    private static readonly ConcurrentDictionary<string, Task<LinkPreviewMetadata>> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Task<(LinkPreviewMetadata Metadata, bool Cacheable)>> Cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _url;
     private readonly bool _compact;
     private readonly double _maxWidth;
+    private CancellationTokenSource? _cts;
 
     public LinkPreviewCard(string rawUrl, bool compact = false)
     {
@@ -32,22 +29,42 @@ public sealed partial class LinkPreviewCard : UserControl
         Card.MaxWidth = _maxWidth;
         PreviewImage.Width = _maxWidth;
         DescriptionText.MaxLines = compact ? 1 : 3;
-        _ = LoadAsync();
+        Unloaded += OnUnloaded;
+        _cts = new CancellationTokenSource();
+        _ = LoadAsync(_cts.Token);
     }
 
-    private async Task LoadAsync()
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        var cts = _cts;
+        _cts = null;
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        finally { cts.Dispose(); }
+    }
+
+    private async Task LoadAsync(CancellationToken ct)
     {
         LinkPreviewMetadata metadata;
         try
         {
             if (Cache.Count > 200) Cache.Clear();
-            metadata = await Cache.GetOrAdd(_url, FetchAsync);
+            var task = Cache.GetOrAdd(_url, FetchCoreAsync);
+            var (result, cacheable) = await task.WaitAsync(ct);
+            if (!cacheable)
+                Cache.TryRemove(new KeyValuePair<string, Task<(LinkPreviewMetadata, bool)>>(_url, task));
+            metadata = result;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
         }
         catch
         {
             metadata = new LinkPreviewMetadata(_url);
         }
 
+        if (ct.IsCancellationRequested) return;
         if (!metadata.HasDisplayContent)
         {
             Visibility = Visibility.Collapsed;
@@ -63,105 +80,45 @@ public sealed partial class LinkPreviewCard : UserControl
 
         if (metadata.ImageUrl is { Length: > 0 } imageUrl &&
             Uri.TryCreate(imageUrl, UriKind.Absolute, out var imageUri) &&
-            await IsPublicPreviewUriAsync(imageUri))
+            await PublicUriGuard.IsPublicUriAsync(imageUri, ct) &&
+            !ct.IsCancellationRequested)
         {
             ImageClip.Visibility = Visibility.Visible;
             PreviewImage.Source = new BitmapImage(imageUri);
         }
     }
 
-    private static async Task<LinkPreviewMetadata> FetchAsync(string url)
+    private static async Task<(LinkPreviewMetadata Metadata, bool Cacheable)> FetchCoreAsync(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var current)) return new LinkPreviewMetadata(url);
-        for (var hop = 0; hop <= MaxRedirects; hop++)
-        {
-            if (!await IsPublicPreviewUriAsync(current)) return new LinkPreviewMetadata(url);
-            using var response = await Http.GetAsync(current, HttpCompletionOption.ResponseHeadersRead);
-            if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
-            {
-                current = location.IsAbsoluteUri ? location : new Uri(current, location);
-                continue;
-            }
-            if (!response.IsSuccessStatusCode) return new LinkPreviewMetadata(url);
-            var contentType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
-            if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-            {
-                return new LinkPreviewMetadata(url, ImageUrl: current.AbsoluteUri);
-            }
-            if (!contentType.Contains("html", StringComparison.OrdinalIgnoreCase))
-            {
-                return new LinkPreviewMetadata(url);
-            }
-            var html = await ReadBoundedTextAsync(response.Content, MaxHtmlBytes);
-            return LinkPreviewSemantics.ParseHtml(current.AbsoluteUri, html);
-        }
-        return new LinkPreviewMetadata(url);
-    }
-
-    private static async Task<string> ReadBoundedTextAsync(HttpContent content, int maxBytes)
-    {
-        await using var stream = await content.ReadAsStreamAsync();
-        using var buffer = new MemoryStream(Math.Min(maxBytes, 16384));
-        var chunk = new byte[4096];
-        var remaining = maxBytes;
-        while (remaining > 0)
-        {
-            var read = await stream.ReadAsync(chunk.AsMemory(0, Math.Min(chunk.Length, remaining)));
-            if (read <= 0) break;
-            buffer.Write(chunk, 0, read);
-            remaining -= read;
-        }
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
-    }
-
-    internal static async Task<bool> IsPublicPreviewUriAsync(Uri uri)
-    {
-        if (uri.Scheme is not ("http" or "https")) return false;
-        var host = uri.IdnHost.Trim().TrimEnd('.');
-        if (host.Length == 0 ||
-            string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        if (IPAddress.TryParse(host, out var literal)) return IsPublicIp(literal);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return (new LinkPreviewMetadata(url), true);
         try
         {
-            var addresses = await Dns.GetHostAddressesAsync(host);
-            return addresses.Length > 0 && addresses.All(IsPublicIp);
+            var result = await PublicUriGuard.FetchAsync(
+                uri,
+                MaxHtmlBytes,
+                shouldReadBody: ct => ct.Contains("html", StringComparison.OrdinalIgnoreCase)).ConfigureAwait(false);
+
+            if (!result.SawResponse)
+                return (new LinkPreviewMetadata(url), false);
+
+            if (!result.IsSuccess)
+                return (new LinkPreviewMetadata(url), true);
+
+            var contentType = result.ContentType ?? string.Empty;
+            if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                return (new LinkPreviewMetadata(url, ImageUrl: result.FinalUri.AbsoluteUri), true);
+
+            if (!contentType.Contains("html", StringComparison.OrdinalIgnoreCase) || result.Bytes is null)
+                return (new LinkPreviewMetadata(url), true);
+
+            var html = Encoding.UTF8.GetString(result.Bytes);
+            return (LinkPreviewSemantics.ParseHtml(result.FinalUri.AbsoluteUri, html), true);
         }
         catch
         {
-            return false;
+            return (new LinkPreviewMetadata(url), false);
         }
-    }
-
-    internal static bool IsPublicIp(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (IPAddress.IsLoopback(address)) return false;
-        if (address.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = address.GetAddressBytes();
-            if (b[0] == 0 || b[0] == 10 || b[0] == 127) return false;
-            if (b[0] == 100 && b[1] is >= 64 and <= 127) return false; // CGNAT / Tailscale
-            if (b[0] == 169 && b[1] == 254) return false; // link-local
-            if (b[0] == 172 && b[1] is >= 16 and <= 31) return false; // RFC1918
-            if (b[0] == 192 && b[1] == 168) return false; // RFC1918
-            if (b[0] >= 224) return false; // multicast / reserved
-            return true;
-        }
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            if (address.Equals(IPAddress.IPv6Any) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
-                return false;
-            var b = address.GetAddressBytes();
-            if ((b[0] & 0xFE) == 0xFC) return false; // fc00::/7 ULA
-            return true;
-        }
-        return false;
     }
 
     private void PreviewImage_ImageOpened(object sender, RoutedEventArgs e)
@@ -180,14 +137,8 @@ public sealed partial class LinkPreviewCard : UserControl
     {
         e.Handled = true;
         if (Uri.TryCreate(_url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-            await Windows.System.Launcher.LaunchUriAsync(uri);
-    }
-
-    private static HttpClient CreateHttpClient()
-    {
-        var handler = new HttpClientHandler { AllowAutoRedirect = false };
-        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(6) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("micaGO", "1.0"));
-        return client;
+        {
+            try { await Windows.System.Launcher.LaunchUriAsync(uri); } catch { }
+        }
     }
 }

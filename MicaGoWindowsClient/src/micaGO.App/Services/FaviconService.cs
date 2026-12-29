@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MicaGo.Core.Models;
+using MicaGo.Infrastructure.Connection;
 using Windows.Storage;
 
 namespace MicaGo.App.Services;
@@ -16,23 +17,7 @@ internal static class FaviconService
     private const int MaxIconBytes = 256 * 1024;
     private const int MaxHtmlBytes = 64 * 1024;
     private static readonly TimeSpan NegativeTtl = TimeSpan.FromMinutes(10);
-    private static readonly HttpClient Client = CreateClient();
     private static readonly ConcurrentDictionary<string, DateTime> NegativeOrigins = new(StringComparer.OrdinalIgnoreCase);
-
-    private static HttpClient CreateClient()
-    {
-        var handler = new HttpClientHandler
-        {
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 3,
-        };
-        var client = new HttpClient(handler)
-        {
-            Timeout = TimeSpan.FromSeconds(5),
-        };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "micaGO");
-        return client;
-    }
 
     public static BitmapImage? TryGetMemoryBitmap(string? rawUrl)
     {
@@ -147,21 +132,8 @@ internal static class FaviconService
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-            req.Headers.TryAddWithoutValidation("Accept", accept);
-            using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return (null, true);
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var ms = new MemoryStream();
-            var buffer = new byte[8192];
-            while (ms.Length < maxBytes)
-            {
-                var toRead = (int)Math.Min(buffer.Length, maxBytes - ms.Length);
-                var read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
-                if (read == 0) break;
-                ms.Write(buffer, 0, read);
-            }
-            return (ms.ToArray(), true);
+            var result = await PublicUriGuard.FetchAsync(uri, maxBytes, accept, cancellationToken: ct).ConfigureAwait(false);
+            return (result.IsSuccess ? result.Bytes : null, result.SawResponse);
         }
         catch
         {

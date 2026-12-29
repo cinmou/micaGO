@@ -1,20 +1,22 @@
-using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Navigation;
 using MicaGo.App.Services;
 using MicaGo.Core.Connection;
 using MicaGo.Core.Models;
-using Windows.UI.ViewManagement;
 
 namespace MicaGo.App.Views;
 
 public sealed partial class SettingsPage : Page
 {
     private bool _loading = true;
+    private bool _loadingTestContact;
+    private bool _buildingRoutes;
     private ShellNavigationContext? _context;
     private ServerSyncSettings? _syncSettings;
+    private DispatcherTimer? _vcfStatusTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _routeInfoTimer;
+
     public SettingsPage()
     {
         InitializeComponent();
@@ -28,54 +30,76 @@ public sealed partial class SettingsPage : Page
     {
         if (sender is ToggleSwitch toggle) ApplySettingsToggleLayout(toggle);
     }
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        _context=e.Parameter as ShellNavigationContext;
-        ApplySection(_context?.Section ?? "general");
+        _context = e.Parameter as ShellNavigationContext;
+        ApplySection(_context?.Section ?? SettingsSection.General);
     }
+
     private async void SettingsPage_Loaded(object sender, RoutedEventArgs e)
     {
-        var services=AppServices.Current; var connection=services.Connection;
-        ConnectionTitle.Text=connection.Profile?.ServerName??"micaGO server";
-        ConnectionSubtitle.Text=services.Localization["route"];services.Connection.RoutesChanged-=Connection_RoutesChanged;services.Connection.RoutesChanged+=Connection_RoutesChanged;BuildRouteRows();_=ProbeRoutesQuietlyAsync();
-        NotificationToggle.IsOn=(await services.Cache.GetSettingAsync("settings.notifications"))!="false";
-        NotificationPreviewToggle.IsOn=(await services.Cache.GetSettingAsync("settings.notificationPreview"))!="false";
-        TrayToggle.IsOn=(await services.Cache.GetSettingAsync("settings.tray"))=="true";
-        ConnectionStatusToggle.IsOn=await services.Cache.GetSettingAsync("settings.showConnectionStatus")!="false";
-        var theme=await services.Cache.GetSettingAsync("settings.theme")??"system"; ThemePicker.SelectedIndex=theme=="light"?1:theme=="dark"?2:0;
-        var language=await services.Cache.GetSettingAsync("settings.language")??"system"; LanguagePicker.SelectedIndex=language=="en"?1:language=="zh-Hans"?2:language=="zh-Hant"?3:0;
-        await services.Appearance.InitializeAsync();
-        BubbleColorModePicker.SelectedIndex=services.Appearance.BubbleFollowsSystem?0:1;
-        BubbleColorPicker.Color=services.Appearance.BubbleColor;
-        CustomBubbleColorPanel.Visibility=services.Appearance.BubbleFollowsSystem?Visibility.Collapsed:Visibility.Visible;
-        TwemojiFlagsToggle.IsOn=services.Appearance.TwemojiFlagsEnabled;
-        var display = services.Appearance.DisplayOptions;
-        HideUnsupportedToggle.IsOn = display.HideUnsupportedRows;
-        MergeSystemToggle.IsOn = display.MergeConsecutiveSystem;
-        MergeTapbacksToggle.IsOn = display.MergeTapbacks;
-        EffectHintsToggle.IsOn = display.ShowEffectHints;
-        BackgroundStretchPicker.SelectedIndex = (int)services.Appearance.ChatBackgroundStretch;
-        UpdateBackgroundStatus();
-        DeveloperModeToggle.IsOn = await services.Cache.GetSettingAsync("settings.developerMode") == "true";
-        _context?.Host.SetDeveloperModeVisible(DeveloperModeToggle.IsOn);
-        if (_context?.Host is { } diagHost)
+        try
         {
-            diagHost.DiagnosticsChanged -= Host_DiagnosticsChanged;
-            diagHost.DiagnosticsChanged += Host_DiagnosticsChanged;
+            var services = AppServices.Current;
+            var connection = services.Connection;
+            ConnectionTitle.Text = connection.Profile?.ServerName ?? "micaGO server";
+            ConnectionSubtitle.Text = services.Localization["route"];
+            services.Connection.RoutesChanged -= Connection_RoutesChanged;
+            services.Connection.RoutesChanged += Connection_RoutesChanged;
+            BuildRouteRows();
+            _ = ProbeRoutesQuietlyAsync();
+
+            var settings = await services.Cache.GetAllSettingsAsync();
+            NotificationToggle.IsOn = settings.GetValueOrDefault(SettingKeys.Notifications) != "false";
+            NotificationPreviewToggle.IsOn = settings.GetValueOrDefault(SettingKeys.NotificationPreview) != "false";
+            TrayToggle.IsOn = settings.GetValueOrDefault(SettingKeys.Tray) == "true";
+            ConnectionStatusToggle.IsOn = settings.GetValueOrDefault(SettingKeys.ShowConnectionStatus) != "false";
+            var theme = settings.GetValueOrDefault(SettingKeys.Theme) ?? "system";
+            ThemePicker.SelectedIndex = theme == "light" ? 1 : theme == "dark" ? 2 : 0;
+            var language = settings.GetValueOrDefault(SettingKeys.Language) ?? "system";
+            LanguagePicker.SelectedIndex = language == "en" ? 1 : language == "zh-Hans" ? 2 : language == "zh-Hant" ? 3 : 0;
+
+            await services.Appearance.InitializeAsync();
+            BubbleColorModePicker.SelectedIndex = services.Appearance.BubbleFollowsSystem ? 0 : 1;
+            BubbleColorPicker.Color = services.Appearance.BubbleColor;
+            CustomBubbleColorPanel.Visibility = services.Appearance.BubbleFollowsSystem ? Visibility.Collapsed : Visibility.Visible;
+            TwemojiFlagsToggle.IsOn = services.Appearance.TwemojiFlagsEnabled;
+
+            var display = services.Appearance.DisplayOptions;
+            HideUnsupportedToggle.IsOn = display.HideUnsupportedRows;
+            MergeSystemToggle.IsOn = display.MergeConsecutiveSystem;
+            MergeTapbacksToggle.IsOn = display.MergeTapbacks;
+            EffectHintsToggle.IsOn = display.ShowEffectHints;
+            BackgroundStretchPicker.SelectedIndex = (int)services.Appearance.ChatBackgroundStretch;
+            UpdateBackgroundStatus();
+
+            DeveloperModeToggle.IsOn = settings.GetValueOrDefault(SettingKeys.DeveloperMode) == "true";
+            _context?.Host.SetDeveloperModeVisible(DeveloperModeToggle.IsOn);
+            if (_context?.Host is { } diagHost)
+            {
+                diagHost.DiagnosticsChanged -= Host_DiagnosticsChanged;
+                diagHost.DiagnosticsChanged += Host_DiagnosticsChanged;
+            }
+            RefreshRealtimeDiagnostics();
+
+            AboutAutoUpdateToggle.IsOn = settings.GetValueOrDefault(SettingKeys.AutoCheckUpdates) != "false";
+            AppUpdateService.StateChanged -= AppUpdateService_StateChanged;
+            AppUpdateService.StateChanged += AppUpdateService_StateChanged;
+            await AppUpdateService.EnsureLoadedAsync();
+            await services.ServerContacts.InitializeStatusAsync();
+            MacContactsSyncToggle.IsOn = await services.ServerContacts.IsEnabledAsync();
+
+            await LoadSmsStateAsync();
+            _loading = false;
+            services.Notifications.Enabled = NotificationToggle.IsOn;
+            services.Notifications.ShowMessageText = NotificationPreviewToggle.IsOn;
+            ApplyText();
+            ApplySection(_context?.Section ?? SettingsSection.General);
+            await LoadTestContactStateAsync();
         }
-        RefreshRealtimeDiagnostics();
-        AboutAutoUpdateToggle.IsOn=(await services.Cache.GetSettingAsync("settings.autoCheckUpdates"))!="false";
-        AppUpdateService.StateChanged-=AppUpdateService_StateChanged;
-        AppUpdateService.StateChanged+=AppUpdateService_StateChanged;
-        await AppUpdateService.EnsureLoadedAsync();
-        await services.ServerContacts.InitializeStatusAsync();
-        MacContactsSyncToggle.IsOn = await services.ServerContacts.IsEnabledAsync();
-        ApplyText();
-        await LoadSmsStateAsync();
-        _loading=false;services.Notifications.Enabled=NotificationToggle.IsOn;services.Notifications.ShowMessageText=NotificationPreviewToggle.IsOn;ApplyText();ApplySection(_context?.Section??"general");
-        UpdateHiddenContactsStatus();
-        await LoadTestContactStateAsync();
+        catch { }
     }
 
     private async Task LoadTestContactStateAsync()
@@ -101,24 +125,47 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private bool _loadingTestContact;
-
     private async Task LoadSmsStateAsync()
     {
-        var api=AppServices.Current.Connection.Api;
-        if(api is null){SmsToggle.IsEnabled=false;return;}
-        try{_syncSettings=await api.GetSyncSettingsAsync();SmsToggle.IsOn=_syncSettings.AllowSmsSend;SmsToggle.IsEnabled=true;}
-        catch{SmsToggle.IsEnabled=false;}
+        var api = AppServices.Current.Connection.Api;
+        if (api is null)
+        {
+            SmsToggle.IsEnabled = false;
+            return;
+        }
+        try
+        {
+            _syncSettings = await api.GetSyncSettingsAsync();
+            SmsToggle.IsOn = _syncSettings.AllowSmsSend;
+            SmsToggle.IsEnabled = true;
+        }
+        catch
+        {
+            SmsToggle.IsEnabled = false;
+        }
     }
 
-    private async void SmsToggle_Toggled(object sender,RoutedEventArgs e)
+    private async void SmsToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        if(_loading||_syncSettings is null)return;
-        var api=AppServices.Current.Connection.Api;if(api is null)return;
-        SmsToggle.IsEnabled=false;
-        try{_syncSettings=await api.SetSyncSettingsAsync(_syncSettings with{AllowSmsSend=SmsToggle.IsOn});if(_context is not null)await _context.Host.RefreshChatListAsync();}
-        catch{_loading=true;SmsToggle.IsOn=_syncSettings.AllowSmsSend;_loading=false;}
-        finally{SmsToggle.IsEnabled=true;}
+        if (_loading || _syncSettings is null) return;
+        var api = AppServices.Current.Connection.Api;
+        if (api is null) return;
+        SmsToggle.IsEnabled = false;
+        try
+        {
+            _syncSettings = await api.SetSyncSettingsAsync(_syncSettings with { AllowSmsSend = SmsToggle.IsOn });
+            if (_context is not null) await _context.Host.RefreshChatListAsync();
+        }
+        catch
+        {
+            _loading = true;
+            SmsToggle.IsOn = _syncSettings.AllowSmsSend;
+            _loading = false;
+        }
+        finally
+        {
+            SmsToggle.IsEnabled = true;
+        }
     }
 
     private async void TestContactToggle_Toggled(object sender, RoutedEventArgs e)
@@ -153,25 +200,116 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void ApplySettings(){var s=AppServices.Current;s.Notifications.Enabled=NotificationToggle.IsOn;s.Notifications.ShowMessageText=NotificationPreviewToggle.IsOn;NotificationPreviewToggle.IsEnabled=NotificationToggle.IsOn;var lang=LanguagePicker.SelectedIndex switch{1=>"en",2=>"zh-Hans",3=>"zh-Hant",_=>"system"};s.Localization.SetLanguage(lang);s.Notifications.HiddenBodyText=s.Localization["newMessage"];var root=App.MainWindow.Content as FrameworkElement;if(root is not null)root.RequestedTheme=ThemePicker.SelectedIndex switch{1=>ElementTheme.Light,2=>ElementTheme.Dark,_=>ElementTheme.Default};ApplyText();}
-    private void AboutOpenSourceLink_Click(object sender,RoutedEventArgs e)
+    private void ApplySettings()
     {
-        if(_context?.Host is{} host)host.OpenThirdPartyNotices();else Frame?.Navigate(typeof(ThirdPartyNoticesPage));
+        var s = AppServices.Current;
+        s.Notifications.Enabled = NotificationToggle.IsOn;
+        s.Notifications.ShowMessageText = NotificationPreviewToggle.IsOn;
+        NotificationPreviewToggle.IsEnabled = NotificationToggle.IsOn;
+        var lang = LanguagePicker.SelectedIndex switch
+        {
+            1 => "en",
+            2 => "zh-Hans",
+            3 => "zh-Hant",
+            _ => "system",
+        };
+        s.Localization.SetLanguage(lang);
+        s.Notifications.HiddenBodyText = s.Localization["newMessage"];
+        if (App.MainWindow.Content is FrameworkElement root)
+        {
+            root.RequestedTheme = ThemePicker.SelectedIndex switch
+            {
+                1 => ElementTheme.Light,
+                2 => ElementTheme.Dark,
+                _ => ElementTheme.Default,
+            };
+        }
+        ApplyText();
+    }
+
+    private void AboutOpenSourceLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (_context?.Host is { } host) host.OpenThirdPartyNotices();
+        else Frame?.Navigate(typeof(ThirdPartyNoticesPage));
     }
 
     private void ApplyText()
     {
-        var l=AppServices.Current.Localization;
-        GeneralPageTitle.Text=l["general"];
-        ConnectionStatusLabel.Text=l["showConnectionStatus"];ConnectionStatusDescription.Text=l["showConnectionStatusDescription"];
-        ConnectionHeader.Text=l["connection"];ConnectionSubtitle.Text=l["route"];UnpairLabel.Text=l["unpair"];UnpairDescription.Text=l["unpairDescription"];DisconnectButton.Content=l["unpairConfirm"];BuildRouteRows();BehaviorHeader.Text=l["appBehavior"];TrayLabel.Text=l["tray"];TrayDescription.Text=l["trayDescription"];LanguageLabel.Text=l["language"];SmsLabel.Text=l["allowSms"];
-        AppearanceHeader.Text=l["appearance"];ThemeLabel.Text=l["theme"];LocalizePickers(l);EmojiHeader.Text=l["emoji"];TwemojiFlagsLabel.Text=l["twemojiFlags"];TwemojiFlagsDescription.Text=l["twemojiFlagsDescription"];MessageDisplayHeader.Text=l["messageDisplay"];HideUnsupportedLabel.Text=l["hideUnsupported"];HideUnsupportedDescription.Text=l["hideUnsupportedBody"];MergeSystemLabel.Text=l["mergeSystem"];MergeSystemDescription.Text=l["mergeSystemBody"];MergeTapbacksLabel.Text=l["mergeTapbacks"];MergeTapbacksDescription.Text=l["mergeTapbacksBody"];EffectHintsLabel.Text=l["effectHints"];EffectHintsDescription.Text=l["effectHintsBody"];ChatBackgroundLabel.Text=l["chatBackground"];ChooseBackgroundButton.Content=l["choose"];ClearBackgroundButton.Content=l["removeBackground"];BubbleColorLabel.Text=l["bubbleColor"];BubbleColorDescription.Text=l["bubbleColorDescription"];BubbleColorPickLabel.Text=l["presetColors"];BubbleColorButtonText.Text=l["moreColors"];BuildBubbleSwatches();
-        NotificationsHeader.Text=l["notifications"];NotificationLabel.Text=l["notify"];NotificationDescription.Text=l["notificationDescription"];NotificationPreviewLabel.Text=l["notificationPreview"];NotificationPreviewDescription.Text=l["notificationPreviewDescription"];
-        DataPageTitle.Text=l["data"];ContactsHeader.Text=l["contacts"];MacContactsSyncLabel.Text=l["macContactsSync"];UpdateMacContactsSyncStatus();ImportVcfLabel.Text=l["importVcf"];ImportVcfButton.Content=l["chooseVcf"];ClearVcfButton.Content=l["clearContacts"];HiddenMessagesLabel.Text=l["hiddenMessages"];HiddenContactsLabel.Text=l["hiddenContacts"];StorageHeader.Text=l["cache"];CacheLabel.Text=l["cacheLabel"];ClearCacheHint.Text=l["clearCache"];ClearCacheButton.Content=l["clearCacheButton"];
-        DeveloperModeLabel.Text=l["developerMode"];TestingHeader.Text=l["developer"];TestContactLabel.Text=l["testContact"];TestContactHint.Text=l["testContactHint"];DiagnosticsHeader.Text=l["realtimeDiagnostics"];DebugSyncNowButton.Content=l["syncNow"];DebugReconnectButton.Content=l["reconnect"];DebugCopyLogButton.Content=l["copyLog"];DebugClearLogButton.Content=l["clearLog"];
+        var l = AppServices.Current.Localization;
+        GeneralPageTitle.Text = l["general"];
+        ConnectionStatusLabel.Text = l["showConnectionStatus"];
+        ConnectionStatusDescription.Text = l["showConnectionStatusDescription"];
+        ConnectionHeader.Text = l["connection"];
+        ConnectionSubtitle.Text = l["route"];
+        UnpairLabel.Text = l["unpair"];
+        UnpairDescription.Text = l["unpairDescription"];
+        DisconnectButton.Content = l["unpairConfirm"];
+        BuildRouteRows();
+        BehaviorHeader.Text = l["appBehavior"];
+        TrayLabel.Text = l["tray"];
+        TrayDescription.Text = l["trayDescription"];
+        LanguageLabel.Text = l["language"];
+        SmsLabel.Text = l["allowSms"];
+
+        AppearanceHeader.Text = l["appearance"];
+        ThemeLabel.Text = l["theme"];
+        LocalizePickers(l);
+        EmojiHeader.Text = l["emoji"];
+        TwemojiFlagsLabel.Text = l["twemojiFlags"];
+        TwemojiFlagsDescription.Text = l["twemojiFlagsDescription"];
+        MessageDisplayHeader.Text = l["messageDisplay"];
+        HideUnsupportedLabel.Text = l["hideUnsupported"];
+        HideUnsupportedDescription.Text = l["hideUnsupportedBody"];
+        MergeSystemLabel.Text = l["mergeSystem"];
+        MergeSystemDescription.Text = l["mergeSystemBody"];
+        MergeTapbacksLabel.Text = l["mergeTapbacks"];
+        MergeTapbacksDescription.Text = l["mergeTapbacksBody"];
+        EffectHintsLabel.Text = l["effectHints"];
+        EffectHintsDescription.Text = l["effectHintsBody"];
+        ChatBackgroundLabel.Text = l["chatBackground"];
+        ChooseBackgroundButton.Content = l["choose"];
+        ClearBackgroundButton.Content = l["removeBackground"];
+        BubbleColorLabel.Text = l["bubbleColor"];
+        BubbleColorDescription.Text = l["bubbleColorDescription"];
+        BubbleColorPickLabel.Text = l["presetColors"];
+        BubbleColorButtonText.Text = l["moreColors"];
+        BuildBubbleSwatches();
+
+        NotificationsHeader.Text = l["notifications"];
+        NotificationLabel.Text = l["notify"];
+        NotificationDescription.Text = l["notificationDescription"];
+        NotificationPreviewLabel.Text = l["notificationPreview"];
+        NotificationPreviewDescription.Text = l["notificationPreviewDescription"];
+
+        DataPageTitle.Text = l["data"];
+        ContactsHeader.Text = l["contacts"];
+        MacContactsSyncLabel.Text = l["macContactsSync"];
+        UpdateMacContactsSyncStatus();
+        ImportVcfLabel.Text = l["importVcf"];
+        ImportVcfButton.Content = l["chooseVcf"];
+        ClearVcfButton.Content = l["clearContacts"];
+        HiddenMessagesLabel.Text = l["hiddenMessages"];
+        HiddenContactsLabel.Text = l["hiddenContacts"];
+        StorageHeader.Text = l["cache"];
+        CacheLabel.Text = l["cacheLabel"];
+        ClearCacheHint.Text = l["clearCache"];
+        ClearCacheButton.Content = l["clearCacheButton"];
+
+        DeveloperModeLabel.Text = l["developerMode"];
+        TestingHeader.Text = l["developer"];
+        TestContactLabel.Text = l["testContact"];
+        TestContactHint.Text = l["testContactHint"];
+        DiagnosticsHeader.Text = l["realtimeDiagnostics"];
+        DebugSyncNowButton.Content = l["syncNow"];
+        DebugReconnectButton.Content = l["reconnect"];
+        DebugCopyLogButton.Content = l["copyLog"];
+        DebugClearLogButton.Content = l["clearLog"];
+
         ApplyAboutText(l);
         ApplyToggleLabels(l);
-        UpdateBackgroundStatus();UpdateHiddenContactsStatus();UpdateHiddenMessagesStatus();
+        UpdateBackgroundStatus();
+        UpdateHiddenContactsStatus();
+        UpdateHiddenMessagesStatus();
     }
 
     private void ApplyAboutText(LocalizationService l)
@@ -253,95 +391,247 @@ public sealed partial class SettingsPage : Page
         }
         return null;
     }
-    private async void NotificationToggle_Toggled(object sender,RoutedEventArgs e){if(_loading)return;await AppServices.Current.Cache.SetSettingAsync("settings.notifications",NotificationToggle.IsOn?"true":"false");ApplySettings();}
-    private async void NotificationPreviewToggle_Toggled(object sender,RoutedEventArgs e){if(_loading)return;await AppServices.Current.Cache.SetSettingAsync("settings.notificationPreview",NotificationPreviewToggle.IsOn?"true":"false");ApplySettings();}
-    private async void ConnectionStatusToggle_Toggled(object sender,RoutedEventArgs e)
+
+    private async void NotificationToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        if(_loading)return;
-        await AppServices.Current.Cache.SetSettingAsync("settings.showConnectionStatus",ConnectionStatusToggle.IsOn?"true":"false");
-        if(_context is not null)await _context.Host.RefreshConnectionStatusVisibilityAsync();
+        if (_loading) return;
+        try
+        {
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.Notifications, NotificationToggle.IsOn ? "true" : "false");
+            ApplySettings();
+        }
+        catch { }
     }
-    private async void TrayToggle_Toggled(object sender,RoutedEventArgs e){if(_loading)return;await App.SetTrayEnabledAsync(TrayToggle.IsOn);}
-    private async void ThemePicker_SelectionChanged(object sender,SelectionChangedEventArgs e){if(_loading)return;await AppServices.Current.Cache.SetSettingAsync("settings.theme",ThemePicker.SelectedIndex switch{1=>"light",2=>"dark",_=>"system"});ApplySettings();}
-    private async void LanguagePicker_SelectionChanged(object sender,SelectionChangedEventArgs e){if(_loading)return;await AppServices.Current.Cache.SetSettingAsync("settings.language",LanguagePicker.SelectedIndex switch{1=>"en",2=>"zh-Hans",3=>"zh-Hant",_=>"system"});ApplySettings();}
-    private async void ChooseBackgroundButton_Click(object sender,RoutedEventArgs e)
+
+    private async void NotificationPreviewToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        var picker=new Windows.Storage.Pickers.FileOpenPicker();
-        foreach(var extension in new[]{".png",".jpg",".jpeg",".bmp",".gif"})picker.FileTypeFilter.Add(extension);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
-        var file=await picker.PickSingleFileAsync();if(file is null)return;
-        await AppServices.Current.Appearance.SetChatBackgroundAsync(file.Path);UpdateBackgroundStatus();
-        if(_context is not null)await _context.Host.RefreshAppearanceAsync();
+        if (_loading) return;
+        try
+        {
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.NotificationPreview, NotificationPreviewToggle.IsOn ? "true" : "false");
+            ApplySettings();
+        }
+        catch { }
     }
-    private async void ClearBackgroundButton_Click(object sender,RoutedEventArgs e){await AppServices.Current.Appearance.ClearChatBackgroundAsync();UpdateBackgroundStatus();if(_context is not null)await _context.Host.RefreshAppearanceAsync();}
-    private void BubbleColorHeader_SizeChanged(object sender,SizeChangedEventArgs e)
+
+    private async void ConnectionStatusToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        var compact=e.NewSize.Width<480;
-        Grid.SetColumn(BubbleColorModePicker,compact?1:2);Grid.SetRow(BubbleColorModePicker,compact?1:0);
-        Grid.SetColumnSpan(BubbleColorModePicker,compact?2:1);
-        BubbleColorModePicker.HorizontalAlignment=compact?HorizontalAlignment.Left:HorizontalAlignment.Stretch;
-        BubbleColorModePicker.Margin=compact?new Thickness(0,8,0,0):new Thickness(0);
+        if (_loading) return;
+        try
+        {
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.ShowConnectionStatus, ConnectionStatusToggle.IsOn ? "true" : "false");
+            if (_context is not null) await _context.Host.RefreshConnectionStatusVisibilityAsync();
+        }
+        catch { }
     }
-    private async void BubbleColorModePicker_SelectionChanged(object sender,SelectionChangedEventArgs e)
+
+    private async void TrayToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        if(BubbleColorModePicker.SelectedIndex<0||CustomBubbleColorPanel is null)return;
-        var followsSystem=BubbleColorModePicker.SelectedIndex==0;
-        CustomBubbleColorPanel.Visibility=followsSystem?Visibility.Collapsed:Visibility.Visible;
-        if(_loading)return;
-        await AppServices.Current.Appearance.SetBubbleFollowsSystemAsync(followsSystem);
-        if(_context is not null)await _context.Host.RefreshAppearanceAsync();
+        if (_loading) return;
+        try { await App.SetTrayEnabledAsync(TrayToggle.IsOn); }
+        catch { }
     }
+
+    private async void ThemePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        try
+        {
+            var theme = ThemePicker.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.Theme, theme);
+            ApplySettings();
+        }
+        catch { }
+    }
+
+    private async void LanguagePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        try
+        {
+            var lang = LanguagePicker.SelectedIndex switch { 1 => "en", 2 => "zh-Hans", 3 => "zh-Hant", _ => "system" };
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.Language, lang);
+            ApplySettings();
+        }
+        catch { }
+    }
+
+    private async void ChooseBackgroundButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            foreach (var extension in new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }) picker.FileTypeFilter.Add(extension);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            await AppServices.Current.Appearance.SetChatBackgroundAsync(file.Path);
+            UpdateBackgroundStatus();
+            if (_context is not null) await _context.Host.RefreshAppearanceAsync();
+        }
+        catch { }
+    }
+
+    private async void ClearBackgroundButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await AppServices.Current.Appearance.ClearChatBackgroundAsync();
+            UpdateBackgroundStatus();
+            if (_context is not null) await _context.Host.RefreshAppearanceAsync();
+        }
+        catch { }
+    }
+
+    private void BubbleColorHeader_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var compact = e.NewSize.Width < 480;
+        Grid.SetColumn(BubbleColorModePicker, compact ? 1 : 2);
+        Grid.SetRow(BubbleColorModePicker, compact ? 1 : 0);
+        Grid.SetColumnSpan(BubbleColorModePicker, compact ? 2 : 1);
+        BubbleColorModePicker.HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        BubbleColorModePicker.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(0);
+    }
+
+    private async void BubbleColorModePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (BubbleColorModePicker.SelectedIndex < 0 || CustomBubbleColorPanel is null) return;
+        var followsSystem = BubbleColorModePicker.SelectedIndex == 0;
+        CustomBubbleColorPanel.Visibility = followsSystem ? Visibility.Collapsed : Visibility.Visible;
+        if (_loading) return;
+        try
+        {
+            await AppServices.Current.Appearance.SetBubbleFollowsSystemAsync(followsSystem);
+            if (_context is not null) await _context.Host.RefreshAppearanceAsync();
+        }
+        catch { }
+    }
+
     // W-UI8: the ring picker fires on every drag step, so it only previews; the
     // colour is saved once when the flyout closes (it used to rewrite the setting
     // and refresh every bubble per step).
-    private void BubbleColorPicker_ColorChanged(ColorPicker sender,ColorChangedEventArgs args){if(_loading)return;BubbleColorPreview.Background=new Microsoft.UI.Xaml.Media.SolidColorBrush(args.NewColor);}
-    private async void BubbleColorFlyout_Closed(object sender,object e){if(_loading||BubbleColorModePicker.SelectedIndex!=1)return;var color=BubbleColorPicker.Color;if(SameRgb(color,AppServices.Current.Appearance.BubbleColor)){UpdateBubbleColorSelection();return;}await ApplyBubbleColorAsync(color);}
-    private async Task ApplyBubbleColorAsync(Windows.UI.Color color){await AppServices.Current.Appearance.SetBubbleColorAsync(color);UpdateBubbleColorSelection();if(_context is not null)await _context.Host.RefreshAppearanceAsync();}
-    private static bool SameRgb(Windows.UI.Color a,Windows.UI.Color b)=>a.R==b.R&&a.G==b.G&&a.B==b.B;
+    private void BubbleColorPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
+    {
+        if (_loading) return;
+        BubbleColorPreview.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(args.NewColor);
+    }
+
+    private async void BubbleColorFlyout_Closed(object sender, object e)
+    {
+        if (_loading || BubbleColorModePicker.SelectedIndex != 1) return;
+        try
+        {
+            var color = BubbleColorPicker.Color;
+            if (SameRgb(color, AppServices.Current.Appearance.BubbleColor))
+            {
+                UpdateBubbleColorSelection();
+                return;
+            }
+            await ApplyBubbleColorAsync(color);
+        }
+        catch { }
+    }
+
+    private async Task ApplyBubbleColorAsync(Windows.UI.Color color)
+    {
+        await AppServices.Current.Appearance.SetBubbleColorAsync(color);
+        UpdateBubbleColorSelection();
+        if (_context is not null) await _context.Host.RefreshAppearanceAsync();
+    }
+
+    private static bool SameRgb(Windows.UI.Color a, Windows.UI.Color b) =>
+        a.R == b.R && a.G == b.G && a.B == b.B;
+
     private void BuildBubbleSwatches()
     {
-        var l=AppServices.Current.Localization;
+        var l = AppServices.Current.Localization;
         BubbleColorSwatches.Children.Clear();
-        foreach(var (key,color) in MicaGo.App.Services.AppearanceService.BubbleColorPresets)
+        foreach (var (key, color) in AppearanceService.BubbleColorPresets)
         {
             // The color tile keeps its fill while the native button owns focus and hover.
-            var dot=new Grid{Width=30,Height=30};
-            dot.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle{RadiusX=4,RadiusY=4,Fill=new Microsoft.UI.Xaml.Media.SolidColorBrush(color)});
-            dot.Children.Add(new FontIcon{Glyph="\uE73E",FontSize=14,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed,
-                Foreground=new Microsoft.UI.Xaml.Media.SolidColorBrush(MicaGo.App.Services.AppearanceService.ShouldUseDarkText(color)?Microsoft.UI.Colors.Black:Microsoft.UI.Colors.White)});
-            var swatch=new Button{Width=36,Height=36,Padding=new Thickness(0),CornerRadius=new CornerRadius(6),BorderThickness=new Thickness(0),
-                Background=new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),Tag=color,Content=dot};
-            ToolTipService.SetToolTip(swatch,l["color."+key]);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(swatch,l["color."+key]);
-            swatch.Click+=async(_,_)=>{if(_loading)return;BubbleColorPicker.Color=color;await ApplyBubbleColorAsync(color);};
+            var dot = new Grid { Width = 30, Height = 30 };
+            dot.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
+            {
+                RadiusX = 4,
+                RadiusY = 4,
+                Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(color),
+            });
+            dot.Children.Add(new FontIcon
+            {
+                Glyph = "\uE73E",
+                FontSize = 14,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    AppearanceService.ShouldUseDarkText(color) ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White),
+            });
+            var swatch = new Button
+            {
+                Width = 36,
+                Height = 36,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(0),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Tag = color,
+                Content = dot,
+            };
+            ToolTipService.SetToolTip(swatch, l["color." + key]);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(swatch, l["color." + key]);
+            swatch.Click += async (_, _) =>
+            {
+                if (_loading) return;
+                try
+                {
+                    BubbleColorPicker.Color = color;
+                    await ApplyBubbleColorAsync(color);
+                }
+                catch { }
+            };
             BubbleColorSwatches.Children.Add(swatch);
         }
         UpdateBubbleColorSelection();
     }
+
     private void UpdateBubbleColorSelection()
     {
-        var current=AppServices.Current.Appearance.BubbleColor;
-        foreach(var child in BubbleColorSwatches.Children)
+        var current = AppServices.Current.Appearance.BubbleColor;
+        foreach (var child in BubbleColorSwatches.Children)
         {
-            if(child is Button{Tag:Windows.UI.Color color,Content:Grid{Children:var parts}}&&parts.Count>1)
-                parts[1].Visibility=SameRgb(color,current)?Visibility.Visible:Visibility.Collapsed;
+            if (child is Button { Tag: Windows.UI.Color color, Content: Grid { Children: var parts } } && parts.Count > 1)
+                parts[1].Visibility = SameRgb(color, current) ? Visibility.Visible : Visibility.Collapsed;
         }
-        BubbleColorPreview.Background=new Microsoft.UI.Xaml.Media.SolidColorBrush(current);
+        BubbleColorPreview.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(current);
     }
-    private async void TwemojiFlagsToggle_Toggled(object sender,RoutedEventArgs e){if(_loading)return;await AppServices.Current.Appearance.SetTwemojiFlagsEnabledAsync(TwemojiFlagsToggle.IsOn);if(_context is not null)await _context.Host.RefreshAppearanceAsync();}
+
+    private async void TwemojiFlagsToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        try
+        {
+            await AppServices.Current.Appearance.SetTwemojiFlagsEnabledAsync(TwemojiFlagsToggle.IsOn);
+            if (_context is not null) await _context.Host.RefreshAppearanceAsync();
+        }
+        catch { }
+    }
 
     private async void MessageDisplayToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
-        var current = AppServices.Current.Appearance.DisplayOptions;
-        var next = current with
+        try
         {
-            HideUnsupportedRows = HideUnsupportedToggle.IsOn,
-            MergeConsecutiveSystem = MergeSystemToggle.IsOn,
-            MergeTapbacks = MergeTapbacksToggle.IsOn,
-            ShowEffectHints = EffectHintsToggle.IsOn,
-        };
-        await AppServices.Current.Appearance.SetDisplayOptionsAsync(next);
+            var current = AppServices.Current.Appearance.DisplayOptions;
+            var next = current with
+            {
+                HideUnsupportedRows = HideUnsupportedToggle.IsOn,
+                MergeConsecutiveSystem = MergeSystemToggle.IsOn,
+                MergeTapbacks = MergeTapbacksToggle.IsOn,
+                ShowEffectHints = EffectHintsToggle.IsOn,
+            };
+            await AppServices.Current.Appearance.SetDisplayOptionsAsync(next);
+        }
+        catch { }
     }
 
     private void Host_DiagnosticsChanged(object? sender, EventArgs e)
@@ -418,18 +708,24 @@ public sealed partial class SettingsPage : Page
         _context?.Host.ClearRealtimeLog();
         RefreshRealtimeDiagnostics();
     }
+
     // ComboBox shows a snapshot of the selected item, so re-select after renaming.
     // _loading keeps the selection handlers from saving or re-applying settings.
     private async void BackgroundStretchPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || BackgroundStretchPicker.SelectedIndex < 0) return;
-        await AppServices.Current.Appearance.SetChatBackgroundStretchAsync((Microsoft.UI.Xaml.Media.Stretch)BackgroundStretchPicker.SelectedIndex);
-        if (_context is not null) await _context.Host.RefreshAppearanceAsync();
+        try
+        {
+            await AppServices.Current.Appearance.SetChatBackgroundStretchAsync((Microsoft.UI.Xaml.Media.Stretch)BackgroundStretchPicker.SelectedIndex);
+            if (_context is not null) await _context.Host.RefreshAppearanceAsync();
+        }
+        catch { }
     }
 
     private void LocalizePickers(LocalizationService l)
     {
-        var wasLoading=_loading;_loading=true;
+        var wasLoading = _loading;
+        _loading = true;
         BackgroundStretchLabel.Text = l["backgroundStretch"];
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BackgroundStretchPicker, l["backgroundStretch"]);
         var stretchIndex = BackgroundStretchPicker.SelectedIndex;
@@ -438,17 +734,38 @@ public sealed partial class SettingsPage : Page
             ((ComboBoxItem)BackgroundStretchPicker.Items[i]).Content = l[stretchKeys[i]];
         BackgroundStretchPicker.SelectedIndex = -1;
         BackgroundStretchPicker.SelectedIndex = stretchIndex;
-        var theme=ThemePicker.SelectedIndex;var language=LanguagePicker.SelectedIndex;
-        var bubbleMode=BubbleColorModePicker.SelectedIndex;
-        ((ComboBoxItem)BubbleColorModePicker.Items[0]).Content=l["followSystemAccent"];((ComboBoxItem)BubbleColorModePicker.Items[1]).Content=l["customColorMode"];
-        BubbleColorModePicker.SelectedIndex=-1;BubbleColorModePicker.SelectedIndex=bubbleMode;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BubbleColorModePicker,l["bubbleColor"]);
-        ((ComboBoxItem)ThemePicker.Items[0]).Content=l["themeSystem"];((ComboBoxItem)ThemePicker.Items[1]).Content=l["themeLight"];((ComboBoxItem)ThemePicker.Items[2]).Content=l["themeDark"];
-        ((ComboBoxItem)LanguagePicker.Items[0]).Content=l["themeSystem"];
-        ThemePicker.SelectedIndex=-1;ThemePicker.SelectedIndex=theme;LanguagePicker.SelectedIndex=-1;LanguagePicker.SelectedIndex=language;
-        _loading=wasLoading;
+
+        var theme = ThemePicker.SelectedIndex;
+        var language = LanguagePicker.SelectedIndex;
+        var bubbleMode = BubbleColorModePicker.SelectedIndex;
+        ((ComboBoxItem)BubbleColorModePicker.Items[0]).Content = l["followSystemAccent"];
+        ((ComboBoxItem)BubbleColorModePicker.Items[1]).Content = l["customColorMode"];
+        BubbleColorModePicker.SelectedIndex = -1;
+        BubbleColorModePicker.SelectedIndex = bubbleMode;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BubbleColorModePicker, l["bubbleColor"]);
+
+        ((ComboBoxItem)ThemePicker.Items[0]).Content = l["themeSystem"];
+        ((ComboBoxItem)ThemePicker.Items[1]).Content = l["themeLight"];
+        ((ComboBoxItem)ThemePicker.Items[2]).Content = l["themeDark"];
+        ((ComboBoxItem)LanguagePicker.Items[0]).Content = l["themeSystem"];
+        ThemePicker.SelectedIndex = -1;
+        ThemePicker.SelectedIndex = theme;
+        LanguagePicker.SelectedIndex = -1;
+        LanguagePicker.SelectedIndex = language;
+        _loading = wasLoading;
     }
-    private void UpdateBackgroundStatus(){if(ChatBackgroundStatus is null)return;var l=AppServices.Current.Localization;var custom=!string.IsNullOrWhiteSpace(AppServices.Current.Appearance.ChatBackgroundPath)&&File.Exists(AppServices.Current.Appearance.ChatBackgroundPath);ChatBackgroundStatus.Text=l[custom?"customBackground":"defaultMicaBackground"];ClearBackgroundButton.IsEnabled=custom;BackgroundStretchPicker.IsEnabled=custom;}
+
+    private void UpdateBackgroundStatus()
+    {
+        if (ChatBackgroundStatus is null) return;
+        var l = AppServices.Current.Localization;
+        var custom = !string.IsNullOrWhiteSpace(AppServices.Current.Appearance.ChatBackgroundPath)
+            && File.Exists(AppServices.Current.Appearance.ChatBackgroundPath);
+        ChatBackgroundStatus.Text = l[custom ? "customBackground" : "defaultMicaBackground"];
+        ClearBackgroundButton.IsEnabled = custom;
+        BackgroundStretchPicker.IsEnabled = custom;
+    }
+
     private void UpdateMacContactsSyncStatus()
     {
         var services = AppServices.Current;
@@ -456,6 +773,7 @@ public sealed partial class SettingsPage : Page
         MacContactsSyncStatus.Visibility = MacContactsSyncToggle.IsOn && !services.ServerContacts.ServerFeatureEnabled
             ? Visibility.Visible : Visibility.Collapsed;
     }
+
     private async void MacContactsSyncToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
@@ -472,35 +790,45 @@ public sealed partial class SettingsPage : Page
             MacContactsSyncToggle.IsEnabled = true;
         }
     }
-    private async void ImportVcfButton_Click(object sender,RoutedEventArgs e)
+
+    private async void ImportVcfButton_Click(object sender, RoutedEventArgs e)
     {
-        var picker=new Windows.Storage.Pickers.FileOpenPicker();picker.FileTypeFilter.Add(".vcf");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
-        var files=await picker.PickMultipleFilesAsync();if(files.Count==0)return;
         var l = AppServices.Current.Localization;
-        ImportVcfButton.IsEnabled = ClearVcfButton.IsEnabled = false;
-        ShowVcfStatus(l["importingVcf"], pending: true);
         try
         {
-            int contacts = 0, identities = 0, skipped = 0;
-            foreach (var file in files)
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".vcf");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow));
+            var files = await picker.PickMultipleFilesAsync();
+            if (files.Count == 0) return;
+
+            ImportVcfButton.IsEnabled = ClearVcfButton.IsEnabled = false;
+            ShowVcfStatus(l["importingVcf"], pending: true);
+            try
             {
-                var result = await AppServices.Current.VcfContacts.ImportAsync(file.Path);
-                contacts += result.ContactCount;
-                identities += result.IdentityCount;
-                skipped += result.SkippedCards;
+                int contacts = 0, identities = 0, skipped = 0;
+                foreach (var file in files)
+                {
+                    var result = await AppServices.Current.VcfContacts.ImportAsync(file.Path);
+                    contacts += result.ContactCount;
+                    identities += result.IdentityCount;
+                    skipped += result.SkippedCards;
+                }
+                if (_context is not null) await _context.Host.RefreshContactsAsync();
+                ShowVcfStatus(string.Format(l["vcfImported"], contacts, identities, skipped));
             }
-            if (_context is not null) await _context.Host.RefreshContactsAsync();
-            ShowVcfStatus(string.Format(l["vcfImported"], contacts, identities, skipped));
+            catch (Exception exception)
+            {
+                ShowVcfStatus(string.Format(l["vcfImportFailed"], exception.Message));
+            }
+            finally
+            {
+                ImportVcfButton.IsEnabled = ClearVcfButton.IsEnabled = true;
+            }
         }
-        catch (Exception exception)
-        {
-            ShowVcfStatus(string.Format(l["vcfImportFailed"], exception.Message));
-        }
-        finally { ImportVcfButton.IsEnabled = ClearVcfButton.IsEnabled = true; }
+        catch { }
     }
 
-    private DispatcherTimer? _vcfStatusTimer;
     private void ShowVcfStatus(string message, bool pending = false)
     {
         if (_vcfStatusTimer is null)
@@ -508,7 +836,7 @@ public sealed partial class SettingsPage : Page
             _vcfStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
             _vcfStatusTimer.Tick += (_, _) =>
             {
-                _vcfStatusTimer.Stop();
+                _vcfStatusTimer?.Stop();
                 VcfImportStatus.Visibility = Visibility.Collapsed;
             };
         }
@@ -518,27 +846,93 @@ public sealed partial class SettingsPage : Page
         if (!pending) _vcfStatusTimer.Start();
     }
 
-    private async void ClearVcfButton_Click(object sender,RoutedEventArgs e)
+    private async void ClearVcfButton_Click(object sender, RoutedEventArgs e)
     {
-        var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["clearContactsTitle"],Content=l["clearContactsConfirm"],PrimaryButtonText=l["clearContacts"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};
-        if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
-        ImportVcfButton.IsEnabled=false;ClearVcfButton.IsEnabled=false;
-        try{await AppServices.Current.VcfContacts.ClearAllAsync();if(_context is not null)await _context.Host.RefreshContactsAsync();ShowVcfStatus(l["contactsCleared"]);}
-        finally{ImportVcfButton.IsEnabled=true;ClearVcfButton.IsEnabled=true;}
+        try
+        {
+            var l = AppServices.Current.Localization;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
+                Title = l["clearContactsTitle"],
+                Content = l["clearContactsConfirm"],
+                PrimaryButtonText = l["clearContacts"],
+                CloseButtonText = l["cancel"],
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            ImportVcfButton.IsEnabled = false;
+            ClearVcfButton.IsEnabled = false;
+            try
+            {
+                await AppServices.Current.VcfContacts.ClearAllAsync();
+                if (_context is not null) await _context.Host.RefreshContactsAsync();
+                ShowVcfStatus(l["contactsCleared"]);
+            }
+            finally
+            {
+                ImportVcfButton.IsEnabled = true;
+                ClearVcfButton.IsEnabled = true;
+            }
+        }
+        catch { }
     }
-    private void UpdateHiddenContactsStatus(){if(HiddenContactsStatus is null)return;var count=_context?.Host.HiddenChatCount??0;HiddenContactsStatus.Text=string.Format(AppServices.Current.Localization["hiddenContactsCount"],count);}
-    private void HiddenContactsButton_Click(object sender,RoutedEventArgs e)=>_context?.Host.OpenHiddenContacts();
-    private void UpdateHiddenMessagesStatus(){if(HiddenMessagesStatus is not null)HiddenMessagesStatus.Text=string.Format(AppServices.Current.Localization["hiddenMessagesCount"],_context?.Host.HiddenMessageCount??0);}
-    private void HiddenMessagesButton_Click(object sender,RoutedEventArgs e)=>_context?.Host.OpenHiddenMessages();
-    private async void ClearCacheButton_Click(object sender,RoutedEventArgs e){var l=AppServices.Current.Localization;var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["clearCacheTitle"],Content=l["clearCacheConfirm"],PrimaryButtonText=l["clearCacheButton"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();MediaGalleryCache.Clear();await AppServices.Current.Cache.ClearContentCacheAsync();await AppServices.Current.Media.ClearAsync();ClearCacheHint.Text=l["cacheCleared"];}
+
+    private void UpdateHiddenContactsStatus()
+    {
+        if (HiddenContactsStatus is null) return;
+        var count = _context?.Host.HiddenChatCount ?? 0;
+        HiddenContactsStatus.Text = string.Format(AppServices.Current.Localization["hiddenContactsCount"], count);
+    }
+
+    private void HiddenContactsButton_Click(object sender, RoutedEventArgs e) => _context?.Host.OpenHiddenContacts();
+
+    private void UpdateHiddenMessagesStatus()
+    {
+        if (HiddenMessagesStatus is not null)
+            HiddenMessagesStatus.Text = string.Format(AppServices.Current.Localization["hiddenMessagesCount"], _context?.Host.HiddenMessageCount ?? 0);
+    }
+
+    private void HiddenMessagesButton_Click(object sender, RoutedEventArgs e) => _context?.Host.OpenHiddenMessages();
+
+    private async void ClearCacheButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var l = AppServices.Current.Localization;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
+                Title = l["clearCacheTitle"],
+                Content = l["clearCacheConfirm"],
+                PrimaryButtonText = l["clearCacheButton"],
+                CloseButtonText = l["cancel"],
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();
+            MediaGalleryCache.Clear();
+            await AppServices.Current.Cache.ClearContentCacheAsync();
+            await AppServices.Current.Media.ClearAsync();
+            ClearCacheHint.Text = l["cacheCleared"];
+        }
+        catch { }
+    }
 
     private async void DeveloperModeToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
-        var enabled = DeveloperModeToggle.IsOn;
-        _context?.Host.SetDeveloperModeVisible(enabled);
-        await AppServices.Current.Cache.SetSettingAsync("settings.developerMode", enabled ? "true" : "false");
+        try
+        {
+            var enabled = DeveloperModeToggle.IsOn;
+            _context?.Host.SetDeveloperModeVisible(enabled);
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.DeveloperMode, enabled ? "true" : "false");
+        }
+        catch { }
     }
+
     public static Task CheckForUpdatesQuietlyAsync() => AppUpdateService.CheckQuietlyAsync();
 
     private void AppUpdateService_StateChanged(object? sender, EventArgs e)
@@ -585,7 +979,11 @@ public sealed partial class SettingsPage : Page
     private async void AboutAutoUpdateToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
-        await AppServices.Current.Cache.SetSettingAsync("settings.autoCheckUpdates", AboutAutoUpdateToggle.IsOn ? "true" : "false");
+        try
+        {
+            await AppServices.Current.Cache.SetSettingAsync(SettingKeys.AutoCheckUpdates, AboutAutoUpdateToggle.IsOn ? "true" : "false");
+        }
+        catch { }
     }
 
     /// <summary>
@@ -595,168 +993,223 @@ public sealed partial class SettingsPage : Page
     private async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
     {
         var l = AppServices.Current.Localization;
-        if (AppUpdateService.LatestResult is { IsUpdateAvailable: true } existing)
-        {
-            if (XamlRoot is not null)
-                await AppUpdateService.ShowUpdateDialogAsync(XamlRoot, existing);
-            ApplyCachedUpdateStatus(l);
-            return;
-        }
-        if (AppUpdateService.Checking) return;
-        AboutUpdateButton.IsEnabled = false;
-        AboutUpdateStatus.Text = l["updateChecking"];
         try
         {
-            var result = await AppUpdateService.CheckManuallyAsync();
-            ApplyCachedUpdateStatus(l);
-            if (result.IsUpdateAvailable && XamlRoot is not null)
+            if (AppUpdateService.LatestResult is { IsUpdateAvailable: true } existing)
             {
-                await AppUpdateService.ShowUpdateDialogAsync(XamlRoot, result);
+                if (XamlRoot is not null)
+                    await AppUpdateService.ShowUpdateDialogAsync(XamlRoot, existing);
                 ApplyCachedUpdateStatus(l);
+                return;
+            }
+            if (AppUpdateService.Checking) return;
+            AboutUpdateButton.IsEnabled = false;
+            AboutUpdateStatus.Text = l["updateChecking"];
+            try
+            {
+                var result = await AppUpdateService.CheckManuallyAsync();
+                ApplyCachedUpdateStatus(l);
+                if (result.IsUpdateAvailable && XamlRoot is not null)
+                {
+                    await AppUpdateService.ShowUpdateDialogAsync(XamlRoot, result);
+                    ApplyCachedUpdateStatus(l);
+                }
+            }
+            finally
+            {
+                AboutUpdateButton.IsEnabled = true;
             }
         }
-        finally
-        {
-            AboutUpdateButton.IsEnabled = true;
-        }
+        catch { }
     }
 
-    public void ShowSection(string section, bool animate = true)
+    public void ShowSection(SettingsSection section, bool animate = true)
     {
         if (_context?.Section == section) return;
         if (_context is not null) _context = _context with { Section = section };
         ApplySection(section, animate);
-        if (section == "developer") _ = LoadTestContactStateAsync();
+        if (section == SettingsSection.Developer) _ = LoadTestContactStateAsync();
     }
 
-    private void ApplySection(string section, bool animate = false)
+    private void ApplySection(SettingsSection section, bool animate = false)
     {
-        GeneralSection.Visibility=section=="general"?Visibility.Visible:Visibility.Collapsed;
-        AppearanceSection.Visibility=section=="appearance"?Visibility.Visible:Visibility.Collapsed;
-        NotificationSection.Visibility=section=="notifications"?Visibility.Visible:Visibility.Collapsed;
-        DataSection.Visibility=section=="data"?Visibility.Visible:Visibility.Collapsed;
-        AboutSection.Visibility=section=="about"?Visibility.Visible:Visibility.Collapsed;
-        DeveloperSection.Visibility=section=="developer"&&DeveloperModeToggle.IsOn?Visibility.Visible:Visibility.Collapsed;
-        SettingsScrollViewer?.ChangeView(null,0,null,true);
+        GeneralSection.Visibility = section == SettingsSection.General ? Visibility.Visible : Visibility.Collapsed;
+        AppearanceSection.Visibility = section == SettingsSection.Appearance ? Visibility.Visible : Visibility.Collapsed;
+        NotificationSection.Visibility = section == SettingsSection.Notifications ? Visibility.Visible : Visibility.Collapsed;
+        DataSection.Visibility = section == SettingsSection.Data ? Visibility.Visible : Visibility.Collapsed;
+        AboutSection.Visibility = section == SettingsSection.About ? Visibility.Visible : Visibility.Collapsed;
+        DeveloperSection.Visibility = section == SettingsSection.Developer && DeveloperModeToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
+        SettingsScrollViewer?.ChangeView(null, 0, null, true);
         ApplyAllSettingsToggleLayouts();
         if (animate)
         {
             UIElement active = section switch
             {
-                "appearance" => AppearanceSection,
-                "notifications" => NotificationSection,
-                "data" => DataSection,
-                "about" => AboutSection,
-                "developer" when DeveloperModeToggle.IsOn => DeveloperSection,
+                SettingsSection.Appearance => AppearanceSection,
+                SettingsSection.Notifications => NotificationSection,
+                SettingsSection.Data => DataSection,
+                SettingsSection.About => AboutSection,
+                SettingsSection.Developer when DeveloperModeToggle.IsOn => DeveloperSection,
                 _ => GeneralSection,
             };
-            PlaySectionEntrance(active);
+            FluentTransitions.PlayEntrance(active, fromX: 0f, fromY: 18f, translationMs: 200, opacityMs: 150);
         }
     }
 
-    private static void PlaySectionEntrance(UIElement section)
-    {
-        ElementCompositionPreview.SetIsTranslationEnabled(section, true);
-        var visual = ElementCompositionPreview.GetElementVisual(section);
-        visual.StopAnimation("Translation");
-        visual.StopAnimation("Opacity");
-        bool animationsEnabled;
-        try { animationsEnabled = new UISettings().AnimationsEnabled; }
-        catch { animationsEnabled = false; }
-        if (!animationsEnabled)
-        {
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            visual.Opacity = 1f;
-            return;
-        }
-        var compositor = visual.Compositor;
-        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
-        var translation = compositor.CreateVector3KeyFrameAnimation();
-        translation.InsertKeyFrame(0f, new Vector3(0f, 18f, 0f));
-        translation.InsertKeyFrame(1f, Vector3.Zero, easing);
-        translation.Duration = TimeSpan.FromMilliseconds(200);
-        var opacity = compositor.CreateScalarKeyFrameAnimation();
-        opacity.InsertKeyFrame(0f, 0f);
-        opacity.InsertKeyFrame(1f, 1f, easing);
-        opacity.Duration = TimeSpan.FromMilliseconds(150);
-        visual.Properties.InsertVector3("Translation", Vector3.Zero);
-        visual.Opacity = 1f;
-        visual.StartAnimation("Translation", translation);
-        visual.StartAnimation("Opacity", opacity);
-    }
     // W-UI9: Flutter's route card. The radio marks the route in use; only available
     // routes can be picked. Checking a route only greys its row — it never
     // switches or disconnects.
-    private bool _buildingRoutes;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _routeInfoTimer;
-    private void SettingsPage_Unloaded(object sender,RoutedEventArgs e){AppServices.Current.Connection.RoutesChanged-=Connection_RoutesChanged;AppUpdateService.StateChanged-=AppUpdateService_StateChanged;if(_context?.Host is{} diagHost)diagHost.DiagnosticsChanged-=Host_DiagnosticsChanged;_routeInfoTimer?.Stop();}
-    private void Connection_RoutesChanged(object? sender,EventArgs e){if(!DispatcherQueue.HasThreadAccess){DispatcherQueue.TryEnqueue(BuildRouteRows);return;}BuildRouteRows();}
-    private static async Task ProbeRoutesQuietlyAsync(){try{await AppServices.Current.Connection.ProbeRoutesAsync();}catch{}}
+    private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
+    {
+        AppServices.Current.Connection.RoutesChanged -= Connection_RoutesChanged;
+        AppUpdateService.StateChanged -= AppUpdateService_StateChanged;
+        if (_context?.Host is { } diagHost) diagHost.DiagnosticsChanged -= Host_DiagnosticsChanged;
+        _routeInfoTimer?.Stop();
+        _vcfStatusTimer?.Stop();
+        _vcfStatusTimer = null;
+    }
+
+    private void Connection_RoutesChanged(object? sender, EventArgs e)
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(BuildRouteRows);
+            return;
+        }
+        BuildRouteRows();
+    }
+
+    private static async Task ProbeRoutesQuietlyAsync()
+    {
+        try { await AppServices.Current.Connection.ProbeRoutesAsync(); }
+        catch { }
+    }
+
     private void BuildRouteRows()
     {
-        if(RouteList is null)return;
-        var connection=AppServices.Current.Connection;var l=AppServices.Current.Localization;
-        var routes=connection.RouteOptions;var active=connection.ActiveEndpoint?.Endpoint.BaseUrl;var switching=connection.SwitchingRoute;
-        var statuses=new Dictionary<string,RouteRowStatus>(StringComparer.OrdinalIgnoreCase);
-        foreach(var route in routes)statuses[route.BaseUrl]=RouteSelection.RowStatus(route.BaseUrl,switching,active,connection.RealtimeLive,connection.IsProbing(route.BaseUrl),connection.ProbeFor(route.BaseUrl));
-        var inUse=RouteSelection.InUse(statuses,switching,active);
-        _buildingRoutes=true;
+        if (RouteList is null) return;
+        var connection = AppServices.Current.Connection;
+        var l = AppServices.Current.Localization;
+        var routes = connection.RouteOptions;
+        var active = connection.ActiveEndpoint?.Endpoint.BaseUrl;
+        var switching = connection.SwitchingRoute;
+        var statuses = new Dictionary<string, RouteRowStatus>(StringComparer.OrdinalIgnoreCase);
+        foreach (var route in routes)
+        {
+            statuses[route.BaseUrl] = RouteSelection.RowStatus(
+                route.BaseUrl,
+                switching,
+                active,
+                connection.RealtimeLive,
+                connection.IsProbing(route.BaseUrl),
+                connection.ProbeFor(route.BaseUrl));
+        }
+        var inUse = RouteSelection.InUse(statuses, switching, active);
+        _buildingRoutes = true;
         try
         {
             RouteList.Children.Clear();
-            RouteDivider.Visibility=routes.Count>0?Visibility.Visible:Visibility.Collapsed;
-            foreach(var route in routes)
+            RouteDivider.Visibility = routes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var route in routes)
             {
-                var status=statuses[route.BaseUrl];
-                var latency=connection.ProbeFor(route.BaseUrl)?.Latency is { } value?$" · {value.TotalMilliseconds:0} ms":string.Empty;
-                var (key,suffix,accent)=status switch
+                var status = statuses[route.BaseUrl];
+                var latency = connection.ProbeFor(route.BaseUrl)?.Latency is { } value ? $" · {value.TotalMilliseconds:0} ms" : string.Empty;
+                var (key, suffix, accent) = status switch
                 {
-                    RouteRowStatus.Switching=>("routeSwitching","",true),
-                    RouteRowStatus.Connected=>("routeConnected",latency,true),
-                    RouteRowStatus.Connecting=>("routeConnecting","",false),
-                    RouteRowStatus.Checking=>("routeChecking","",false),
-                    RouteRowStatus.Available=>("routeAvailable",latency,false),
-                    _=>("routeUnavailable","",false),
+                    RouteRowStatus.Switching => ("routeSwitching", "", true),
+                    RouteRowStatus.Connected => ("routeConnected", latency, true),
+                    RouteRowStatus.Connecting => ("routeConnecting", "", false),
+                    RouteRowStatus.Checking => ("routeChecking", "", false),
+                    RouteRowStatus.Available => ("routeAvailable", latency, false),
+                    _ => ("routeUnavailable", "", false),
                 };
-                var isInUse=string.Equals(route.BaseUrl,inUse,StringComparison.OrdinalIgnoreCase);
-                var text=new StackPanel{Spacing=1};
-                text.Children.Add(new TextBlock{Text=EndpointUrls.RouteTitle(route),TextTrimming=TextTrimming.CharacterEllipsis});
-                var caption=new TextBlock{Text=l[key]+suffix,FontSize=12};
+                var isInUse = string.Equals(route.BaseUrl, inUse, StringComparison.OrdinalIgnoreCase);
+                var text = new StackPanel { Spacing = 1 };
+                text.Children.Add(new TextBlock { Text = EndpointUrls.RouteTitle(route), TextTrimming = TextTrimming.CharacterEllipsis });
+                var caption = new TextBlock { Text = l[key] + suffix, FontSize = 12 };
                 // Unaccented captions inherit the radio's foreground, so disabled rows grey out.
-                if(accent&&Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush",out var brush)&&brush is Microsoft.UI.Xaml.Media.Brush accentBrush)caption.Foreground=accentBrush;
+                if (accent && Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var brush) && brush is Microsoft.UI.Xaml.Media.Brush accentBrush)
+                    caption.Foreground = accentBrush;
                 text.Children.Add(caption);
-                var radio=new RadioButton{GroupName="micago-routes",Content=text,Tag=route.BaseUrl,IsChecked=isInUse,IsEnabled=isInUse||status==RouteRowStatus.Available};
-                radio.Checked+=RouteRadio_Checked;
+                var radio = new RadioButton
+                {
+                    GroupName = "micago-routes",
+                    Content = text,
+                    Tag = route.BaseUrl,
+                    IsChecked = isInUse,
+                    IsEnabled = isInUse || status == RouteRowStatus.Available,
+                };
+                radio.Checked += RouteRadio_Checked;
                 RouteList.Children.Add(radio);
             }
         }
-        finally{_buildingRoutes=false;}
+        finally { _buildingRoutes = false; }
     }
-    private async void RouteRadio_Checked(object sender,RoutedEventArgs e)
+
+    private async void RouteRadio_Checked(object sender, RoutedEventArgs e)
     {
-        if(_buildingRoutes||_loading||sender is not RadioButton{Tag:string baseUrl})return;
-        var result=await AppServices.Current.Connection.SwitchRouteAsync(baseUrl);
-        BuildRouteRows();
-        var key=result switch{RouteSwitchResult.Switched=>"routeSwitchedToast",RouteSwitchResult.FellBack=>"routeFellBackToast",RouteSwitchResult.Unreachable=>"routeSwitchFailedToast",_=>null};
-        if(key is null)return;
-        RouteInfoBar.Message=AppServices.Current.Localization[key];
-        RouteInfoBar.Severity=result==RouteSwitchResult.Switched?InfoBarSeverity.Success:InfoBarSeverity.Warning;
-        RouteInfoBar.IsOpen=true;
-        if(_routeInfoTimer is null){_routeInfoTimer=DispatcherQueue.CreateTimer();_routeInfoTimer.Interval=TimeSpan.FromSeconds(4);_routeInfoTimer.IsRepeating=false;_routeInfoTimer.Tick+=(_,_)=>RouteInfoBar.IsOpen=false;}
-        _routeInfoTimer.Stop();_routeInfoTimer.Start();
+        if (_buildingRoutes || _loading || sender is not RadioButton { Tag: string baseUrl }) return;
+        try
+        {
+            var result = await AppServices.Current.Connection.SwitchRouteAsync(baseUrl);
+            BuildRouteRows();
+            var key = result switch
+            {
+                RouteSwitchResult.Switched => "routeSwitchedToast",
+                RouteSwitchResult.FellBack => "routeFellBackToast",
+                RouteSwitchResult.Unreachable => "routeSwitchFailedToast",
+                _ => null,
+            };
+            if (key is null) return;
+            RouteInfoBar.Message = AppServices.Current.Localization[key];
+            RouteInfoBar.Severity = result == RouteSwitchResult.Switched ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
+            RouteInfoBar.IsOpen = true;
+            if (_routeInfoTimer is null)
+            {
+                _routeInfoTimer = DispatcherQueue.CreateTimer();
+                _routeInfoTimer.Interval = TimeSpan.FromSeconds(4);
+                _routeInfoTimer.IsRepeating = false;
+                _routeInfoTimer.Tick += (_, _) => RouteInfoBar.IsOpen = false;
+            }
+            _routeInfoTimer.Stop();
+            _routeInfoTimer.Start();
+        }
+        catch { }
     }
+
     // W-UI9 (Flutter C76): unpairing wipes the saved server, the token and the local
     // message/media cache, so the action and its dialog say exactly that.
-    private async void DisconnectButton_Click(object sender,RoutedEventArgs e)
+    private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
-        var services=AppServices.Current;var l=services.Localization;
-        var dialog=new ContentDialog{XamlRoot=XamlRoot,RequestedTheme=ActualTheme,Title=l["unpairTitle"],Content=new TextBlock{Text=l["unpairBody"],TextWrapping=TextWrapping.Wrap},PrimaryButtonText=l["unpairConfirm"],CloseButtonText=l["cancel"],DefaultButton=ContentDialogButton.Close};
-        if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
-        await services.Connection.DisconnectAsync();
-        App.UpdateTrayContacts([]);
-        MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();
-        MediaGalleryCache.Clear();
-        try{await services.Notifications.DismissAllAsync();await services.Cache.ClearContentCacheAsync(discardPending:true);MicaGo.Infrastructure.Connection.OutgoingSendService.ClearOwnedFiles();await services.Media.ClearAsync();}catch{}
-        _context?.Host.NavigateToConnection();
+        try
+        {
+            var services = AppServices.Current;
+            var l = services.Localization;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
+                Title = l["unpairTitle"],
+                Content = new TextBlock { Text = l["unpairBody"], TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = l["unpairConfirm"],
+                CloseButtonText = l["cancel"],
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await services.Connection.DisconnectAsync();
+            App.UpdateTrayContacts([]);
+            MicaGo.App.Controls.MessageBubble.ClearPrivateMedia();
+            MediaGalleryCache.Clear();
+            try
+            {
+                await services.Notifications.DismissAllAsync();
+                await services.Cache.ClearContentCacheAsync(discardPending: true);
+                MicaGo.Infrastructure.Connection.OutgoingSendService.ClearOwnedFiles();
+                await services.Media.ClearAsync();
+            }
+            catch { }
+            _context?.Host.NavigateToConnection();
+        }
+        catch { }
     }
 }

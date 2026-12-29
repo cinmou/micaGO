@@ -38,7 +38,7 @@ internal static class RealtimeSyncTests
             Equal("A",(await cache.GetMessagesAsync("route-a",20)).Single().Text);
             Equal("B",(await cache.GetMessagesAsync("route-b",20)).Single().Text);
 
-            var live=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var delivered=new TaskCompletionSource<RealtimeMessageBatch>(TaskCreationOptions.RunContinuationsAsynchronously);sync.MessagesChanged+=(_,batch)=>{if(batch.Messages.Any(message=>message.Id=="m4"))delivered.TrySetResult(batch);};sync.StatusChanged+=(_,status)=>{if(status=="Live")live.TrySetResult();};sync.Start();await live.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var live=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var delivered=new TaskCompletionSource<RealtimeMessageBatch>(TaskCreationOptions.RunContinuationsAsynchronously);sync.MessagesChanged+=(_,batch)=>{if(batch.Messages.Any(message=>message.Id=="m4"))delivered.TrySetResult(batch);};sync.StatusChanged+=(_,status)=>{if(status==RealtimeSyncStatus.Live)live.TrySetResult();};sync.Start();await live.Task.WaitAsync(TimeSpan.FromSeconds(2));
             var capabilities=new TaskCompletionSource<MessageActionCapabilities>(TaskCreationOptions.RunContinuationsAsynchronously);
             sync.CapabilitiesChanged+=(_,value)=>capabilities.TrySetResult(value);
             api.ActionCapabilities=new(true,false,true);api.EmitRealtime("capabilities:updated");
@@ -87,6 +87,8 @@ internal static class RealtimeSyncTests
         public virtual Task<MessagePreferences> PatchMessagePreferencesAsync(MessagePreferenceMutation mutation,CancellationToken cancellationToken=default)=>throw new NotSupportedException();
         public virtual Task<ChatPreferences> GetChatPreferencesAsync(CancellationToken cancellationToken=default)=>Task.FromResult(new ChatPreferences("test",0,[]));
         public virtual Task<ChatPreferences> PatchChatPreferencesAsync(ChatPreferenceMutation mutation,CancellationToken cancellationToken=default)=>throw new NotSupportedException();
+        public virtual Task SetChatsMutedAsync(IReadOnlyList<string> chatGuids,bool muted,CancellationToken cancellationToken=default)=>Task.CompletedTask;
+        public virtual Task<HashSet<string>> GetMutedChatGuidsAsync(CancellationToken cancellationToken=default)=>Task.FromResult(new HashSet<string>(StringComparer.Ordinal));
         private readonly System.Threading.Channels.Channel<RealtimeEvent> _events=System.Threading.Channels.Channel.CreateUnbounded<RealtimeEvent>();
         public Queue<MessageDelta> Deltas{get;}=[];public Exception? NextDeltaFailure{get;set;}public string BaseUrl=>"http://fake";public void EmitRealtime(string type="message:new")=>_events.Writer.TryWrite(new(type,"chat",null));
         public Task<MessageDelta> GetMessagesDeltaAsync(long? since,int limit=200,CancellationToken cancellationToken=default){if(NextDeltaFailure is {} failure){NextDeltaFailure=null;return Task.FromException<MessageDelta>(failure);}return Task.FromResult(Deltas.Count>0?Deltas.Dequeue():new MessageDelta([],[],since??0,false));}

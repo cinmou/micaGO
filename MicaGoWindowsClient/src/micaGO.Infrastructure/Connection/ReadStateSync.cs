@@ -4,9 +4,9 @@ using MicaGo.Infrastructure.Contracts;
 using MicaGo.Infrastructure.Storage;
 namespace MicaGo.Infrastructure.Connection;
 
-public sealed class ReadStateSync(LocalCacheStore cache, Func<IMicaGoApi?> api)
+public sealed class ReadStateSync(LocalCacheStore cache, Func<IMicaGoApi?> api) : IDisposable
 {
-    private const string Key = "read.state.v1";
+    private const string Key = SettingKeys.ReadState;
     private readonly SemaphoreSlim _gate = new(1,1);
     private State _state = new();
     private bool _loaded;
@@ -32,7 +32,7 @@ public sealed class ReadStateSync(LocalCacheStore cache, Func<IMicaGoApi?> api)
         if(encoded!=_savedState){await cache.SetSettingAsync(Key,encoded,ct);_savedState=encoded;}
         var positions = new Dictionary<string,long>(_state.Rows,StringComparer.Ordinal);
         foreach(var (route,at) in _state.Pending)positions[route]=Math.Max(positions.GetValueOrDefault(route),at);
-        foreach(var (route,at) in positions)await cache.AdvanceReadWatermarkAsync(route,at,ct);
+        await cache.AdvanceReadWatermarksAsync(positions,ct);
         var marks=_state.Marks.ToDictionary(pair=>pair.Key,pair=>pair.Value.MarkedUnread==true,StringComparer.Ordinal);
         foreach(var (route,row) in _state.PendingMarks)marks[route]=row.MarkedUnread==true;
         var marksChanged=marks.Count!=UnreadMarks.Count||marks.Any(pair=>!UnreadMarks.TryGetValue(pair.Key,out var value)||value!=pair.Value);
@@ -124,4 +124,6 @@ public sealed class ReadStateSync(LocalCacheStore cache, Func<IMicaGoApi?> api)
             await PublishAsync(ct);await SyncInnerAsync(ct);
         }finally{_gate.Release();}
     }
+
+    public void Dispose() => _gate.Dispose();
 }

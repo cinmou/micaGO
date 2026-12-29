@@ -1,6 +1,7 @@
+using MicaGo.Core.Models;
 using MicaGo.Infrastructure.Connection;
-using MicaGo.Infrastructure.Storage;
 using MicaGo.Infrastructure.Contacts;
+using MicaGo.Infrastructure.Storage;
 
 namespace MicaGo.App.Services;
 
@@ -8,11 +9,14 @@ public sealed class AppServices : IDisposable
 {
     public static AppServices Current { get; } = new();
 
+    private readonly CredentialManagerSecretStore _secrets;
+    private readonly SemaphoreSlim _rejectedCacheGate = new(1, 1);
+
     private AppServices()
     {
-        var secrets = new CredentialManagerSecretStore();
+        _secrets = new CredentialManagerSecretStore();
         Connection = new ConnectionManager(
-            new ConnectionStore(secrets),
+            new ConnectionStore(_secrets),
             new EndpointSelector());
 #if MICAGO_VISUAL_CHECK
         var scratch = Directory.CreateTempSubdirectory("micaGO-visual-").FullName;
@@ -21,7 +25,6 @@ public sealed class AppServices : IDisposable
 #else
         Cache = new LocalCacheStore();
         Media = new MediaCache();
-        secrets.Delete("google-contacts-refresh-token");
 #endif
         ChatPreferences = new ChatPreferenceSync(Cache, () => Connection.Api);
         MessagePreferences = new MessagePreferenceSync(Cache, () => Connection.Api);
@@ -48,36 +51,49 @@ public sealed class AppServices : IDisposable
     public VcfContactImporter VcfContacts { get; }
     public ServerContactsSyncService ServerContacts { get; }
 
-    private readonly SemaphoreSlim _rejectedCacheGate = new(1, 1);
     public async Task ClearRejectedContentAsync(bool rejected = false)
     {
         await _rejectedCacheGate.WaitAsync();
         try
         {
-            if (rejected) await Cache.SetSettingAsync("auth.rejected", "true");
-            if (await Cache.GetSettingAsync("auth.rejected") != "true") return;
-            await Cache.ClearContentCacheAsync(discardPending:true);
+            if (rejected) await Cache.SetSettingAsync(SettingKeys.AuthRejected, "true");
+            if (await Cache.GetSettingAsync(SettingKeys.AuthRejected) != "true") return;
+            await Cache.ClearContentCacheAsync(discardPending: true);
             await ServerContacts.ClearAsync();
             OutgoingSendService.ClearOwnedFiles();
             await Media.ClearAsync();
-            await Cache.SetSettingAsync("auth.rejected", "false");
+            await Cache.SetSettingAsync(SettingKeys.AuthRejected, "false");
         }
         finally { _rejectedCacheGate.Release(); }
     }
 
     public async Task RemoveLegacyGoogleContactsAsync(CancellationToken cancellationToken = default)
     {
-        await Cache.InitializeAsync();
+        await Cache.InitializeAsync(cancellationToken);
+        if (await Cache.GetSettingAsync(SettingKeys.LegacyGoogleCleaned, cancellationToken) == "1") return;
+#if !MICAGO_VISUAL_CHECK
+        try { _secrets.Delete("google-contacts-refresh-token"); } catch { }
+#endif
         await Cache.ClearContactsBySourceAsync("google", cancellationToken);
-        foreach (var key in new[] { "google.clientId", "google.syncToken", "google.lastSync" })
-            await Cache.SetSettingAsync(key, string.Empty, cancellationToken);
+        await Cache.SetSettingsAsync([
+            new KeyValuePair<string, string>(SettingKeys.GoogleClientId, string.Empty),
+            new KeyValuePair<string, string>(SettingKeys.GoogleSyncToken, string.Empty),
+            new KeyValuePair<string, string>(SettingKeys.GoogleLastSync, string.Empty),
+            new KeyValuePair<string, string>(SettingKeys.LegacyGoogleCleaned, "1"),
+        ], cancellationToken);
     }
 
     public void Dispose()
     {
         DevicePresence.Dispose();
         Connection.Dispose();
+        ChatPreferences.Dispose();
+        MessagePreferences.Dispose();
+        ReadState.Dispose();
+        ServerContacts.Dispose();
+        Media.Dispose();
         Cache.Dispose();
         Notifications.Dispose();
+        _rejectedCacheGate.Dispose();
     }
 }

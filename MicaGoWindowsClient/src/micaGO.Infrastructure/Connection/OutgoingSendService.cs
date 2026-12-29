@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using MicaGo.Core.Models;
+using MicaGo.Core.Utilities;
 using MicaGo.Infrastructure.Api;
 using MicaGo.Infrastructure.Contracts;
 using MicaGo.Infrastructure.Storage;
@@ -195,7 +196,11 @@ public sealed class OutgoingSendService(IMicaGoApi api, LocalCacheStore cache, M
             delivery=dispatched?SendOutcome.FromException(failure,transfer.Token):MessageDeliveryState.Failed;
             if(delivery==MessageDeliveryState.Failed)error=failure.Message;
         }
-        finally {if(entered)_attachments.Release();_active.TryRemove(send.TempId,out _);}
+        finally
+        {
+            if (entered) { try { _attachments.Release(); } catch (ObjectDisposedException) { } }
+            _active.TryRemove(send.TempId, out _);
+        }
         if(_removed.ContainsKey(send.TempId))return delivery;
         if(confirmed is not null)
         {
@@ -234,42 +239,8 @@ public sealed class OutgoingSendService(IMicaGoApi api, LocalCacheStore cache, M
         try {File.Delete(full);var directory=Path.GetDirectoryName(full)!;if(Directory.Exists(directory)&&!Directory.EnumerateFileSystemEntries(directory).Any())Directory.Delete(directory);}
         catch(IOException){}catch(UnauthorizedAccessException){}
     }
-    public static string SafeFileName(string name)
-    {
-        var safe=Path.GetFileName(name.Replace('\\','/'));
-        return string.IsNullOrWhiteSpace(safe)||safe is "." or ".."?"attachment":string.Concat(safe.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
-    }
-    public static string MimeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".jpg" or ".jpeg" => "image/jpeg",
-        ".png" => "image/png",
-        ".gif" => "image/gif",
-        ".webp" => "image/webp",
-        ".heic" or ".heif" or ".heics" => "image/heic",
-        ".bmp" => "image/bmp",
-        ".svg" => "image/svg+xml",
-        ".tif" or ".tiff" => "image/tiff",
-        ".mov" => "video/quicktime",
-        ".mp4" or ".m4v" => "video/mp4",
-        ".3gp" => "video/3gpp",
-        ".mkv" => "video/x-matroska",
-        ".webm" => "video/webm",
-        ".avi" => "video/x-msvideo",
-        ".m4a" => "audio/mp4",
-        ".caf" => "audio/x-caf",
-        ".mp3" => "audio/mpeg",
-        ".wav" => "audio/wav",
-        ".aac" => "audio/aac",
-        ".aiff" => "audio/aiff",
-        ".ogg" => "audio/ogg",
-        ".opus" => "audio/opus",
-        ".flac" => "audio/flac",
-        ".pdf" => "application/pdf",
-        ".txt" => "text/plain",
-        ".vcf" => "text/vcard",
-        ".zip" => "application/zip",
-        _ => "application/octet-stream",
-    };
+    public static string SafeFileName(string name) => FileNameSanitizer.Sanitize(name, "attachment");
+    public static string MimeFor(string path) => MimeTypes.FromPath(path);
     private static string NewId()=>"local-"+Guid.NewGuid().ToString("N");
     private static long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     private sealed class InlineProgress(Action<double> report):IProgress<double>{public void Report(double value)=>report(value);}
@@ -287,5 +258,6 @@ public sealed class OutgoingSendService(IMicaGoApi api, LocalCacheStore cache, M
             try{transfer.Cancel();}
             catch(ObjectDisposedException){}
         }
+        _attachments.Dispose();
     }
 }

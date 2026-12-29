@@ -11,11 +11,11 @@ namespace MicaGo.Infrastructure.Contacts;
 /// Local vCard imports are stored in a separate table and always take precedence;
 /// avatars are downloaded lazily only when requested by visible UI rows.
 /// </summary>
-public sealed class ServerContactsSyncService
+public sealed class ServerContactsSyncService : IDisposable
 {
-    private const string EnabledSettingKey = "contacts.macSync.enabled";
-    private const string RevisionSettingKey = "contacts.macSync.revision";
-    private const string ServerEnabledSettingKey = "contacts.macSync.serverEnabled";
+    private const string EnabledSettingKey = SettingKeys.MacContactsSyncEnabled;
+    private const string RevisionSettingKey = SettingKeys.MacContactsSyncRevision;
+    private const string ServerEnabledSettingKey = SettingKeys.MacContactsSyncServerEnabled;
     private static readonly Regex HexSha256 = new("^[a-f0-9]{64}$", RegexOptions.Compiled);
 
     private readonly LocalCacheStore _cache;
@@ -198,4 +198,6 @@ public sealed class ServerContactsSyncService
             }
         }
     }
+
+    public void Dispose() => _syncGate.Dispose();
 }

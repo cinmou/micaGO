@@ -11,6 +11,8 @@ public interface IMicaGoApi : IDisposable
     Task<MessagePreferences> PatchMessagePreferencesAsync(MessagePreferenceMutation mutation, CancellationToken cancellationToken = default);
     Task<ChatPreferences> GetChatPreferencesAsync(CancellationToken cancellationToken = default);
     Task<ChatPreferences> PatchChatPreferencesAsync(ChatPreferenceMutation mutation, CancellationToken cancellationToken = default);
+    Task SetChatsMutedAsync(IReadOnlyList<string> chatGuids, bool muted, CancellationToken cancellationToken = default);
+    Task<HashSet<string>> GetMutedChatGuidsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ChatSummary>> GetChatsAsync(CancellationToken cancellationToken = default);
     Task<MessageHistoryPage> GetMessageHistoryAsync(IReadOnlyList<string> chatIds, int limit = 50, string? before = null, CancellationToken cancellationToken = default, string? around = null);
     Task<MessageHistoryPage> GetChatMediaAsync(IReadOnlyList<string> chatIds, string kind, int limit = 50, string? before = null, CancellationToken cancellationToken = default) =>

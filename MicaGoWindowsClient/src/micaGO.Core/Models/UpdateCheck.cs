@@ -1,6 +1,7 @@
-using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using MicaGo.Core.Utilities;
 
 namespace MicaGo.Core.Models;
 
@@ -47,11 +48,7 @@ public sealed class UpdateDownloadException(string code, string message, Excepti
 }
 
 /// <summary>
-/// GitHub Releases update checker and verified downloader.
-///
-/// Read-only and unauthenticated for checks; every failure path during checking
-/// resolves to <see cref="UpdateCheckResult.Unknown"/> so an offline or
-/// rate-limited check never blocks the app or raises a false alarm.
+/// Pure GitHub Releases version comparison, manifest parsing, and cache serialization.
 /// </summary>
 public static class UpdateCheck
 {
@@ -60,11 +57,12 @@ public static class UpdateCheck
 
     private static readonly Regex Sha256HexRegex = new("^[0-9a-f]{64}$", RegexOptions.Compiled);
     private static readonly Regex ChecksumLineRegex = new("^([0-9a-fA-F]{64})\\s+\\*?(.+)$", RegexOptions.Compiled);
+    private static readonly JsonSerializerOptions CacheJsonOptions = new()
+    {
+        IgnoreReadOnlyProperties = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
 
-    /// <summary>
-    /// Splits a version into comparable numeric parts, ignoring a leading "v"
-    /// and any pre-release/build suffix ("0.65.0-beta.1" → [0, 65, 0]).
-    /// </summary>
     public static int[] VersionParts(string raw)
     {
         var value = raw.Trim();
@@ -110,11 +108,6 @@ public static class UpdateCheck
         return 0;
     }
 
-    /// <summary>
-    /// True when <paramref name="latest"/> is strictly newer. Missing trailing
-    /// parts count as 0, so "0.65" == "0.65.0". For equal numeric versions, a
-    /// stable build is newer than a pre-release ("0.65.0" > "0.65.0-beta.1").
-    /// </summary>
     public static bool IsNewer(string latest, string current)
     {
         var a = VersionParts(latest);
@@ -133,11 +126,8 @@ public static class UpdateCheck
         return ComparePrerelease(preA!, preB!) > 0;
     }
 
-    private static string? TrimmedOrNull(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        return value.Trim();
-    }
+    private static string? TrimmedOrNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string? SafeHttpsUrl(string? raw)
     {
@@ -157,7 +147,6 @@ public static class UpdateCheck
         return Sha256HexRegex.IsMatch(value) ? value : null;
     }
 
-    /// <summary>Parses a sha256sum manifest and returns the expected lowercase hex digest for <paramref name="fileName"/>.</summary>
     public static string? ParseSha256ForFile(string body, string fileName)
     {
         var target = fileName.Trim();
@@ -177,57 +166,34 @@ public static class UpdateCheck
         return null;
     }
 
-    public static string? FormatByteSize(long? bytes)
-    {
-        if (bytes is null || bytes <= 0) return null;
-        const double kb = 1024;
-        const double mb = 1024 * 1024;
-        if (bytes >= mb) return $"{bytes.Value / mb:0.0} MB";
-        if (bytes >= kb) return $"{bytes.Value / kb:0} KB";
-        return $"{bytes.Value} B";
-    }
+    public static string? FormatByteSize(long? bytes) => ByteSizeFormatter.FormatOrNull(bytes);
 
-    public static string ToCacheJson(UpdateCheckResult result)
-    {
-        return JsonSerializer.Serialize(new CachedUpdateDto
-        {
-            Status = result.Status.ToString(),
-            LatestVersion = result.LatestVersion,
-            ReleaseUrl = result.ReleaseUrl,
-            ReleaseNotes = result.ReleaseNotes,
-            AssetName = result.AssetName,
-            AssetDownloadUrl = result.AssetDownloadUrl,
-            AssetSizeBytes = result.AssetSizeBytes,
-            AssetSha256 = result.AssetSha256,
-            ChecksumsUrl = result.ChecksumsUrl,
-            HasPlatformAsset = result.HasPlatformAsset,
-        });
-    }
+    public static string ToCacheJson(UpdateCheckResult result) =>
+        JsonSerializer.Serialize(result, CacheJsonOptions);
 
     /// <summary>Restores a cached result and re-evaluates it against <paramref name="currentVersion"/>.</summary>
     public static UpdateCheckResult? FromCacheJson(string raw, string currentVersion)
     {
         try
         {
-            var dto = JsonSerializer.Deserialize<CachedUpdateDto>(raw);
-            if (dto is null) return null;
-            if (!Enum.TryParse<UpdateCheckStatus>(dto.Status, out var status)) return null;
-            if (status is UpdateCheckStatus.Idle or UpdateCheckStatus.Checking or UpdateCheckStatus.Unknown) return null;
-            var latest = TrimmedOrNull(dto.LatestVersion);
+            var parsed = JsonSerializer.Deserialize<UpdateCheckResult>(raw, CacheJsonOptions);
+            if (parsed is null) return null;
+            if (parsed.Status is UpdateCheckStatus.Idle or UpdateCheckStatus.Checking or UpdateCheckStatus.Unknown) return null;
+            var latest = TrimmedOrNull(parsed.LatestVersion);
             var effectiveStatus = !string.IsNullOrEmpty(latest) && IsNewer(latest, currentVersion)
                 ? UpdateCheckStatus.UpdateAvailable
                 : UpdateCheckStatus.UpToDate;
             return new UpdateCheckResult(
                 effectiveStatus,
                 latest,
-                SafeHttpsUrl(dto.ReleaseUrl) ?? ReleasesPage,
-                TrimmedOrNull(dto.ReleaseNotes),
-                TrimmedOrNull(dto.AssetName),
-                SafeHttpsUrl(dto.AssetDownloadUrl),
-                dto.AssetSizeBytes,
-                NormalizeSha256(dto.AssetSha256),
-                SafeHttpsUrl(dto.ChecksumsUrl),
-                dto.HasPlatformAsset ?? true);
+                SafeHttpsUrl(parsed.ReleaseUrl) ?? ReleasesPage,
+                TrimmedOrNull(parsed.ReleaseNotes),
+                TrimmedOrNull(parsed.AssetName),
+                SafeHttpsUrl(parsed.AssetDownloadUrl),
+                parsed.AssetSizeBytes,
+                NormalizeSha256(parsed.AssetSha256),
+                SafeHttpsUrl(parsed.ChecksumsUrl),
+                parsed.HasPlatformAsset);
         }
         catch
         {
@@ -282,13 +248,9 @@ public static class UpdateCheck
                     }
                     if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
                     if (name.Contains("windows", StringComparison.OrdinalIgnoreCase))
-                    {
                         preferredAsset ??= asset;
-                    }
                     else
-                    {
                         fallbackAsset ??= asset;
-                    }
                 }
 
                 var chosen = preferredAsset ?? fallbackAsset;
@@ -321,129 +283,5 @@ public static class UpdateCheck
         {
             return UpdateCheckResult.Unknown;
         }
-    }
-
-    /// <summary>Asks GitHub for the newest release. Never throws.</summary>
-    public static async Task<UpdateCheckResult> FetchAsync(
-        HttpClient client,
-        string currentVersion,
-        CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesApi);
-            request.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
-            request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
-            request.Headers.TryAddWithoutValidation("User-Agent", $"micaGO-windows/{currentVersion}");
-            using var response = await client.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode) return UpdateCheckResult.Unknown;
-            return FromReleaseJson(await response.Content.ReadAsStringAsync(cancellationToken), currentVersion);
-        }
-        catch
-        {
-            return UpdateCheckResult.Unknown;
-        }
-    }
-
-    /// <summary>Downloads and SHA-256-verifies the Windows installer into <paramref name="destinationPath"/>.</summary>
-    public static async Task<string> DownloadAndVerifyAsync(
-        HttpClient client,
-        UpdateCheckResult result,
-        string destinationPath,
-        string currentVersion,
-        IProgress<(long Received, long? Total)>? progress = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (!result.CanDirectDownload || result.AssetDownloadUrl is null || result.AssetName is null)
-            throw new UpdateDownloadException("no_asset", "No direct download asset is available.");
-
-        var userAgent = $"micaGO-windows/{currentVersion}";
-        var partPath = destinationPath + ".part";
-        try
-        {
-            var expectedSha256 = result.AssetSha256;
-            if (expectedSha256 is null && result.ChecksumsUrl is not null)
-            {
-                using var sumRequest = new HttpRequestMessage(HttpMethod.Get, result.ChecksumsUrl);
-                sumRequest.Headers.TryAddWithoutValidation("User-Agent", userAgent);
-                using var sumResponse = await client.SendAsync(sumRequest, cancellationToken);
-                if (sumResponse.IsSuccessStatusCode)
-                {
-                    var manifest = await sumResponse.Content.ReadAsStringAsync(cancellationToken);
-                    expectedSha256 = ParseSha256ForFile(manifest, result.AssetName);
-                }
-            }
-
-            var directory = Path.GetDirectoryName(destinationPath);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            if (File.Exists(partPath)) File.Delete(partPath);
-
-            using var request = new HttpRequestMessage(HttpMethod.Get, result.AssetDownloadUrl);
-            request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-                throw new UpdateDownloadException($"http_{(int)response.StatusCode}", $"Download failed with HTTP {(int)response.StatusCode}.");
-
-            var totalBytes = response.Content.Headers.ContentLength ?? result.AssetSizeBytes;
-            long received = 0;
-
-            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using (var source = await response.Content.ReadAsStreamAsync(cancellationToken))
-            await using (var target = File.Create(partPath))
-            {
-                var buffer = new byte[64 * 1024];
-                while (true)
-                {
-                    var read = await source.ReadAsync(buffer, cancellationToken);
-                    if (read == 0) break;
-                    await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-                    hasher.AppendData(buffer, 0, read);
-                    received += read;
-                    progress?.Report((received, totalBytes));
-                }
-                await target.FlushAsync(cancellationToken);
-            }
-
-            var actualSha256 = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
-            if (expectedSha256 is not null && !string.Equals(actualSha256, expectedSha256, StringComparison.Ordinal))
-                throw new UpdateDownloadException("checksum_mismatch", "Downloaded installer failed SHA-256 verification.");
-
-            File.Move(partPath, destinationPath, overwrite: true);
-            return destinationPath;
-        }
-        catch (OperationCanceledException)
-        {
-            TryDelete(partPath);
-            throw;
-        }
-        catch (UpdateDownloadException)
-        {
-            TryDelete(partPath);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            TryDelete(partPath);
-            throw new UpdateDownloadException("download_failed", ex.Message, ex);
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); } catch { }
-    }
-
-    private sealed class CachedUpdateDto
-    {
-        public string? Status { get; set; }
-        public string? LatestVersion { get; set; }
-        public string? ReleaseUrl { get; set; }
-        public string? ReleaseNotes { get; set; }
-        public string? AssetName { get; set; }
-        public string? AssetDownloadUrl { get; set; }
-        public long? AssetSizeBytes { get; set; }
-        public string? AssetSha256 { get; set; }
-        public string? ChecksumsUrl { get; set; }
-        public bool? HasPlatformAsset { get; set; }
     }
 }

@@ -95,7 +95,7 @@ internal static class FlagEmojiTextRenderer
                     continue;
                 }
 
-                if (segment.IsFlag && FlagEmojiSemantics.FlagPngStem(segment.AssetKey) is { } stem)
+                if (segment.IsFlag && (segment.PngStem ?? FlagEmojiSemantics.FlagPngStem(segment.AssetKey)) is { } stem)
                 {
                     var bitmap = new BitmapImage(new Uri($"ms-appx:///Assets/FluentFlags/{stem}.png"))
                     {

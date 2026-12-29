@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Net.Http;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using MicaGo.Core.Models;
+using MicaGo.Infrastructure.Updates;
 using Windows.System;
 
 namespace MicaGo.App.Services;
@@ -16,17 +16,16 @@ namespace MicaGo.App.Services;
 /// </summary>
 public static class AppUpdateService
 {
-    private const string AutoCheckKey = "settings.autoCheckUpdates";
-    private const string LastCheckAtKey = "settings.lastUpdateCheckAt";
-    private const string CachedResultKey = "settings.cachedUpdateResult";
-    private const string SkippedVersionKey = "settings.skippedUpdateVersion";
+    private const string AutoCheckKey = SettingKeys.AutoCheckUpdates;
+    private const string LastCheckAtKey = SettingKeys.LastUpdateCheckAt;
+    private const string CachedResultKey = SettingKeys.CachedUpdateResult;
+    private const string SkippedVersionKey = SettingKeys.SkippedUpdateVersion;
 
     private static readonly TimeSpan AutoUpdateCheckInterval = TimeSpan.FromHours(24);
-    private static readonly HttpClient CheckHttpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
-    private static readonly HttpClient DownloadHttpClient = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly object LoadGate = new();
+    private static Task? _loadTask;
 
     private static int _quietStarted;
-    private static bool _loadedFromCache;
     private static bool _bannerDismissedInSession;
     private static bool _dialogOpen;
 
@@ -51,10 +50,17 @@ public static class AppUpdateService
 
     private static void NotifyStateChanged() => StateChanged?.Invoke(null, EventArgs.Empty);
 
-    public static async Task EnsureLoadedAsync()
+    public static Task EnsureLoadedAsync()
     {
-        if (_loadedFromCache) return;
-        _loadedFromCache = true;
+        lock (LoadGate)
+        {
+            _loadTask ??= LoadCoreAsync();
+            return _loadTask;
+        }
+    }
+
+    private static async Task LoadCoreAsync()
+    {
         try
         {
             var cache = AppServices.Current.Cache;
@@ -114,7 +120,7 @@ public static class AppUpdateService
         try
         {
             var previousVersion = LatestResult?.LatestVersion;
-            var result = await UpdateCheck.FetchAsync(CheckHttpClient, CurrentVersion);
+            var result = await UpdateClient.FetchAsync(CurrentVersion);
             if (manual || result.Status != UpdateCheckStatus.Unknown || LatestResult is null)
             {
                 LatestResult = result;
@@ -324,8 +330,7 @@ public static class AppUpdateService
                     }
                 });
 
-                var installerPath = await UpdateCheck.DownloadAndVerifyAsync(
-                    DownloadHttpClient,
+                var installerPath = await UpdateClient.DownloadAndVerifyAsync(
                     target,
                     destination,
                     current,

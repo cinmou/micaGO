@@ -3,7 +3,7 @@ using System.Text;
 
 namespace MicaGo.Core.Models;
 
-public sealed record FlagEmojiSegment(string Text, string? AssetKey, bool IsEmoji17 = false)
+public sealed record FlagEmojiSegment(string Text, string? AssetKey, bool IsEmoji17 = false, string? PngStem = null)
 {
     public bool IsFlag => AssetKey is not null && !IsEmoji17;
     public bool HasAsset => AssetKey is not null;
@@ -18,13 +18,22 @@ public static class FlagEmojiSemantics
     public static IReadOnlyList<FlagEmojiSegment> Split(string text, bool includeFlags = true, bool includeEmoji17 = false)
     {
         if (string.IsNullOrEmpty(text)) return [];
-        var result = new List<FlagEmojiSegment>();
+        if ((!includeFlags && !includeEmoji17) || !ContainsSupplementaryCodePoint(text))
+            return [new FlagEmojiSegment(text, null)];
+
+        List<FlagEmojiSegment>? result = null;
         var plain = new StringBuilder();
         foreach (var element in EnumerateGraphemes(text))
         {
-            var asset = includeFlags ? AssetKey(element) : null;
+            string? asset = null;
+            string? pngStem = null;
             var isEmoji17 = false;
-            if (asset is null && includeEmoji17)
+            if (includeFlags && TryResolveFlag(element, out var flagKey, out var stem))
+            {
+                asset = flagKey;
+                pngStem = stem;
+            }
+            else if (includeEmoji17)
             {
                 asset = Emoji17AssetKey(element);
                 isEmoji17 = asset is not null;
@@ -35,16 +44,25 @@ public static class FlagEmojiSemantics
                 continue;
             }
 
+            result ??= [];
             if (plain.Length > 0)
             {
                 result.Add(new FlagEmojiSegment(plain.ToString(), null));
                 plain.Clear();
             }
-            result.Add(new FlagEmojiSegment(element, asset, isEmoji17));
+            result.Add(new FlagEmojiSegment(element, asset, isEmoji17, pngStem));
         }
 
+        if (result is null) return [new FlagEmojiSegment(text, null)];
         if (plain.Length > 0) result.Add(new FlagEmojiSegment(plain.ToString(), null));
         return result;
+    }
+
+    private static bool ContainsSupplementaryCodePoint(string text)
+    {
+        foreach (var ch in text)
+            if (char.IsHighSurrogate(ch)) return true;
+        return false;
     }
 
     /// <summary>
@@ -252,35 +270,52 @@ public static class FlagEmojiSemantics
         "ZA","ZM","ZW",
     };
 
-    public static string? AssetKey(string element)
+    public static string? AssetKey(string element) =>
+        TryResolveFlag(element, out var assetKey, out _) ? assetKey : null;
+
+    private static bool TryResolveFlag(string element, out string? assetKey, out string? pngStem)
     {
+        assetKey = null;
+        pngStem = null;
+        if (string.IsNullOrEmpty(element) || !char.IsHighSurrogate(element[0])) return false;
+
         var runes = element.EnumerateRunes().Select(rune => rune.Value).ToArray();
-        if (runes.Length == 2 && runes.All(value => value is >= 0x1F1E6 and <= 0x1F1FF))
+        if (runes.Length == 2 && runes[0] is >= 0x1F1E6 and <= 0x1F1FF && runes[1] is >= 0x1F1E6 and <= 0x1F1FF)
         {
             var code = string.Create(2, runes, static (span, r) =>
             {
                 span[0] = (char)('A' + (r[0] - 0x1F1E6));
                 span[1] = (char)('A' + (r[1] - 0x1F1E6));
             });
-            return SupportedRegionCodes.Contains(code) ? Key(runes) : null;
+            if (!SupportedRegionCodes.Contains(code)) return false;
+            assetKey = Key(runes);
+            pngStem = code.ToLowerInvariant();
+            return true;
         }
+
+        if (runes[0] != 0x1F3F4) return false;
 
         // Subdivision tag sequences supported by FluentFlags.ttf (England, Scotland, Wales).
         // Non-country flags (🏳️‍🌈, 🏳️‍⚧️, 🏴‍☠️, 🏁, 🚩, 🎌, 🏳️, 🏴) already render natively in
         // Windows Segoe UI Emoji and must stay on the platform font.
         var withoutVariation = runes.Where(value => value != 0xFE0F).ToArray();
         var normalized = Key(withoutVariation);
-        return normalized switch
+        var stem = normalized switch
         {
-            "1f3f4-e0067-e0062-e0065-e006e-e0067-e007f" => normalized, // England
-            "1f3f4-e0067-e0062-e0073-e0063-e0074-e007f" => normalized, // Scotland
-            "1f3f4-e0067-e0062-e0077-e006c-e0073-e007f" => normalized, // Wales
+            "1f3f4-e0067-e0062-e0065-e006e-e0067-e007f" => "gb-eng",
+            "1f3f4-e0067-e0062-e0073-e0063-e0074-e007f" => "gb-sct",
+            "1f3f4-e0067-e0062-e0077-e006c-e0073-e007f" => "gb-wls",
             _ => null,
         };
+        if (stem is null) return false;
+        assetKey = normalized;
+        pngStem = stem;
+        return true;
     }
 
     public static string? Emoji17AssetKey(string element)
     {
+        if (string.IsNullOrEmpty(element) || !char.IsHighSurrogate(element[0])) return null;
         var runes = element.EnumerateRunes().Select(rune => rune.Value).ToArray();
         if (runes.Length == 0) return null;
         var containsNewCharacter = runes.Any(value => value is 0x1FAEA or 0x1FAEF or 0x1FAC8 or 0x1FA70 or 0x1FACD or 0x1F6D8 or 0x1FA8A or 0x1FA8E);

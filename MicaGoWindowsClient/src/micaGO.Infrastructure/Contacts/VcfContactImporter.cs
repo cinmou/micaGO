@@ -40,7 +40,7 @@ public sealed class VcfContactImporter(LocalCacheStore cache)
         }
         if (contacts.Count == 0) throw new InvalidDataException("The vCard file contains no usable phone numbers or email addresses.");
         await cache.UpsertContactsAsync(contacts.Values, cancellationToken);
-        await cache.SetSettingAsync("contacts.vcf.lastImport", now.ToString(), cancellationToken);
+        await cache.SetSettingAsync(SettingKeys.VcfLastImport, now.ToString(), cancellationToken);
         return new(cards.Length - skipped, contacts.Count, skipped);
     }
 

@@ -125,6 +125,8 @@ internal static class ServerContactsSyncTests
         public Task<MessagePreferences> PatchMessagePreferencesAsync(MessagePreferenceMutation m, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ChatPreferences> GetChatPreferencesAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ChatPreferences> PatchChatPreferencesAsync(ChatPreferenceMutation m, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task SetChatsMutedAsync(IReadOnlyList<string> chatGuids, bool muted, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<HashSet<string>> GetMutedChatGuidsAsync(CancellationToken ct = default) => Task.FromResult(new HashSet<string>(StringComparer.Ordinal));
         public Task<IReadOnlyList<ChatSummary>> GetChatsAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MessageHistoryPage> GetMessageHistoryAsync(IReadOnlyList<string> c, int l = 50, string? b = null, CancellationToken ct = default, string? a = null) => throw new NotImplementedException();
         public Task<MessageDelta> GetMessagesDeltaAsync(long? s, int l = 200, CancellationToken ct = default) => throw new NotImplementedException();

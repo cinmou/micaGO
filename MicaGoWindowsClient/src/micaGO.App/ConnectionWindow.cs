@@ -6,8 +6,8 @@ using Microsoft.UI.Xaml.Media;
 using MicaGo.App.Controls;
 using MicaGo.App.Services;
 using MicaGo.App.Views;
+using MicaGo.Core.Models;
 using Windows.Graphics;
-using Windows.UI;
 
 namespace MicaGo.App;
 
@@ -81,23 +81,11 @@ public sealed class ConnectionWindow : Window
         ApplyTitleBarColors();
         ApplyDpiAwareWindowSize();
         await AppServices.Current.Cache.InitializeAsync();
-        var theme = await AppServices.Current.Cache.GetSettingAsync("settings.theme");
+        var theme = await AppServices.Current.Cache.GetSettingAsync(SettingKeys.Theme);
         _windowRoot.RequestedTheme = theme switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
     }
 
-    private void ApplyTitleBarColors()
-    {
-        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
-        var dark = _windowRoot.ActualTheme == ElementTheme.Dark;
-        var foreground = dark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0, 0, 0);
-        AppWindow.TitleBar.ButtonForegroundColor = foreground;
-        AppWindow.TitleBar.ButtonInactiveForegroundColor = Color.FromArgb(0x88, foreground.R, foreground.G, foreground.B);
-        var transparent = Color.FromArgb(0, 0, 0, 0);
-        AppWindow.TitleBar.ButtonBackgroundColor = transparent;
-        AppWindow.TitleBar.ButtonInactiveBackgroundColor = transparent;
-        AppWindow.TitleBar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(0x19, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x19, 0, 0, 0);
-        AppWindow.TitleBar.ButtonPressedBackgroundColor = dark ? Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x33, 0, 0, 0);
-    }
+    private void ApplyTitleBarColors() => WindowChromeHelper.ApplyTitleBarColors(AppWindow, _windowRoot);
 
     private void ApplyDpiAwareWindowSize()
     {
