@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/assets/Server.png" alt="micaGOServer" width="120" />
+  <img src="docs/assets/Server.png" alt="micaGO Companion" width="120" />
 </p>
 
 <div align="center">
 
 # micaGO
 
-**English** · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md)
+**English** · [简体中文](README.zh-Hans.md)
 
 *A self-hosted iMessage bridge.*
 
@@ -23,7 +23,7 @@
 
 ## Overview
 
-micaGO connects Android, Linux, Windows, and optional Web UI clients to Messages on your Mac. A Go backend reads Messages (and embeds the optional Web UI), the native micaGO Companion app manages pairing, tunnels and server settings, and Windows uses an independent WinUI app.
+micaGO connects Android, Linux, Windows, and an optional browser client to Messages on your own Mac. A Go backend reads Messages and serves the embedded Web UI, the native micaGO Companion app manages pairing, tunnels, and settings on macOS, Flutter powers Android and Linux, and Windows uses a native WinUI 3 app.
 
 ## Screenshots
 
@@ -68,25 +68,23 @@ micaGO connects Android, Linux, Windows, and optional Web UI clients to Messages
 
 ## Requirements
 
-micaGO Companion requires macOS 13 or newer and Full Disk Access for Messages data. Sending requires Messages to be running and the appropriate Automation permission. Android requires Android 7.0 / API 24 or newer. Linux runs the Flutter client; Windows runs the native client, with Windows 11 as the primary UI validation environment.
-
-Use the same Wi-Fi for initial setup. Public HTTPS access is optional and requires your own proxy or tunnel. Platform engineering folders do not establish equal support on every OS.
+micaGO Companion requires macOS 13 or later, a signed-in Messages account, Full Disk Access to read Messages, and Automation permission to send while Messages is running. Android requires Android 7.0 (API 24) or later. Windows x64 requires Windows 10 1809 or later (Windows 11 recommended). Linux x64 requires glibc 2.38+ and GTK 3.
 
 ## What it does
 
-Read and send texts, attachments and voice messages; browse history, replies, reactions, stickers and media; search conversations and check for app updates in-app. Clients maintain local caches and catch up after reconnecting. Hidden conversations/messages, mute rules, read state, and optional one-way Mac contact names/thumbnails (filtered by Sync Control, with local contacts taking priority) stay in sync across devices.
+Send and receive texts, attachments, and voice messages; browse history, replies, Tapbacks, stickers, and media; search conversations and check for updates in-app. Clients cache history locally and catch up automatically on reconnect. Read state, hidden conversations and messages, mute rules, and optional one-way Mac contact names and avatars (filtered by Message Sync rules, with local contacts taking priority) stay synchronised across devices.
 
-Optional Android push supports UnifiedPush (Web Push) or your own Firebase (FCM) project. Optional Web UI, Tailscale Serve / Cloudflare Tunnel remote access, keep-alive, and IMCore message actions are off by default; OS permissions and capability checks apply.
+Android background push via [UnifiedPush (Web Push)](docs/notifications.md) or your own [Firebase (FCM)](docs/setup/firebase/README.md) project, the embedded [Web UI](docs/web-ui-cli.md), [Tailscale Serve and Cloudflare Tunnel](docs/remote-access-cloudflare.md) remote access, foreground keep-alive, and IMCore message actions are all optional and off by default.
 
 ## Security
 
-A five-minute, single-use invitation gives each device an independent credential. Revoke lost devices in Companion. LAN HTTPS/WSS pins the paired certificate; public HTTPS uses system trust. Local HTTP port 3000 is for Companion/proxies, and devices normally use TLS port 3001.
+Each device redeems a five-minute, single-use invitation for its own revocable credential; browser sessions use a separate password login and can also be revoked in Companion. Direct LAN HTTPS/WSS pins the server certificate fingerprint, while public HTTPS verifies system certificate trust. Port `3000` is reserved for local control and reverse proxies; paired devices connect over TLS on port `3001`.
 
-FCM previews can contain sender names and message text. A public proxy may terminate TLS. This is not application-level end-to-end encryption. See [connection](docs/features/connection.md) and [notification privacy](docs/features/notifications.md).
+A TLS-terminating proxy can inspect forwarded traffic, and FCM previews pass through Google according to your preview setting. This is transport encryption, not application-layer end-to-end encryption. See [Notifications & push](docs/notifications.md) and [Connection rules](docs/features/connection.md).
 
-## Install and develop
+## Install
 
-Install micaGO Companion on macOS with Homebrew:
+Install micaGO Companion on macOS with Homebrew, or download the `.dmg` from [Releases](https://github.com/cinmou/micaGO/releases):
 
 ```sh
 brew tap cinmou/micago https://github.com/cinmou/micaGO.git
@@ -94,30 +92,12 @@ brew trust --cask cinmou/micago/micago
 brew install --cask cinmou/micago/micago
 ```
 
-Install the Linux x64 client from [Releases](https://github.com/cinmou/micaGO/releases) (Debian/Ubuntu `.deb`, Fedora/openSUSE `.rpm`, or portable `.tar.gz`):
+Download the client package for Android, Windows, or Linux from [Releases](https://github.com/cinmou/micaGO/releases), grant permissions on your Mac, start the server, and scan or paste a pairing invitation. Follow [Getting started](docs/getting-started.md) for first-time setup and [Client install & connection](docs/android-client-connection.md) for platform package commands.
 
-```sh
-# Debian / Ubuntu / Linux Mint
-sudo apt install ./micaGO-<version>-Linux-amd64.deb
+For source builds and architecture (maintained in Chinese), start with [Architecture](docs/ARCHITECTURE.md) and [Development](docs/DEVELOPMENT.md).
 
-# Fedora
-sudo dnf install ./micaGO-<version>-Linux-x86_64.rpm
+## Acknowledgements
 
-# openSUSE
-sudo zypper install ./micaGO-<version>-Linux-x86_64.rpm
-
-# Arch Linux (build/install with the bundled PKGBUILD recipe)
-cd MicaGoFlutterClient/linux/packaging/aur && makepkg -si
-```
-
-> `.deb` and `.rpm` packages install `/opt/micago`, `/usr/bin/micaGO`, desktop launcher entries, and `hicolor` icons automatically; the portable `micaGO-<version>-Linux.tar.gz` remains available for any distro.
-
-Download the matching Mac and client packages, launch Companion from Applications, grant access, start the server and create an invitation. Scan or paste the JSON on the client. Detailed steps: [Getting Started](docs/getting-started.md).
-
-For development, start with [Architecture](docs/ARCHITECTURE.md) and [Development](docs/DEVELOPMENT.md), then the relevant feature or platform doc.
-
-## Acknowledgments
-
-[BlueBubbles](https://github.com/BlueBubblesApp) and [imsg](https://imsg.sh) informed research into Messages behavior. They are independent projects. Third-party graphics and libraries retain their [notices](MicaGoWindowsClient/THIRD-PARTY-NOTICES.md) and [symbol attribution](MicaGoFlutterClient/tool/compat_symbols/NOTICE.md).
+[BlueBubbles](https://github.com/BlueBubblesApp) and [imsg](https://imsg.sh) informed research into Messages behaviour; they are independent projects. Third-party graphics and libraries retain their [notices](MicaGoWindowsClient/THIRD-PARTY-NOTICES.md) and [symbol attribution](MicaGoFlutterClient/tool/compat_symbols/NOTICE.md).
 
 Made with ❤️ for everyone.

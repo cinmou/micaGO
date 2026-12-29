@@ -419,8 +419,7 @@ class MessageModel {
 
   final String? replyToGuid;
 
-  // iMessage compatibility fields (BlueBubbles-compatible). Parsed when the
-  // server exposes them. See docs/bluebubbles-compatibility-notes.md.
+  // iMessage semantic fields (Tapbacks, replies, group events). See docs/features/messaging.md.
   final String? chatGuid; // owning chat (also on WS events for routing)
   final int?
   associatedMessageType; // Tapback: 2000-2006 add / 3000-3006 remove.

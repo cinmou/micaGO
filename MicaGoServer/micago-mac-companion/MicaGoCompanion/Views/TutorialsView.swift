@@ -6,11 +6,10 @@ private struct TutorialEntry {
     let title: String
     let subtitle: String
     let path: String
-    let localized: Bool
 }
 
 struct TutorialsPage: View {
-    private static let repoBase = "https://github.com/cinmou/MicaGo/blob/main"
+    private static let repoBase = "https://github.com/cinmou/micaGO/blob/main"
 
     private var entries: [TutorialEntry] {
         [
@@ -18,74 +17,59 @@ struct TutorialsPage: View {
                 icon: "play.circle",
                 title: L10n.tr("tutorials.gettingStarted.title"),
                 subtitle: L10n.tr("tutorials.gettingStarted.subtitle"),
-                path: "docs/getting-started",
-                localized: true
+                path: "docs/getting-started"
             ),
             TutorialEntry(
                 icon: "qrcode",
                 title: L10n.tr("tutorials.clientConnection.title"),
                 subtitle: L10n.tr("tutorials.clientConnection.subtitle"),
-                path: "docs/android-client-connection",
-                localized: false
+                path: "docs/android-client-connection"
             ),
             TutorialEntry(
                 icon: "globe",
                 title: L10n.tr("tutorials.webUi.title"),
                 subtitle: L10n.tr("tutorials.webUi.subtitle"),
-                path: "docs/web-ui-cli",
-                localized: false
+                path: "docs/web-ui-cli"
             ),
             TutorialEntry(
                 icon: "network",
                 title: L10n.tr("tutorials.remoteAccess.title"),
                 subtitle: L10n.tr("tutorials.remoteAccess.subtitle"),
-                path: "docs/remote-access-cloudflare",
-                localized: false
+                path: "docs/remote-access-cloudflare"
             ),
             TutorialEntry(
                 icon: "bell.badge",
                 title: L10n.tr("tutorials.notifications.title"),
                 subtitle: L10n.tr("tutorials.notifications.subtitle"),
-                path: "docs/features/notifications",
-                localized: false
+                path: "docs/notifications"
             ),
             TutorialEntry(
                 icon: "flame",
                 title: L10n.tr("tutorials.firebase.title"),
                 subtitle: L10n.tr("tutorials.firebase.subtitle"),
-                path: "docs/setup/firebase/README",
-                localized: false
+                path: "docs/setup/firebase/README"
             ),
             TutorialEntry(
                 icon: "wrench.and.screwdriver",
                 title: L10n.tr("tutorials.pushTroubleshooting.title"),
                 subtitle: L10n.tr("tutorials.pushTroubleshooting.subtitle"),
-                path: "docs/setup/firebase/troubleshooting",
-                localized: false
+                path: "docs/setup/firebase/troubleshooting"
             ),
             TutorialEntry(
                 icon: "book.closed",
                 title: L10n.tr("tutorials.documentation.title"),
                 subtitle: L10n.tr("tutorials.documentation.subtitle"),
-                path: "docs/index",
-                localized: true
+                path: "docs/index"
             ),
         ]
     }
 
     private var docSuffix: String {
-        let lang = L10n.languageIdentifier.lowercased()
-        if lang.hasPrefix("zh-hant") || lang.hasPrefix("zh-tw") || lang.hasPrefix("zh-hk") {
-            return ".zh-Hant"
-        } else if lang.hasPrefix("zh") {
-            return ".zh-Hans"
-        }
-        return ""
+        L10n.languageIdentifier.lowercased().hasPrefix("zh") ? ".zh-Hans" : ""
     }
 
     private func url(for entry: TutorialEntry) -> URL? {
-        let suffix = entry.localized ? docSuffix : ""
-        return URL(string: "\(Self.repoBase)/\(entry.path)\(suffix).md")
+        URL(string: "\(Self.repoBase)/\(entry.path)\(docSuffix).md")
     }
 
     var body: some View {

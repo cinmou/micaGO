@@ -60,7 +60,7 @@ macOS 上跑通 Core 契约测试不等于 WinUI 构建通过；XAML、Compositi
 | micaGO Companion | Xcode 构建 + [scripts](../MicaGoServer/micago-mac-companion/scripts) 中对应回归脚本；窗口改动需实机打开检查 |
 | Flutter | `flutter analyze`、`flutter test`；涉及原生插件时构建对应平台 |
 | Windows | Core 契约测试 + Windows 构建；原生 UI 改动做实机检查 |
-| 文档 | 检查链接、锚点、代码路径、命令与三语言入口；纯文档改动不重打应用 |
+| 文档 | 检查链接、锚点、代码路径、命令与中英双语用户入口；纯文档改动不重打应用 |
 
 Companion 的脚本回归位于 [MicaGoServer/micago-mac-companion/scripts](../MicaGoServer/micago-mac-companion/scripts)（如 `test-api-client.sh`、`test-connection-payload.sh`、`test-dashboard-window.sh`、`test-dashboard-lifecycle.sh`、`test-backend-restart.sh`、`test-startup-ownership.sh`、`test-tunnel-recovery.sh`、`test-update-validation.sh`）。其中 `test-dashboard-lifecycle.sh` 需 macOS 15+ 桌面会话。跨设备验收见 [手动检查](manual-test-flow.md)。
 

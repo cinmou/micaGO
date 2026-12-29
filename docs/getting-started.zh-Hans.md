@@ -1,12 +1,12 @@
 # 快速上手
 
-[English](getting-started.md) · **简体中文** · [繁體中文](getting-started.zh-Hant.md)
+[English](getting-started.md) · **简体中文**
 
-micaGO 把其他设备连接到自己的 Mac Messages。Android 和 Linux 使用 Flutter 客户端，Windows 使用独立原生客户端。
+micaGO 把其他设备连接到你自己的 Mac「信息」（Messages）。Android 和 Linux 使用 Flutter 客户端，Windows 使用独立原生客户端。
 
-## 安装 Mac 应用
+## 配置 Mac 端
 
-如果你用 Homebrew，可以这样安装 micaGO Companion：
+用 Homebrew 安装 micaGO Companion：
 
 ```sh
 brew tap cinmou/micago https://github.com/cinmou/micaGO.git
@@ -14,33 +14,31 @@ brew trust --cask cinmou/micago/micago
 brew install --cask cinmou/micago/micago
 ```
 
-安装后打开 micaGO Companion，从第 3 步继续。其他设备的客户端仍可从 [Releases](https://github.com/cinmou/micaGO/releases) 下载。
+也可从 [Releases](https://github.com/cinmou/micaGO/releases) 下载 `.dmg`，将 micaGO Companion 拖入「应用程序」。系统需 macOS 13 或更新版本。
 
-1. 从 [Releases](https://github.com/cinmou/micaGO/releases) 下载 micaGO Companion 和设备对应的客户端。Android 绝大多数现代手机请选择 `Android-arm64-v8a.apk`（仅老旧 32 位设备选 `Android-armeabi-v7a.apk`）。
-2. 把 micaGO Companion 移到“应用程序”后打开。Mac 需要 macOS 13 或更新版本。
-3. 在系统设置授予完全磁盘访问权限，让后端读取 Messages。改完权限后必要时重启后端。
-4. 在 Mac Messages 登录账号。发送时 Messages 需要运行，系统请求 Automation 权限时按实际需要授权。
-5. *（可选）* 在 Companion 的「同步控制」中授予通讯录权限，即可将 Mac 联系人姓名与缩略头像单向同步到各已配对客户端。
+1. 打开 micaGO Companion。
+2. 在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中授权，让后端读取「信息」数据库。运行中修改权限后需重启后端。
+3. 在 Mac「信息」中登录账号。发送消息要求「信息」保持运行，并在系统提示时授予自动化（Automation）权限。
+4. 如需向已配对设备单向同步 Mac 联系人姓名与缩略头像，可在 Companion「消息同步」页授予通讯录权限并开启同步。
+5. 在 Companion 启动后端并确认运行正常。默认 `http://127.0.0.1:3000` 仅用于本机控制，配对设备通过 HTTPS 连接 `3001` 端口。
 
-在 micaGO Companion 启动服务器并确认可达。默认 `http://127.0.0.1:3000` 只用于本机控制；设备连接 HTTPS 端口 3001。
+## 配对第一台设备
 
-## 连接第一台设备
+1. 从 [Releases](https://github.com/cinmou/micaGO/releases) 下载对应设备的客户端，各平台包格式见[客户端安装与连接](android-client-connection.zh-Hans.md)。
+2. 首次配对让设备与 Mac 接入同一 Wi-Fi。
+3. 在 micaGO Companion「配对与网络」页生成配对码（或在「仪表盘」点「添加设备」）。
+4. 在客户端扫描二维码，或直接粘贴连接 JSON。
+5. 完成连接。若配对码已过期或已被使用，在 Mac 重新生成。
 
-1. 第一次连接先让设备和 Mac 使用同一 Wi-Fi。
-2. 在 micaGO Companion 的「连接」页面生成配对码（或从仪表盘点「添加设备」）。
-3. 在客户端扫描二维码或粘贴连接 JSON。Windows 和 Linux 可以不使用摄像头，直接粘贴 JSON。
-4. 完成连接。如果码已过期或使用过，在 Mac 重新生成。
+配对邀请有效期 5 分钟且单次有效。设备兑换后保存独立凭据，日常重连无需重新扫码。不要将配对 JSON 贴到公开 Issue。
 
-配对邀请有效期 5 分钟，只能用一次。设备会保存独立凭据，正常重连不需要再扫码。不要把配对 JSON 发到公开 issue。
+确认会话列表加载且实时连接正常后，用一个已有会话测试发送。界面显示等待发送确认时不要连续重发。
 
-检查聊天列表和实时连接，再用一个已有会话测试发送。显示等待确认时不要连续重发。
+## 按需配置
 
-## 按需开启
+- [客户端安装与连接](android-client-connection.zh-Hans.md)：Android 架构选包、Windows 安装器与便携包、Linux 发行版安装及连接排错。
+- [网页端与极简 CLI 运行指南](web-ui-cli.zh-Hans.md)：启用内嵌网页端，或脱离 Companion 仅运行单二进制后端。
+- [远程访问配置](remote-access-cloudflare.zh-Hans.md)：使用内置 Tailscale Serve、Cloudflare Tunnel 或反向代理在外网连接。
+- [通知与推送设置](notifications.zh-Hans.md)：按需开启 Android UnifiedPush（Web Push）、桌面通知、前台保活，或配置自建 [Firebase（FCM）](setup/firebase/README.zh-Hans.md)。
 
-- [客户端安装与连接](android-client-connection.md)：Android 选包、Windows 安装、Linux 解压配置、扫码配对与排查。
-- [网页端与极简 CLI 运行](web-ui-cli.md)：开启内嵌网页端，或脱离 Companion 仅运行单二进制服务端。
-- [外网访问](remote-access-cloudflare.md)：使用自己的公网 HTTPS 地址（或在 Companion「连接」页直接启用 Tailscale Serve）。
-- [通知与推送](features/notifications.md)：Android 可选 UnifiedPush（ntfy / Web Push）与桌面端通知说明；如需自建 Google FCM 见 [Firebase 推送](setup/firebase/README.md)。保活也是可选路径，首次配对不依赖它们。
-- [手动检查](manual-test-flow.md)：附件、跨设备已读和后台通知。
-
-丢失设备时在 micaGO Companion 撤销配对。清缓存不能直接删除整个 relay 数据库。[文档入口](index.md)提供当前功能规则与开发说明。
+设备丢失时在 Companion「配对与网络」页撤销该设备。返回[文档目录](index.zh-Hans.md)查看全部指南与开发说明。

@@ -1,74 +1,73 @@
-# micaGO 如何工作
+# micaGO 架构设计
 
-micaGO 把 Mac 上的 Messages 提供给自己的其他设备。没有 micaGO 托管的账号服务或云端消息中继。公网代理和 Firebase 都由用户自行配置。
+micaGO 把 Mac 上的 Messages 提供给用户自己的其他设备。项目不包含托管账号服务或云端消息中继；远程隧道、反向代理和推送服务均由用户按需配置。
 
-## 四个组件
+## 组件分工
 
-| 组件 | 负责什么 | 代码入口 |
+| 组件 | 职责 | 代码入口 |
 | --- | --- | --- |
-| Go 服务端 | 读取 Messages、同步缓存、提供 API、执行发送 | [app.go](../MicaGoServer/micago-server/internal/app/app.go) |
-| micaGO Companion | 管理自有后端进程、配对、隧道和设置 | [MicaGoCompanionApp.swift](../MicaGoServer/micago-mac-companion/MicaGoCompanion/MicaGoCompanionApp.swift) |
-| Flutter 客户端 | Android / Linux 上的聊天、缓存和交互 | [app_controller.dart](../MicaGoFlutterClient/lib/core/app_controller.dart) |
-| Windows 客户端 | 独立的 WinUI 应用，与 Flutter 共用服务端协议 | [App.xaml.cs](../MicaGoWindowsClient/src/micaGO.App/App.xaml.cs) |
+| Go 服务端 | 只读同步 Messages、维护 `relay.db`、提供 REST/WebSocket API、执行发送、内嵌可选网页端 | [app.go](../MicaGoServer/micago-server/internal/app/app.go) |
+| micaGO Companion | 管理自有后端进程、配对、隧道、通讯录提取与服务端配置 | [MicaGoCompanionApp.swift](../MicaGoServer/micago-mac-companion/MicaGoCompanion/MicaGoCompanionApp.swift) |
+| Flutter 客户端 | Android 与 Linux 上的聊天、离线缓存、后台通知与多窗口交互 | [app_controller.dart](../MicaGoFlutterClient/lib/core/app_controller.dart) |
+| Windows 客户端 | 独立原生 WinUI 3 应用，共用服务端 REST/WebSocket 协议 | [App.xaml.cs](../MicaGoWindowsClient/src/micaGO.App/App.xaml.cs) |
+| 内嵌网页端 | Go 二进制内置的可选浏览器客户端，使用独立密码登录与受限会话 | [webui](../MicaGoServer/micago-server/internal/webui) |
 
 ```mermaid
 flowchart LR
-    Messages[Mac Messages] --> ChatDB[(chat.db)]
-    ChatDB --> Sync[Go 同步任务]
-    Sync --> Relay[(relay.db)]
-    Relay --> API[REST API]
-    Sync --> WS[WebSocket 事件]
-    API --> Client[Flutter / Windows]
+    Messages["Mac Messages"] --> ChatDB[("chat.db")]
+    ChatDB --> Sync["Go 同步任务"]
+    Sync --> Relay[("relay.db")]
+    Relay --> API["REST API / 可选 Web UI"]
+    Sync --> WS["WebSocket 事件"]
+    API --> Client["Flutter / Windows / 浏览器"]
     WS --> Client
-    Client --> Send[发送接口]
-    Send --> AppleScript[AppleScript / 可选 IMCore]
+    Client --> Send["发送接口"]
+    Send --> AppleScript["AppleScript / 可选 IMCore"]
     AppleScript --> Messages
-    Companion[micaGO Companion] --> Control[本机控制接口]
+    Companion["micaGO Companion"] --> Control["本机控制接口 (127.0.0.1:3000)"]
     Control --> Sync
-    Sync -. 可选推送 .-> FCM[用户的 Firebase 项目]
-    FCM -. 通知预览 .-> Client
+    Sync -. "可选推送" .-> Push["UnifiedPush (Web Push) / 自建 FCM"]
+    Push -. "加密载荷或通知数据" .-> Client
 ```
 
-Linux Flutter 客户端的聊天与设置使用同一引擎中的两个原生窗口。`LinuxWindowHost` 管理视图生命周期，各窗口通过 `.value` 共享主入口创建的控制器，关闭设置窗口仅释放其视图和路由。平台交互见 [Flutter 平台文档](platforms/flutter.md)。
+## 数据归属
 
-## 数据在哪里
+`chat.db` 是 Apple Messages 数据库，Go 后端只读访问；消息发送交由 Messages 执行，随后从 `chat.db` 对账确认。
 
-`chat.db` 是 Apple Messages 的数据库，Go 只读它；发送通过 Messages 执行，随后再从数据库确认结果。
+`relay.db` 是服务端持久化库。聊天、消息和附件索引可从 `chat.db` 重建，但配对凭据哈希、网页端密码哈希、设备注册表、消息同步规则、隐藏偏好和已读水位属于 micaGO 自有状态。清理缓存时严禁直接删除整个 `relay.db`。
 
-`relay.db` 是 micaGO 的服务端数据库。聊天、消息和附件索引可以从 Messages 重建，但配对凭据哈希、设备记录、同步规则、隐藏偏好和已读状态属于 micaGO 自己的数据。不能为了清缓存直接删除整个数据库。
+客户端 SQLite 保存聊天缓存、已读镜像和待同步变更队列；客户端媒体目录保存已下载附件。待同步队列独立于普通缓存，清缓存不能丢弃尚未提交的隐藏、已读或待确认发送。
 
-客户端 SQLite 保存聊天缓存、已读镜像和待同步操作。客户端媒体目录保存下载文件。操作队列和普通缓存有不同的生命周期，清缓存不能顺手丢掉尚未同步的隐藏、已读或发送状态。
+Mac 的 `~/.micago/config.yaml` 保存本机配置与管理员凭据，`tls/` 保存服务端 TLS 证书与私钥，`vapid_private_key.pem` 保存 UnifiedPush 签名私钥。备份或迁移时须一并保留，且不得提交进仓库。
 
-Mac 的 `~/.micago/config.yaml` 保存本机配置和管理员凭据，`tls/` 保存服务端 TLS 身份。备份与恢复时应一起考虑 `config.yaml`、`relay.db` 和 `tls/`。这些文件包含敏感信息，不应放进仓库。
+## 摄取与增量同步
 
-## 读取与实时更新
+同步任务从 `chat.db` 读取新消息，并轮询已有消息的编辑、撤回、送达等状态变化（默认间隔 5 秒，叠加文件监听触发）。只有按 `ROWID` 递增的主扫描推进 `last_message_rowid`；时间窗口回填和状态扫描使用各自进度，不得跳过未读记录，无变化的记录不重复落库或广播。
 
-同步任务从 `chat.db` 读取新增行，并检查已有消息的编辑、撤回、送达等变化。默认数据库轮询为 5 秒，另有文件变化触发；这不是固定送达时限。
+REST 历史分页与增量追赶使用两套互不混用的游标：
+- 历史分页（`/api/messages/history`）按 `(date_created, source_rowid)` 游标向旧记录翻页，触及 `relay.db` 边界时按需向 `chat.db` 回填。
+- 增量同步（`/api/messages/delta`）按 `relay.db` 单调递增的变更序号追赶新消息与状态更新；消息、状态和附件变更在同一 SQLite 事务内刷新该消息的最新序号。旧 `ROWID` 游标升级时从变更流起点重放并按消息身份合并。
 
-只有按 ROWID 顺序读取的主扫描推进新增消息游标。按时间窗口补查和已有消息状态扫描使用各自的进度，不能跳过尚未读到的消息。没有变化的记录不应反复写入或广播。
+WebSocket 提供实时事件，断线重连后客户端仍须执行 delta 补漏。
 
-REST 提供当前聊天、历史和增量数据。历史使用独立的分页游标；delta 使用 relay 独立的单调变更序号，消息、状态和附件的变更与序号在同一 SQLite 事务中写入。每条消息只保留最新序号。旧 ROWID 游标首次升级时重放现有消息，客户端按消息身份合并；历史分页和 Messages 主扫描仍使用原有游标。WebSocket 提供实时事件，客户端仍需用 delta 补齐离线或断线期间的数据。Windows 将实时事件作为增量同步提示；Flutter 也会处理实时消息内容，再用 delta 补漏。
+## 状态权威源
 
-## 谁决定状态
-
-| 状态 | 以什么为准 |
+| 状态 | 权威源 |
 | --- | --- |
 | 已确认消息、附件与发送结果 | 服务端从 Messages 读取的记录 |
-| 尚未确认的发送气泡 | 客户端临时状态；确认后与服务端消息合并 |
-| 已读水位、手动未读、跨设备隐藏 | 服务端持久状态；客户端先本地更新并排队提交 |
-| 联系人名字、头像、主题 | Mac 联系人与缩略头像可单向同步至各端（遵循 Sync Control）；客户端本机联系人与主题偏好优先且不回传 |
-| 当前网络线路 | 客户端选择；公网 URL 本身不决定发送到哪个聊天账号 |
+| 待确认发送气泡 | 客户端本地临时状态，确认后与服务端记录合并 |
+| 已读水位、手动未读、跨设备隐藏、会话静音 | 服务端持久状态；客户端乐观更新并排队提交 |
+| 联系人姓名与头像 | Mac 通讯录可按「消息同步」过滤后单向只读下发；客户端本机联系人或本地导入 vCard 优先且不回传 |
+| 当前连接线路与界面主题 | 客户端各自维护；网络线路与聊天发送账号（电话/邮箱路线）互不影响 |
 
-同一联系人可能有多个电话或邮箱路线。消息身份、已读、隐藏和发送确认都要保留聊天路线，不能仅凭联系人名字合并。Flutter 的聊天和消息隐藏共用 `HiddenPreferenceSync`；已读同步保留独立的合并规则。细节见[消息](features/messaging.md)和[未读](features/unread.md)。
+同一联系人可包含多个电话或邮箱路线（`chatGuid`）。消息身份、已读水位、隐藏偏好与发送确认均保留具体路线，不仅凭联系人名字合并。详见[消息](features/messaging.md)与[未读](features/unread.md)。
 
 ## 信任边界
 
-默认本机 HTTP 控制端口是 3000；设备 HTTPS/WSS 端口是 3001。公网代理转发到本机控制端口时，远程设备仍使用自己的凭据，不能取得管理员权限。
+默认本机 HTTP 控制端口为 `3000`；设备直连 HTTPS/WSS 端口为 `3001`。反向代理转发至 `127.0.0.1:3000` 时，外部请求仍按各自设备凭据或网页会话鉴权，无法获取本机管理员权限。
 
-配对码是短期邀请，不是长期密码。设备换取独立凭据后，后续连接不依赖旧配对码。LAN 校验配对时的证书指纹，公网线路校验系统信任链。具体规则见[连接](features/connection.md)。
+v4 配对码是 5 分钟单次邀请，兑换后设备持有独立可撤销凭据。局域网直连固定配对证书指纹，公网 HTTPS 校验系统信任链；详见[连接](features/connection.md)。终止 TLS 的代理可接触转发流量，传统 FCM 预览按配置经过 Google，UnifiedPush 载荷加密至设备公钥；数据边界见[通知实现](features/notifications.md)。
 
-推送预览可能经过 Google；公网代理也可能终止 TLS。不能把这套传输描述为应用层端到端加密。数据范围见[通知](features/notifications.md)。
+## 代码入口
 
-## 改动前看哪里
-
-HTTP 路由集中在 [router.go](../MicaGoServer/micago-server/internal/httpapi/router.go)，数据库同步在 [relaydb](../MicaGoServer/micago-server/internal/relaydb)，Messages 读取在 [store](../MicaGoServer/micago-server/internal/store)。接口阅读入口见 [API 导航](reference/api.md)，各平台限制见[文档入口](index.md#platforms)。
+HTTP 路由集中在 [router.go](../MicaGoServer/micago-server/internal/httpapi/router.go)，同步与持久化在 [relaydb](../MicaGoServer/micago-server/internal/relaydb)，Messages 解析在 [store](../MicaGoServer/micago-server/internal/store)。接口约定见 [API 导航](reference/api.md)，各端原生细节见[平台文档](index.zh-Hans.md#platforms)。

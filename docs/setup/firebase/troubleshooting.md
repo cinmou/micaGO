@@ -1,20 +1,21 @@
-# 推送故障排查
+# Push troubleshooting
 
-按顺序检查，先确定停在哪一步，不要反复清空配对或应用数据。
+**English** · [简体中文](troubleshooting.zh-Hans.md)
 
-| 现象 | 检查 |
+Check each stage in order to isolate where delivery stops rather than clearing app data or re-pairing repeatedly.
+
+| Symptom | What to check |
 | --- | --- |
-| 客户端配置不可用 | `google-services.json` 是否还在原路径，文件是否可读、内容是否有效 |
-| 服务账号无效 | 是否选错文件、私钥文件是否存在；不要把完整错误中的私密路径公开 |
-| 无 FCM 设备 | 手机是否正常连接、拿到推送令牌并注册；配置文件可用不等于设备已注册 |
-| Google 返回权限错误 | API 是否启用、服务账号的发送权限和项目是否一致 |
-| 令牌请求超时 | 手机的 Google Play 服务、网络和到 Google 的连接；正常聊天连接不能证明 Google 可达 |
-| 已发送但手机没显示 | 系统通知权限、预览模式、应用是否前台、会话是否正在阅读或隐藏；再看客户端日志 |
-| 头像样式变化 | 对照系统版本和通知元数据；系统模板变化与投递失败分开判断 |
-| 公网 URL 同步成功但连接没更新 | 当前客户端没有完整 Firestore 自动发现流程，检查配对候选与公网设置 |
+| Client configuration unavailable | Confirm `google-services.json` still exists at its saved path on the Mac, is readable, and is valid JSON |
+| Service account invalid | Verify you selected the service account private key JSON (not a second `google-services.json`) and that the file was not moved |
+| No active push device listed | Confirm the phone is paired, push is enabled in **Settings → Notifications**, and registration succeeded |
+| Google returns a permission error | Check that Firebase Cloud Messaging API is enabled and the service account belongs to the same project with FCM send permission |
+| Token request times out on Android | Check Google Play Services and direct network connectivity to Google on the phone (a working LAN chat connection does not prove Google is reachable) |
+| UnifiedPush fails to deliver | Confirm both Mac and phone can reach the distributor URL over HTTPS; private LAN hosts must be listed in `unifiedpush.private_hosts` in `~/.micago/config.yaml` |
+| Server reports sent, nothing shown on phone | Check Android notification permission, battery optimisation, Do Not Disturb, whether the app is open in that chat, or whether the chat is muted/hidden |
+| Avatar or layout looks different | System `MessagingStyle` templates vary across Android versions and OEMs; visual differences do not indicate push failure |
+| Firestore URL updated, client stays offline | Clients do not automatically rediscover from Firestore when all saved routes fail; update the route in Settings or re-pair |
 
-Mac 的“已配置”应表示当前文件有效。文件被移动或清理后，重新选择文件并保存。不要为了恢复 FCM 重新生成长期共享令牌。
+If you move or clean up Firebase files on your Mac, re-select them in micaGO Companion → **Message Push** and save again.
 
-ADB 排查只保留步骤、状态和错误码，不输出推送令牌、设备凭据、私人消息或整份账号文件。接口返回成功和手机实际显示通知是两份证据。
-
-修复后按[设置页的验证步骤](README.md#验证)检查。原生头像、锁屏回复、冷启动定位与后台省电行为仍需目标设备验证。
+When collecting `adb logcat` diagnostics, keep only status codes and step names—never post push tokens, UnifiedPush endpoints, device credentials, private messages, or service account contents. After fixing an issue, test end-to-end background delivery as described in [Firebase setup](README.md) or [Notifications & push](../../notifications.md).

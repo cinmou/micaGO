@@ -18,7 +18,7 @@ import (
 // Messages.app is mid-write/mid-checkpoint that yields torn pages and the error
 // "database disk image is malformed". Plain mode=ro is WAL-aware: SQLite reads
 // the -wal/-shm and returns a consistent committed snapshot, waiting out a busy
-// writer for up to _busy_timeout. See docs/c15-imsg-db-open-and-error-handling.md.
+// writer for up to _busy_timeout.
 func readOnlyDSN(path string) string {
 	return fmt.Sprintf("file:%s?mode=ro&_busy_timeout=5000&_cache_size=-512", path)
 }

@@ -1,39 +1,42 @@
 # micaGO documentation
 
-**English** · [简体中文](index.zh-Hans.md) · [繁體中文](index.zh-Hant.md) · [Project README](../README.md)
+**English** · [简体中文](index.zh-Hans.md) · [Project README](../README.md)
 
-For installation, start with Getting Started. For code changes, read the architecture and only the feature/platform documents relevant to the task. Engineering documents are maintained in Chinese; identifiers and commands keep their original spelling.
+User guides are maintained in British English and Simplified Chinese. Engineering documentation is maintained in Simplified Chinese while keeping exact code and API identifiers.
 
-## Install and use
+## User guides
 
-| Task | Guide |
+| Topic | Guide |
 | --- | --- |
-| Install, authorize and pair the first device | [Getting Started](getting-started.md) |
-| Connect Android, Linux, or Windows | [Client connection](android-client-connection.md) |
-| Use the embedded Web UI or run headless CLI | [Web UI & CLI guide](web-ui-cli.md) |
-| Connect away from home | [Cloudflare Tunnel](remote-access-cloudflare.md) |
-| Enable optional Android push | [Notifications & UnifiedPush](features/notifications.md), [Firebase setup](setup/firebase/README.md), [troubleshooting](setup/firebase/troubleshooting.md) |
-| Verify actual device behavior | [Manual checks](manual-test-flow.md) |
+| Install on macOS, grant permissions, and pair your first device | [Getting started](getting-started.md) |
+| Install Android, Windows, or Linux clients and troubleshoot pairing | [Client install & connection](android-client-connection.md) |
+| Enable the built-in browser client or run `micago-server` headlessly | [Web UI & headless CLI](web-ui-cli.md) |
+| Connect away from home via Tailscale Serve, Cloudflare Tunnel, or proxy | [Remote access](remote-access-cloudflare.md) |
+| Configure UnifiedPush (Web Push), desktop alerts, or keep-alive | [Notifications & push](notifications.md) |
+| Set up optional self-hosted Firebase (FCM) on Android | [Firebase (FCM) setup](setup/firebase/README.md) · [Troubleshooting](setup/firebase/troubleshooting.md) |
 
-## Development
+## Engineering reference (Chinese)
 
-| Topic | Document |
+| Area | Document |
 | --- | --- |
-| Components, data flow and ownership | [Architecture](ARCHITECTURE.md) |
-| Build, test, package and release | [Development](DEVELOPMENT.md) |
-| Where to find current endpoints and models | [API navigation](reference/api.md) |
-| Reasons behind important choices | [Decisions](decisions/README.md) |
+| Components, storage ownership, sync flow, and trust boundaries | [Architecture](ARCHITECTURE.md) |
+| Build numbers, local builds, automated checks, and release packaging | [Development & release](DEVELOPMENT.md) |
+| Cross-device QA checklist before shipping | [Manual verification](manual-test-flow.md) |
+| HTTP endpoints, cursors, WebSocket events, and auth scopes | [API navigation](reference/api.md) |
+| Architecture Decision Records (ADRs) | [Decisions](decisions/README.md) |
 
-## Feature behavior
+### Feature contracts (Chinese)
 
-- [Connection](features/connection.md): pairing, credentials, TLS, routes and revocation.
-- [Messaging](features/messaging.md): send confirmation, history, identity, contacts and hiding.
-- [Unread](features/unread.md): read positions, manual unread, merged routes and notification actions.
-- [Media](features/media.md): uploads, previews, playback and caches.
-- [Notifications](features/notifications.md): realtime, FCM, avatars, background actions and privacy.
+- [Connection](features/connection.md): v4 pairing, device credentials, ports, route selection, and Web UI auth.
+- [Messaging](features/messaging.md): message identity, two-stage history, delta sync, send confirmation, and contact sync.
+- [Unread](features/unread.md): read watermarks, manual unread flags, merged routes, and mark-read actions.
+- [Media](features/media.md): Messages attachments, transcoding, client LRU caches, and upload confirmation.
+- [Notifications](features/notifications.md): delivery channels, UnifiedPush encryption, FCM data boundaries, and reply/read targets.
 
 ## Platforms
 
-- [Flutter](platforms/flutter.md): Android/Linux, lifecycle, shared UI and contacts.
-- [Mac](platforms/macos.md): windows, processes, tunnels, permissions and updates.
-- [Windows](platforms/windows.md): WinUI, stable rows, contacts, notifications and packaging.
+Platform-specific implementation details (Chinese):
+
+- [Flutter (Android & Linux)](platforms/flutter.md): Keystore/Secret Service storage, multi-window GTK host, tray, and UI conventions.
+- [macOS (Companion & backend)](platforms/macos.md): Window lifecycle, process supervision, tunnels, Tailscale Serve, and permissions.
+- [Windows (WinUI 3)](platforms/windows.md): Stable row collections, Mica chrome, native notifications, and packaging.

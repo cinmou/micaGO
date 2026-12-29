@@ -85,9 +85,8 @@ type MessageJSON struct {
 	IsDebugOnly          bool             `json:"isDebugOnly,omitempty"`
 	UnsupportedReason    string           `json:"unsupportedReason,omitempty"`
 
-	// BlueBubbles-compatible semantic fields (v0.13). All additive and optional:
-	// pointers omit when absent so pre-existing clients see an unchanged payload.
-	// See docs/bluebubbles-compatibility-notes.md.
+	// iMessage semantic fields (Tapbacks, replies, group events). All additive
+	// and optional: pointers omit when absent. See docs/features/messaging.md.
 	ChatGUID               *string `json:"chatGuid,omitempty"`
 	AssociatedMessageType  *int64  `json:"associatedMessageType,omitempty"` // Tapback: 2000-2006 add / 3000-3006 remove.
 	AssociatedMessageGUID  *string `json:"associatedMessageGuid,omitempty"` // tapback target (p:/bp: prefixed)

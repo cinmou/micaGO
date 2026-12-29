@@ -1,61 +1,37 @@
-# micaGO Companion 与后端进程
+# micaGO Companion 与 macOS 后端
 
-micaGO Companion 是 macOS 应用，控制界面管理自己启动的后端、配对邀请、设备、同步规则、可选推送配置与可选隧道。
+micaGO Companion 是 macOS（13+）SwiftUI 菜单栏应用，管理自有 Go 后端进程、配对邀请、已连接设备、消息同步规则、消息推送配置与可选远程隧道。
 
-## 窗口与菜单栏
+## 窗口与菜单栏状态
 
-窗口统一由 SwiftUI `WindowGroup` 创建，并使用固定场景值标识唯一仪表盘。`openWindow` 在 App 级别注册，不依赖仪表盘内容先显示；隐藏启动尚未创建窗口时，菜单栏也能创建场景。已有隐藏窗口直接恢复，关闭后清除窗口引用再由 SwiftUI 重建。早到的打开请求等待 App 注册完成；不要恢复手写 `NSWindow` 兜底。
+主窗口统一由 SwiftUI `WindowGroup` 托管并以固定场景值标识仪表盘，`openWindow` 在 App 入口注册（不依赖主界面先渲染，不回退手写 `NSWindow`）；关闭主窗口后应用继续驻留菜单栏，更新或系统权限弹窗不计入主窗口识别。菜单栏图标使用 template rendering 适配深浅色。
 
-窗口识别只认主界面，不把更新或权限窗口当成 Dashboard。关窗继续在菜单栏运行。菜单栏图标用 template rendering，适配系统深浅色。
+菜单栏与「仪表盘」共用 `serverDisplayState(process:reachable:)` 合并子进程状态与本机 API 可达性；检测到非自身启动的外部后端在线时如实显示外部服务，绝不接管或终止外部进程。登录自启直接使用 `SMAppService.mainApp`。
 
-`serverDisplayState(process:reachable:)` 合并进程状态和 API 可达性，菜单栏和 Dashboard 都使用它，不能各自推断“运行中”。外部进程可达时应显示外部服务，不接管或终止它。
+## 后端监管、故障通知与隧道
 
-## 后端与隧道
+重启后端须等待旧子进程彻底退出，停止或退出应用时取消待执行的重启任务，旧进程的迟到回调不得污染新进程；崩溃退避遵守重试上限，缺少完全磁盘访问权限时不死循环重启。更新前仅关停自有后端并记录恢复标记，Sparkle 升级完成或取消后按标记恢复，不覆盖用户自定义二进制。
 
-后端重启等待对应子进程实际退出；停止和退出取消待启动的替代进程。旧进程的输出或退出回调不能影响新进程。崩溃自动重启遵循现有退避和次数限制，不因缺少完全磁盘访问权限无限重试。
+后台故障提醒在首次遇到持续异常时请求 macOS 通知权限：自有后端异常退出且不再自动重启、缺少完全磁盘访问权限、后端在线但「信息」停止运行约 12 秒，或受管 Cloudflare Tunnel 超过约 30 秒未注册连接，均发送单次本机通知（同一持续故障不重复打扰；点击直达「仪表盘」或「配对与网络」）。
 
-Companion 在菜单栏后台运行时也会检查故障。首次遇到持续故障时请求 macOS 通知授权。允许后，后端启动失败或异常退出且没有待执行的自动重启、缺少完全磁盘访问权限、后端可用但「信息」未运行约 12 秒，或由 Companion 管理的 Cloudflare Tunnel 约 30 秒未启动或注册连接，都会发一条本机通知。同一故障持续期间只提醒一次。点击打开仪表盘，隧道通知则打开「连接」。隧道通知使用 cloudflared 的连接注册和进程退出状态。
+远程连接托管（「配对与网络」页）：
+- Cloudflare Tunnel：Companion 仅监管自己拉起的 `cloudflared` 子进程，意外退出按 `2/4/8/16/32/60` 秒退避拉起，连接稳定注册满 60 秒后重置退避；外部自行运行的隧道不接管。
+- Tailscale Serve：检测到 Tailscale CLI 或标准路径 `Tailscale.app` 时展示 Serve 面板，通过 `tailscale serve --bg` 将 Tailnet HTTPS 根路径转发至当前本机 HTTP 控制端口（退出 Companion 不关停 Serve；仅管理本应用创建且匹配的根映射，不调用 Funnel 或全局 reset，443 已被占用时不接管）。远程地址为空时自动填入并保存 `https://<node>.<tailnet>.ts.net`；停用 Serve 时仅清理仍指向该节点且无未存编辑的远程地址。模拟 CLI 回归脚本见 [test-tailscale.sh](../../MicaGoServer/micago-mac-companion/scripts/test-tailscale.sh)。
 
-`cloudflared` 自行处理网络重试。Companion 仅监督自己启动的子进程，意外退出按 2/4/8/16/32/60 秒退避重试，连接注册并持续 60 秒后重置退避；停止、退出、关闭自动启动或启用“后端停止时停止隧道”时取消恢复，不接管外部隧道。
+## 配置、权限与通讯录提取
 
-普通 VPN 直连只需在「连接」页标记地址，见[线路选择](../features/connection.md#线路如何选择)。本机安装 Tailscale CLI 或标准位置的 Tailscale.app 后，该页还会显示可选的 Serve 面板。面板打开或手动刷新时读取节点和映射状态。启用后通过 `tailscale serve --bg` 将 Tailnet HTTPS 根路径转发到当前后端的本机 HTTP 端口，退出 Companion 不停止 Serve。只操作本应用创建且仍与记录一致的根映射，不使用 Funnel 或全局 reset。已有 443 服务时不接管。
+`~/.micago/config.yaml`、管理员凭据与旧配置迁移统一由 Go 后端负责；Companion 不直接拼写 YAML，启动地址偏好通过 `--addr` 传入自有后端并在首次启动后重读配置连接控制 API。`APIClient` 保留原始 HTTP 状态码、超时与断连类型，仅在本机配置凭据确实发生变更时对 `401` 重读重试一次。调试同步问题前先核对运行中的后端版本，开发联调使用 [build-backend.sh](../../MicaGoServer/micago-server/scripts/build-backend.sh)。
 
-远程地址和编辑框都为空时自动保存 `https://<节点>.ts.net`，沿用系统证书校验。已有远程地址时可以点「填入远程地址」后手动保存。停止 Serve 时仅清除仍指向该节点且没有未保存编辑的远程配置。更改后端端口后请停用再启用。可运行 [test-tailscale.sh](../../MicaGoServer/micago-mac-companion/scripts/test-tailscale.sh) 验证模拟 CLI。
+完全磁盘访问用于只读访问 `chat.db` 与附件，Automation（Apple Events entitlement 在 Xcode 与 DMG 打包阶段同时注入 App 与后端）用于驱动 Messages 发送，高级编辑/撤回/删除依赖可选 IMCore helper 能力探测。
 
-更新前只停自有后端，记录恢复标记。Sparkle 安装中止或重启后按标记恢复，不覆盖用户自选二进制，也不替换外部服务。
+通讯录权限可选（被系统拒绝后直接引导跳转系统设置，不反复触发无效授权请求）。授权后 Companion 在启动及系统通讯录变更时提取姓名、电话/邮箱、稳定 ID 哈希与 256px 内缩略头像，经本机控制接口写入 `relay.db`；「消息同步」页的“向已配对设备同步联系人与头像”开关控制是否按同步规则单向只读下发至各客户端。
 
-最低支持 macOS 13，登录启动直接使用 `SMAppService.mainApp`（保留授权状态与注册失败提示）。配对二维码由可见 LAN 地址与可选公网地址直接生成 v4 邀请，隐藏地址保存与迁移沿用原有流程。
+## 表单状态同步
 
-## 配置与权限
-
-本机配置在 `~/.micago/config.yaml`，通过本机控制 API 操作。配对凭据与管理员凭据不同，见[连接](../features/connection.md)。
-
-配置文件、管理员凭据与旧格式迁移统一由 Go 后端管理。Companion 直接启动选定后端，不生成或改写 YAML；后端在访问 Messages 数据库前完成配置加载。首次启动或迁移后，Companion 重读本机地址和凭据再连接控制 API。启动地址偏好由 Companion 保存并通过 `--addr` 传入自有进程；修改未重启的偏好不影响当前控制地址。
-
-Mac 控制请求统一使用 `APIClient` 的 HTTP 校验和 JSON 解码。HTTP 错误保留状态码及服务端说明，超时、断连、取消和无效响应分别保留原始错误，不能统称为令牌被拒绝。鉴权收到 401 时，仅在本机配置地址或凭据已变化的情况下重读并重试一次。公网探测失败展示实际响应，不根据 403 或 503 推断凭据错误或后端不存在。
-
-同步调试先核对安装包内后端和源码版本。需要开发版时使用 [build-backend.sh](../../MicaGoServer/micago-server/scripts/build-backend.sh)，不要仅修改源码就判断正在运行的服务已有修复。
-
-完全磁盘访问用于读取 Messages，Automation 用于控制 Messages 发送。联系人权限可选；已拒绝后应引导到系统设置，不能反复提供无效授权按钮。
-
-Mac 联系人用于本机名字匹配，并在应用后台启动与通讯录变更时通过本机控制 API 持久化到 `relay.db`（包含姓名、电话/邮箱、稳定 ID 哈希及缩放至 256px 以内的缩略头像）。Sync Control 面板提供“向已配对设备同步联系人与头像”开关，遵循同步规则过滤且仅支持单向只读同步；推送是否携带名字由预览设置决定。
-
-消息编辑、撤回、删除依赖可选 IMCore helper 与当前 macOS 能力。探测失败不等于聊天同步不可用。
-
-## 状态与表单
-
-选择 JSON 文件只表示待保存，不以路径非空显示“已配置”。启用 FCM 时，文件可读性、内容和服务账号校验由后端负责；界面采用后端报告的配置状态；保存成功后清空已提交的文件选择，不清除后端保存的文件引用。请求期间的新选择保留。关闭 FCM 不删除文件引用，清除配置才移除引用；保存失败不能提示清除成功。
-
-远端更新的通知设置只覆盖本地未编辑字段。保留用户未保存的修改，尤其不能用旧表单覆盖手机端调整的隐私设置。
-
-隐藏偏好同步分别显示网络离线、HTTP 状态和无效响应；取消请求不覆盖已有提示。版本探测失败只表示版本未知，不能据此断定后端过旧。
-
-同步监控选择最新完成的结果。`pendingTriggerCount` 是沿用的 API 字段名，实际是累计触发次数，不是待执行任务数。服务不可达或鉴权失败时清理旧连接和旧状态展示。
+- 「消息推送」页选择 JSON 文件仅处于待保存态，以服务端校验结果为准展示“已配置”；保存成功后清空临时文件选择器，关闭 FCM 保留后端路径引用，点击清除配置才移除引用。远端拉取的推送配置只覆盖本地未编辑字段，防止冲掉未保存修改或客户端刚调整的预览隐私。
+- 隐藏偏好请求区分离线、HTTP 错误与无效响应，主动取消的请求不覆盖既有提示。
+- 同步监控展示最近一次完成快照；接口字段 `pendingTriggerCount` 为历史保留命名，实际含义是累计触发次数。
 
 ## 代码与检查
 
-[AppModel.swift](../../MicaGoServer/micago-mac-companion/MicaGoCompanion/AppModel.swift) 管理控制状态；[BackendController.swift](../../MicaGoServer/micago-mac-companion/MicaGoCompanion/Services/BackendController.swift) 管理后端；[TunnelController.swift](../../MicaGoServer/micago-mac-companion/MicaGoCompanion/Services/TunnelController.swift) 管理隧道。
-
-构建和脚本见[开发](../DEVELOPMENT.md)。窗口、Dock 图标、隐藏启动、更新恢复与系统权限需要实际在 macOS 检查。
-
-Companion 声明 Messages 自动化用途，并在 Xcode 与 DMG 签名流程中为 App 和后端添加 Apple Events entitlement；实际授权与签名发送需实机确认。
+核心入口位于 [AppModel.swift](../../MicaGoServer/micago-mac-companion/MicaGoCompanion/AppModel.swift)、[BackendController.swift](../../MicaGoServer/micago-mac-companion/MicaGoCompanion/Services/BackendController.swift) 与 [TunnelController.swift](../../MicaGoServer/micago-mac-companion/MicaGoCompanion/Services/TunnelController.swift)；编译、回归脚本与 DMG 公证打包流程见[开发、测试与发布](../DEVELOPMENT.md)。

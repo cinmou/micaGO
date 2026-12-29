@@ -1,13 +1,6 @@
-/// Pure, testable rendering/compatibility logic for messages.
-///
-/// Centralises what the thread widgets used to do ad-hoc: classify a message
-/// into a renderable kind, compute its delivery state once, resolve a sender
-/// label that is never blank, and sanitise iMessage control-payload artifacts
-/// (e.g. the "+!" leak) so they don't render as normal chat text.
-///
-/// Reaction/service detection relies on fields the MicaGo server does **not**
-/// expose yet (`associatedMessageType`, `itemType`, …); those branches are
-/// forward-compatible and inert today. See docs/client-refactor-notes.md.
+/// Pure, testable rendering logic for messages: classify a message into a
+/// renderable kind, compute its delivery state once, resolve a non-blank sender
+/// label, and strip iMessage control-payload artefacts (such as U+FFFC or "+!").
 library;
 
 import 'dart:convert';
