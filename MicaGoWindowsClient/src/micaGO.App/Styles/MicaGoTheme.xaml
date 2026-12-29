@@ -258,6 +258,11 @@
     <Style x:Key="MicaGoChatListStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="ContentTransitions">
+            <Setter.Value>
+                <TransitionCollection />
+            </Setter.Value>
+        </Setter>
         <Setter Property="Padding" Value="0" />
         <Setter Property="Margin" Value="8,1" />
         <Setter Property="CornerRadius" Value="8" />

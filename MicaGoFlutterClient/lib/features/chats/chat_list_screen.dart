@@ -1071,7 +1071,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                 );
                               }
                               return Dismissible(
-                                key: ValueKey('chat-${m.primary.guid}'),
+                                key: ValueKey('chat-${m.key}'),
                                 direction: _selectMode
                                     ? DismissDirection.none
                                     : DismissDirection.horizontal,

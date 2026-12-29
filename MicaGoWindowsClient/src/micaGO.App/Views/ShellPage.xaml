@@ -161,6 +161,10 @@
                     <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
                     <CornerRadius x:Key="ListViewItemCornerRadius">8</CornerRadius>
                 </ListView.Resources>
+                <!-- Reorders are animated smoothly in code; suppress default AddDelete/Reorder fade flashes. -->
+                <ListView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="models:ChatSummary">
                         <Grid MinHeight="64" Padding="10,8" ColumnSpacing="10">

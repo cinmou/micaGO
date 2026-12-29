@@ -1101,16 +1101,15 @@ public sealed partial class ShellPage : Page
         var easing=compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f,0.9f),new Vector2(0.2f,1f));
         var duration=TimeSpan.FromMilliseconds(167);
 
-        var reveal=compositor.CreateScalarKeyFrameAnimation();
-        reveal.InsertKeyFrame(0,offset);
-        reveal.InsertKeyFrame(1,0,easing);
-        reveal.Duration=duration;
-        targetVisual.Clip??=compositor.CreateInsetClip();
-        targetVisual.Clip.StartAnimation("BottomInset",reveal);
-        if(direction>0)
+        var delta=Math.Clamp(move.OldIndex-move.NewIndex,-6,6)*offset;
+        if(delta!=0)
         {
             ElementCompositionPreview.SetIsTranslationEnabled(target,true);
-            targetVisual.StartAnimation("Translation.Y",reveal);
+            var slide=compositor.CreateScalarKeyFrameAnimation();
+            slide.InsertKeyFrame(0,delta);
+            slide.InsertKeyFrame(1,0,easing);
+            slide.Duration=duration;
+            targetVisual.StartAnimation("Translation.Y",slide);
         }
 
         for(var index=start;index<end;index++)
@@ -1513,7 +1512,8 @@ public sealed partial class ShellPage : Page
         if(_viewModel is null)return;await _viewModel.RefreshContactsAsync();
         if(_viewModel.SelectedChat is{} chat)
         {
-            ChatList.SelectedItem=_viewModel.Chats.FirstOrDefault(row=>row.ListKey==chat.ListKey);
+            var canonical=_viewModel.Chats.FirstOrDefault(row=>row.ListKey==chat.ListKey);
+            if(!ReferenceEquals(ChatList.SelectedItem,canonical))ChatList.SelectedItem=canonical;
             ThreadAvatar.DisplayName=chat.Title;ThreadAvatar.ProfilePicture=Ui.Image(chat.AvatarPath);ThreadTitle.Text=chat.Title;
             UpdateComposerActions();
         }

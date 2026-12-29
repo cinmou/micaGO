@@ -998,11 +998,42 @@ public sealed class ShellViewModel : IAsyncDisposable
                     ? chat with { UnreadCount = carried }
                     : chat)
             .ToArray();
-        var existing=_allChats.ToDictionary(chat=>chat.ListKey,StringComparer.OrdinalIgnoreCase);
-        var canonical=new List<ChatSummary>(incoming.Length);
-        foreach(var row in incoming)
+        var existingByKey=new Dictionary<string,ChatSummary>(StringComparer.OrdinalIgnoreCase);
+        foreach(var chat in _allChats)existingByKey.TryAdd(chat.ListKey,chat);
+        var claimed=new HashSet<ChatSummary>(ReferenceEqualityComparer.Instance);
+        var matched=new ChatSummary?[incoming.Length];
+        for(var i=0;i<incoming.Length;i++)
         {
-            if(existing.TryGetValue(row.ListKey,out var current)){current.UpdateFrom(row);canonical.Add(current);}
+            if(existingByKey.TryGetValue(incoming[i].ListKey,out var current)&&claimed.Add(current))
+                matched[i]=current;
+        }
+        // Reuse an unclaimed existing row sharing a route when ContactId/ListKey
+        // resolves after contact sync so ListView updates the row in-place
+        // instead of removing and recreating its container.
+        var existingByRoute=new Dictionary<string,ChatSummary>(StringComparer.OrdinalIgnoreCase);
+        foreach(var chat in _allChats)
+        {
+            if(claimed.Contains(chat))continue;
+            foreach(var route in chat.RouteIds is {Count:>0}?chat.RouteIds:[chat.Id])
+                existingByRoute.TryAdd(route,chat);
+        }
+        var canonical=new List<ChatSummary>(incoming.Length);
+        for(var i=0;i<incoming.Length;i++)
+        {
+            var row=incoming[i];
+            var current=matched[i];
+            if(current is null)
+            {
+                foreach(var route in row.RouteIds is {Count:>0}?row.RouteIds:[row.Id])
+                {
+                    if(existingByRoute.TryGetValue(route,out var byRoute)&&claimed.Add(byRoute))
+                    {
+                        current=byRoute;
+                        break;
+                    }
+                }
+            }
+            if(current is not null){current.UpdateFrom(row);canonical.Add(current);}
             else canonical.Add(row);
         }
         _allChats=canonical;
