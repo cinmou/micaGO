@@ -91,23 +91,43 @@ class ChatListController extends ChangeNotifier {
   /// When true, also request debug-only/noise-only chats from the server.
   bool includeDebug = false;
   int _loadGeneration = 0;
+  bool _cacheReloadInFlight = false;
+  bool _cacheReloadQueued = false;
 
-  void startRealtime() {
+  void startRealtime({bool triggerCatchUp = true}) {
     _started = true;
     _wsSub ??= app.ws.events.listen(_onWsEvent);
-    // Delta catch-up is already applied to the cache by AppController. The chat
-    // list only needs a lightweight cache refresh here; doing another upsert per
-    // message doubles DB work and hurts scrolling/resume performance.
-    _deltaSub ??= app.deltaMessages.listen(
-      (_) => unawaited(_reloadFromCache()),
-    );
+    // Delta catch-up is already applied to the cache by AppController. Coalesce
+    // cache refreshes so a burst of delta messages does one SQLite read instead
+    // of N overlapping scans and UI rebuilds.
+    _deltaSub ??= app.deltaMessages.listen((_) => _scheduleCacheReload());
     // The test contact toggling on/off adds/removes a chat off-band.
     _reloadSub ??= app.chatListReloads.listen((_) => _scheduleServerReload());
     // The open thread advanced a read watermark (C47) — re-derive the dot from
     // the cache so it clears immediately, even on the tablet two-pane layout
     // where the list stays visible beside the thread.
-    _seenSub ??= app.chatSeen.listen((_) => unawaited(_reloadFromCache()));
-    unawaited(app.catchUp(reason: 'chat-list'));
+    _seenSub ??= app.chatSeen.listen((_) => _scheduleCacheReload());
+    if (triggerCatchUp) {
+      unawaited(app.catchUp(reason: 'chat-list'));
+    }
+  }
+
+  void _scheduleCacheReload() {
+    if (_disposed) return;
+    if (_cacheReloadInFlight) {
+      _cacheReloadQueued = true;
+      return;
+    }
+    _cacheReloadInFlight = true;
+    unawaited(
+      _reloadFromCache().whenComplete(() {
+        _cacheReloadInFlight = false;
+        if (_cacheReloadQueued && !_disposed) {
+          _cacheReloadQueued = false;
+          _scheduleCacheReload();
+        }
+      }),
+    );
   }
 
   /// Updates the debug-chats preference and reloads if it changed.
@@ -134,8 +154,15 @@ class ChatListController extends ChangeNotifier {
       return;
     }
 
+    final generation = ++_loadGeneration;
+    final remoteFuture = api.getAllChats(debug: includeDebug);
+
     if (showSpinner) {
       final cached = await app.cache.listChats(includeDebug: includeDebug);
+      if (_disposed || generation != _loadGeneration) {
+        unawaited(remoteFuture.then((_) {}, onError: (_) {}));
+        return;
+      }
       if (cached.isNotEmpty) {
         chats = cached;
         state = ChatListState.loaded;
@@ -146,9 +173,8 @@ class ChatListController extends ChangeNotifier {
       notifyListeners();
     }
 
-    final generation = ++_loadGeneration;
     try {
-      final result = await api.getAllChats(debug: includeDebug);
+      final result = await remoteFuture;
       if (_disposed || generation != _loadGeneration) return;
       await app.cache.upsertChats(result);
       if (_disposed || generation != _loadGeneration) return;

@@ -788,6 +788,7 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
   }
 
   Future<void> applyUnreadMarks(Map<String, bool> marks) async {
+    if (marks.isEmpty) return;
     final db = await _ready();
     final batch = db.batch();
     for (final entry in marks.entries) {
@@ -802,6 +803,7 @@ ORDER BY COALESCE(m.date_created, 0) DESC, hm.guid ASC
   }
 
   Future<void> applyReadPositions(Map<String, int> positions) async {
+    if (positions.isEmpty) return;
     final db = await _ready();
     final batch = db.batch();
     for (final entry in positions.entries) {

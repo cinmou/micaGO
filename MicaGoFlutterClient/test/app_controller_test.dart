@@ -1147,6 +1147,15 @@ class _ChatFixtureCache extends LocalCacheStore {
             .where((row) => includeHidden || !hidden.contains(row.guid))
             .toList()
       : [];
+
+  @override
+  Future<bool> hasOtherUnreadChats(Set<String> excludeGuids) async => false;
+
+  @override
+  Future<List<MessageModel>> listMessages(
+    String chatGuid, {
+    int? limit = 200,
+  }) async => const [];
 }
 
 class _CachedApp extends AppController {

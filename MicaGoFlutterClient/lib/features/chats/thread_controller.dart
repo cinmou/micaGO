@@ -195,8 +195,13 @@ class ThreadController extends ChangeNotifier {
     // C21: also patch from the delta catch-up (the correctness path), not only
     // WebSocket events. GUID dedup in the collection prevents duplicate bubbles.
     _deltaSub = app.deltaMessages.listen(_onDeltaMessage);
-    unawaited(app.catchUp(reason: 'thread:$chatGuid'));
-    load();
+    unawaited(
+      load().whenComplete(() {
+        if (!_disposed) {
+          unawaited(app.catchUp(reason: 'thread:$chatGuid'));
+        }
+      }),
+    );
   }
 
   /// notifyListeners() that is safe after dispose (C78).
@@ -219,10 +224,13 @@ class ThreadController extends ChangeNotifier {
   /// sends) so a dormant route from months/years ago never stitches directly
   /// above the active route's latest page with a missing middle gap.
   Future<List<MessageModel>> _cachedThreadMessages() async {
-    final combined = <MessageModel>[];
-    for (final guid in threadGuids) {
-      combined.addAll(await app.cache.listMessages(guid, limit: _pageSize));
-    }
+    final perRoute = await Future.wait([
+      for (final guid in threadGuids)
+        app.cache.listMessages(guid, limit: _pageSize),
+    ]);
+    final combined = <MessageModel>[
+      for (final rows in perRoute) ...rows,
+    ];
     if (threadGuids.length <= 1 || combined.length <= _pageSize) {
       return combined;
     }
@@ -270,12 +278,19 @@ class ThreadController extends ChangeNotifier {
       _notify();
       return;
     }
+    final generation = app.foregroundGeneration;
+    // Start remote fetch immediately so SQLite cache hydration overlaps with
+    // network latency instead of serializing them on weak networks.
+    final historyFuture = api.getMessageHistory(threadGuids, limit: _pageSize);
     if (showSpinner && _col.isEmpty) {
-      final baseline = _col.snapshot();
+      final initialBaseline = _col.snapshot();
       final cached = await _cachedThreadMessages();
-      if (_disposed) return;
+      if (_disposed) {
+        unawaited(historyFuture.then((_) {}, onError: (_) {}));
+        return;
+      }
       if (cached.isNotEmpty) {
-        _col.mergeServerPage(cached, baseline: baseline);
+        _col.mergeServerPage(cached, baseline: initialBaseline);
         state = ThreadState.loaded;
       } else {
         state = ThreadState.loading;
@@ -284,11 +299,8 @@ class ThreadController extends ChangeNotifier {
       _notify();
     }
     final baseline = _col.snapshot();
-    final generation = app.foregroundGeneration;
     try {
-      final page = await api.getMessageHistory(threadGuids, limit: _pageSize);
-      if (_disposed) return;
-      await _cacheHistory(page.messages);
+      final page = await historyFuture;
       if (_disposed) return;
       final detectedGap = _hasOfflineMiddleGap(baseline.values, page.messages);
       if (detectedGap && page.hasMore) {
@@ -319,6 +331,9 @@ class ThreadController extends ChangeNotifier {
       _transientRetryAttempt = 0;
       _transientRetryTimer?.cancel();
       _transientRetryTimer = null;
+      // Persist to SQLite in the background so fresh server messages render
+      // immediately without waiting for flash storage fsync.
+      unawaited(_cacheHistory(page.messages).catchError((_) {}));
     } on ApiException catch (e) {
       if (_disposed) return;
       final transient = app.isTransientGatewayError(e);
@@ -374,11 +389,13 @@ class ThreadController extends ChangeNotifier {
   }
 
   Future<void> _cacheHistory(List<MessageModel> messages) async {
+    if (messages.isEmpty) return;
     for (final route in threadGuids) {
-      await app.cache.mergeServerPage(
-        route,
-        messages.where((message) => message.chatGuid == route).toList(),
-      );
+      final routeMessages = messages
+          .where((message) => message.chatGuid == route)
+          .toList(growable: false);
+      if (routeMessages.isEmpty) continue;
+      await app.cache.mergeServerPage(route, routeMessages);
     }
   }
 
@@ -424,12 +441,11 @@ class ThreadController extends ChangeNotifier {
         before: _historyCursor,
       );
       if (_disposed) return;
-      await _cacheHistory(page.messages);
-      if (_disposed) return;
       _col.mergeServerPage(page.messages, baseline: baseline);
       _historyCursor = page.nextCursor;
       hasMore = page.hasMore;
       error = null;
+      unawaited(_cacheHistory(page.messages).catchError((_) {}));
     } on ApiException catch (e) {
       if (!_disposed) {
         // Keep `hasMore` true on transient server errors so scrolling up can
@@ -501,8 +517,6 @@ class ThreadController extends ChangeNotifier {
         );
         if (_disposed) return false;
         if (page.messages.isNotEmpty) {
-          await _cacheHistory(page.messages);
-          if (_disposed) return false;
           final existingKeys = {
             for (final m in baseline.values) m.serverKey,
           };
@@ -524,6 +538,7 @@ class ThreadController extends ChangeNotifier {
           _historyLoaded = true;
           state = ThreadState.loaded;
           _notify();
+          unawaited(_cacheHistory(page.messages).catchError((_) {}));
           return _col.ordered.any(
             (m) => m.guid == cleanGuid || m.serverKey == trimmed,
           );

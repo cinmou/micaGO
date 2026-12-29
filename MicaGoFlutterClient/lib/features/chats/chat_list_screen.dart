@@ -350,9 +350,16 @@ class _ChatListScreenState extends State<ChatListScreen> {
     _controller.includeDebug =
         app.developerModeEnabled &&
         context.read<MessageDisplayController>().prefs.showDebugChats;
-    _controller.startRealtime();
+    _controller.startRealtime(triggerCatchUp: false);
     widget.searchRequests?.addListener(_openSearch);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _controller.load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        _controller.load().whenComplete(() {
+          if (mounted) unawaited(app.catchUp(reason: 'chat-list'));
+        }),
+      );
+    });
     // C45: a once-a-minute heartbeat — keeps the relative timestamps ("now" →
     // "1m" → "2h") current as time passes, and silently re-pulls the chat list
     // so the unread dot stays correct even if a realtime/WS event was missed

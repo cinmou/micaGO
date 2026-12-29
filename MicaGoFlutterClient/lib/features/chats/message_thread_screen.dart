@@ -194,7 +194,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     // C64: warm the action-capabilities cache so the first long-press menu is
     // complete and instant.
     final api = app.api;
-    if (api != null) prefetchMessageActionCapabilities(api, force: true);
+    if (api != null) prefetchMessageActionCapabilities(api);
     _controller = _createController(app, _active)
       ..addListener(_onControllerChanged)
       ..start();
@@ -327,17 +327,33 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
     );
   }
 
+  bool _otherUnreadRefreshInFlight = false;
+  bool _otherUnreadRefreshQueued = false;
+
   Future<void> _refreshOtherUnreadChats() async {
     if (!mounted) return;
-    final app = context.read<AppController>();
-    final bool hasOtherUnread;
-    try {
-      hasOtherUnread = await app.cache.hasOtherUnreadChats(_routeGuids);
-    } catch (_) {
+    if (_otherUnreadRefreshInFlight) {
+      _otherUnreadRefreshQueued = true;
       return;
     }
-    if (!mounted || hasOtherUnread == _hasOtherUnreadChats) return;
-    setState(() => _hasOtherUnreadChats = hasOtherUnread);
+    _otherUnreadRefreshInFlight = true;
+    try {
+      final app = context.read<AppController>();
+      final bool hasOtherUnread;
+      try {
+        hasOtherUnread = await app.cache.hasOtherUnreadChats(_routeGuids);
+      } catch (_) {
+        return;
+      }
+      if (!mounted || hasOtherUnread == _hasOtherUnreadChats) return;
+      setState(() => _hasOtherUnreadChats = hasOtherUnread);
+    } finally {
+      _otherUnreadRefreshInFlight = false;
+      if (_otherUnreadRefreshQueued && mounted) {
+        _otherUnreadRefreshQueued = false;
+        unawaited(_refreshOtherUnreadChats());
+      }
+    }
   }
 
   @override
