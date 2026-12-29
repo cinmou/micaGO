@@ -6,19 +6,21 @@ import UniformTypeIdentifiers
 /// phone picks its own distributor (ntfy, FCM via Google Play, ...). The
 /// self-hosted Firebase project remains as a legacy, optional path.
 struct NotificationsPage: View {
+    @ObservedObject var store: NotificationsSettingsStore
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         Group {
-            ProviderStatusCard()
-            UnifiedPushCard()
-            FirebaseSetupCard()
+            ProviderStatusCard(store: store)
+            UnifiedPushCard(store: store)
+            FirebaseSetupCard(store: store)
         }
         .task { await model.refresh() }
     }
 }
 
 private struct ProviderStatusCard: View {
+    @ObservedObject var store: NotificationsSettingsStore
     @EnvironmentObject var model: AppModel
 
     private var pushDevices: [DeviceInfo] {
@@ -28,21 +30,21 @@ private struct ProviderStatusCard: View {
     }
 
     var body: some View {
-        SectionCard(title: "") {
+        SectionCard {
             HStack(spacing: 8) {
                 Text(L10n.tr("notif.status.title"))
                     .font(.title3).fontWeight(.semibold)
                 Spacer()
-                if model.testPushBusy {
+                if store.testPushBusy {
                     ProgressView().controlSize(.small)
                 }
                 Button {
-                    Task { await model.testAllPushDevices() }
+                    Task { await store.testAllPushDevices(model: model) }
                 } label: {
                     Label(L10n.tr("notif.status.sendTest"), systemImage: "paperplane")
                 }
                 .controlSize(.small)
-                .disabled(model.testPushBusy || !model.reachable || pushDevices.isEmpty)
+                .disabled(store.testPushBusy || !model.reachable || pushDevices.isEmpty)
             }
 
             if let n = model.status?.notifications {
@@ -72,7 +74,7 @@ private struct ProviderStatusCard: View {
                     label: L10n.tr("notif.status.firebase"),
                     value: firebaseStateLabel(n)
                 )
-                if model.firestoreSyncActive {
+                if store.firestoreSyncActive {
                     LabeledRow(
                         label: L10n.tr("notif.firebase.firestoreSync"),
                         value: L10n.tr("notif.status.enabled")
@@ -86,15 +88,15 @@ private struct ProviderStatusCard: View {
                             Image(systemName: "iphone.gen3.radiowaves.left.and.right").foregroundStyle(.secondary)
                             Text(device.name).font(.callout)
                             Spacer()
-                            Text(routeLabel(device)).font(.caption).foregroundStyle(.secondary)
+                            Text(device.compactPushLabel).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
 
-                if let result = model.testPushResult {
+                if let banner = store.testPushBanner {
                     Divider()
-                    Text(result).font(.caption)
-                        .foregroundStyle(result.contains("sent") ? .green : .orange)
+                    Text(banner.message).font(.caption)
+                        .foregroundStyle(banner.isSuccess ? .green : .orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
@@ -114,33 +116,17 @@ private struct ProviderStatusCard: View {
         }
         return L10n.tr("notif.status.notConfigured")
     }
-
-    private func routeLabel(_ device: DeviceInfo) -> String {
-        switch device.pushProvider {
-        case "unifiedpush":
-            if let host = device.pushEndpointHost, !host.isEmpty {
-                if host == "fcm.googleapis.com" {
-                    return "Google Play Web Push"
-                }
-                return L10n.localized("via \(host)")
-            }
-            return "UnifiedPush"
-        case "fcm": return L10n.tr("devices.push.selfHostedFcm")
-        default: return device.pushProvider
-        }
-    }
 }
 
-/// DAVx5-style: the Mac only signs and encrypts; which push service carries
-/// the ciphertext is chosen on each phone.
 private struct UnifiedPushCard: View {
+    @ObservedObject var store: NotificationsSettingsStore
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         SectionCard(title: L10n.tr("notif.unifiedPush.title")) {
-            Toggle("Notifications enabled", isOn: $model.notifEnabled)
+            Toggle("Notifications enabled", isOn: $store.enabled)
 
-            Picker("Notification preview", selection: $model.notifPreview) {
+            Picker("Notification preview", selection: $store.preview) {
                 Text("Sender & message").tag("sender_and_text")
                 Text("Sender only").tag("sender")
                 Text(L10n.tr("notif.preview.none")).tag("none")
@@ -156,10 +142,7 @@ private struct UnifiedPushCard: View {
                         .lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(key, forType: .string)
-                    }
+                    Button("Copy") { copyToPasteboard(key) }
                 }
             } else {
                 Text("UnifiedPush is unavailable: the running backend has no VAPID key. Update the backend.")
@@ -167,13 +150,13 @@ private struct UnifiedPushCard: View {
             }
 
             HStack(spacing: 12) {
-                Button("Save") { Task { await model.saveNotificationsConfig() } }
-                    .disabled(model.notifBusy)
-                if model.notifBusy { ProgressView().controlSize(.small) }
+                Button("Save") { Task { await store.save(model: model) } }
+                    .disabled(store.busy)
+                if store.busy { ProgressView().controlSize(.small) }
             }
-            if let result = model.notifResult {
-                Text(result).font(.caption)
-                    .foregroundStyle(result.hasPrefix("Saved") || result.contains("sent") ? .green : .orange)
+            if let banner = store.resultBanner {
+                Text(banner.message).font(.caption)
+                    .foregroundStyle(banner.isSuccess ? .green : .orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -181,13 +164,14 @@ private struct UnifiedPushCard: View {
 }
 
 private struct FirebaseSetupCard: View {
+    @ObservedObject var store: NotificationsSettingsStore
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         SectionCard(title: L10n.tr("notif.firebase.title")) {
-            Toggle("Enable FCM delivery", isOn: $model.fcmEnabled)
-                .onChange(of: model.fcmEnabled) { enabled in
-                    if enabled { model.notifEnabled = true }
+            Toggle("Enable FCM delivery", isOn: $store.fcmEnabled)
+                .onChange(of: store.fcmEnabled) { enabled in
+                    if enabled { store.enabled = true }
                 }
 
             firebaseFileRow(
@@ -195,7 +179,7 @@ private struct FirebaseSetupCard: View {
                 ready: googleServicesReady,
                 title: googleServicesLabel,
                 button: "Choose google-services.json…",
-                action: { chooseJSONFile(into: $model.googleServicesPath) }
+                action: { chooseJSONFile(into: $store.googleServicesPath) }
             )
 
             firebaseFileRow(
@@ -203,20 +187,20 @@ private struct FirebaseSetupCard: View {
                 ready: serviceAccountReady,
                 title: serviceAccountLabel,
                 button: "Choose service-account JSON…",
-                action: { chooseJSONFile(into: $model.serviceAccountPath) }
+                action: { chooseJSONFile(into: $store.serviceAccountPath) }
             )
 
-            TextField(L10n.tr("notif.firebase.projectId"), text: $model.fcmProjectID)
+            TextField(L10n.tr("notif.firebase.projectId"), text: $store.fcmProjectID)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(.callout, design: .monospaced))
 
-            Toggle(L10n.tr("notif.firebase.firestoreSync"), isOn: $model.firestoreURLSync)
+            Toggle(L10n.tr("notif.firebase.firestoreSync"), isOn: $store.firestoreURLSync)
 
             HStack(spacing: 12) {
-                Button("Save") { Task { await model.saveNotificationsConfig() } }
-                    .disabled(model.notifBusy)
-                Button("Clear Firebase config", role: .destructive) { Task { await model.clearNotificationsConfig() } }
-                    .disabled(model.notifBusy)
+                Button("Save") { Task { await store.save(model: model) } }
+                    .disabled(store.busy)
+                Button("Clear Firebase config", role: .destructive) { Task { await store.clearFirebase(model: model) } }
+                    .disabled(store.busy)
                 Spacer()
                 Link("Firebase Console", destination: URL(string: "https://console.firebase.google.com")!)
                     .font(.caption)
@@ -225,25 +209,25 @@ private struct FirebaseSetupCard: View {
     }
 
     private var serviceAccountReady: Bool {
-        model.serviceAccountPath.isEmpty && (model.status?.notifications.fcmServiceAccountConfigured ?? false)
+        store.serviceAccountPath.isEmpty && (model.status?.notifications.fcmServiceAccountConfigured ?? false)
     }
 
     private var googleServicesReady: Bool {
-        model.googleServicesPath.isEmpty && (model.status?.notifications.fcmClientConfigured ?? false)
+        store.googleServicesPath.isEmpty && (model.status?.notifications.fcmClientConfigured ?? false)
     }
 
     private var serviceAccountLabel: String {
-        if model.serviceAccountPath.isEmpty {
-            return serviceAccountReady ? L10n.localized( "Service account already configured") : L10n.localized( "No service-account file selected")
+        if store.serviceAccountPath.isEmpty {
+            return serviceAccountReady ? L10n.localized("Service account already configured") : L10n.localized("No service-account file selected")
         }
-        return L10n.localized( "Selected: \((model.serviceAccountPath as NSString).lastPathComponent)")
+        return L10n.localized("Selected: \((store.serviceAccountPath as NSString).lastPathComponent)")
     }
 
     private var googleServicesLabel: String {
-        if model.googleServicesPath.isEmpty {
-            return googleServicesReady ? L10n.localized( "google-services.json already configured") : L10n.localized( "No google-services.json selected")
+        if store.googleServicesPath.isEmpty {
+            return googleServicesReady ? L10n.localized("google-services.json already configured") : L10n.localized("No google-services.json selected")
         }
-        return L10n.localized( "Selected: \((model.googleServicesPath as NSString).lastPathComponent)")
+        return L10n.localized("Selected: \((store.googleServicesPath as NSString).lastPathComponent)")
     }
 
     private func firebaseFileRow(icon: String, ready: Bool, title: String, button: String, action: @escaping () -> Void) -> some View {

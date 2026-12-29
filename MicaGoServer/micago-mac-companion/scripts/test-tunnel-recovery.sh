@@ -175,6 +175,7 @@ struct Tests {
 }
 SWIFT
 xcrun swiftc -parse-as-library -o "$TASK_TMP/recovery-test" \
+    MicaGoCompanion/Models/AppDefaultsKey.swift \
     MicaGoCompanion/Services/TunnelAutopilot.swift \
     MicaGoCompanion/Services/TunnelController.swift "$TASK_TMP/main.swift"
 "$TASK_TMP/recovery-test"

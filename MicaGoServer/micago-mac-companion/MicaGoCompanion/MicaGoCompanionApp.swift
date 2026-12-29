@@ -7,14 +7,7 @@ struct MicaGoCompanionApp: App {
     @AppStorage(L10n.languageKey) private var appLanguage = "system"
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
-    // Shared singletons so bootstrap/shutdown work even with no window open
-    // (silent launch / menu-bar-only mode) and the AppDelegate can reach them.
-    @StateObject private var model = AppModel.shared
-    @StateObject private var runtime = RuntimeMonitor.shared
-    @StateObject private var backend = BackendController.shared
-    @StateObject private var contacts = ContactsStore.shared
-    @StateObject private var tunnel = TunnelController.shared
-    @StateObject private var updates = SparkleUpdater.shared
+    @ObservedObject private var updates = SparkleUpdater.shared
 
     var body: some Scene { dashboardScene }
 
@@ -28,25 +21,11 @@ struct MicaGoCompanionApp: App {
         return WindowGroup(id: "dashboard", for: String.self) { _ in
             ContentView()
                 .environment(\.locale, Locale(identifier: L10n.languageIdentifier(for: appLanguage)))
-                .environmentObject(model)
-                .environmentObject(runtime)
-                .environmentObject(backend)
-                .environmentObject(contacts)
-                .environmentObject(tunnel)
-                .task {
-                    await contacts.loadIfAuthorized()
-                    if contacts.loaded {
-                        await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash)
-                    }
-                }
-                .onReceive(contacts.$contactRevision) { _ in
-                    guard contacts.loaded else { return }
-                    Task { await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash) }
-                }
-                .onReceive(model.$authValid) { valid in
-                    guard valid, contacts.loaded else { return }
-                    Task { await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash) }
-                }
+                .environmentObject(AppModel.shared)
+                .environmentObject(RuntimeMonitor.shared)
+                .environmentObject(BackendController.shared)
+                .environmentObject(ContactsStore.shared)
+                .environmentObject(TunnelController.shared)
         } defaultValue: {
             "dashboard"
         }
@@ -161,9 +140,6 @@ final class MenuBarStatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
-    /// Menu-bar icons should render at ~18×18 pt so they match system items.
-    /// The SVG assets are 64×64; without an explicit size the button may blow
-    /// them up to the raw pixel dimensions.
     private let menuBarIconSize = NSSize(width: 18, height: 18)
 
     private func updateStatusItem() {
@@ -247,8 +223,7 @@ final class MenuBarStatusItemController: NSObject, NSMenuDelegate {
     }
 }
 
-/// AppDelegate owns app-lifetime bootstrap (so polling/auto-start run even when
-/// launched silently with no window) and clean shutdown of the child backend.
+/// AppDelegate owns app-lifetime bootstrap and clean shutdown of the child backend.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
@@ -263,10 +238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backend: BackendController.shared
         )
 
-        let hidden = UserDefaults.standard.bool(forKey: "launchHidden")
+        let hidden = UserDefaults.standard.bool(forKey: AppDefaultsKey.launchHidden)
         if hidden {
-            // Keep the SwiftUI scene alive so its window-opening bridge can
-            // register even when startup never displays a window.
             DispatchQueue.main.async {
                 for window in NSApp.windows where window.styleMask.contains(.titled) {
                     window.orderOut(nil)
@@ -275,7 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Apply the Dock-icon policy now (and again whenever a window opens/closes).
         applyActivationPolicy()
 
         // Re-evaluate the policy whenever a window closes so the app can drop
@@ -293,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Bootstrap regardless of whether a window is shown.
         Task { @MainActor in
-            installTunnelFollower()
+            installCoordinators()
             RuntimeMonitor.shared.restoreKeepAwakeIfEnabled()
             RuntimeMonitor.shared.ensureMessagesRunningIfEnabled()
             await AppModel.shared.refresh()
@@ -304,23 +276,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RuntimeMonitor.shared.startMonitoring()
             faultNotifications.start()
             await ContactsStore.shared.loadIfAuthorized()
-            if ContactsStore.shared.loaded {
-                await AppModel.shared.syncContactCache(
-                    ContactsStore.shared.serverEntries,
-                    avatars: ContactsStore.shared.avatarUploadsByHash
-                )
-            }
+            await AppModel.shared.syncContactCacheIfNeeded(contacts: ContactsStore.shared)
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         faultNotifications.stop()
-        BackendController.shared.shutdownForQuitIfNeeded()
+        BackendController.shared.shutdownForQuit(onlyIfManaged: true)
         TunnelController.shared.shutdownForQuit()
         RuntimeMonitor.shared.releaseKeepAwake()
     }
 
-    // Keep the app (and menu bar) alive when the Dashboard window closes.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
@@ -330,8 +296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Single coordinator for tunnel health following, backend launch reactions, and contact-cache sync.
     @MainActor
-    private func installTunnelFollower() {
+    private func installCoordinators() {
         guard cancellables.isEmpty else { return }
         AppModel.shared.$reachable
             .removeDuplicates()
@@ -352,27 +319,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
         ContactsStore.shared.$contactRevision
+            .combineLatest(AppModel.shared.$authValid.removeDuplicates())
             .dropFirst()
-            .sink { _ in
+            .sink { _, valid in
+                guard valid else { return }
                 Task { @MainActor in
-                    guard ContactsStore.shared.loaded else { return }
-                    await AppModel.shared.syncContactCache(
-                        ContactsStore.shared.serverEntries,
-                        avatars: ContactsStore.shared.avatarUploadsByHash
-                    )
-                }
-            }
-            .store(in: &cancellables)
-        AppModel.shared.$authValid
-            .removeDuplicates()
-            .filter { $0 }
-            .sink { _ in
-                Task { @MainActor in
-                    guard ContactsStore.shared.loaded else { return }
-                    await AppModel.shared.syncContactCache(
-                        ContactsStore.shared.serverEntries,
-                        avatars: ContactsStore.shared.avatarUploadsByHash
-                    )
+                    await AppModel.shared.syncContactCacheIfNeeded(contacts: ContactsStore.shared)
                 }
             }
             .store(in: &cancellables)

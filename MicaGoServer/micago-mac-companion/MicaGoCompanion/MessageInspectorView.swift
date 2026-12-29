@@ -2,54 +2,27 @@ import SwiftUI
 
 // MARK: - Message Inspector (debug)
 
-/// A debug/power-user tool for finding and inspecting problematic messages.
-/// Backed by GET /api/debug/recent-messages (live chat.db, bearer-auth). It is
-/// not a chat client — read-only, with redaction-safe payloads.
-struct MessageInspectorPage: View {
-    @EnvironmentObject var model: AppModel
-    @StateObject private var vm = MessageInspectorModel()
-    @State private var selected: DebugMessage?
+/// Read-only inspection section backed by GET /api/debug/recent-messages.
+struct MessageInspectorSection: View {
+    @ObservedObject var vm: MessageInspectorModel
+    @Binding var selected: DebugMessage?
 
     var body: some View {
-        Group {
-            LiveSyncMonitorCard()
+        FiltersCard(vm: vm)
 
-            TestContactDebugCard()
-
-            DebugSyncOptionsCard(store: model.syncControl, model: model)
-
-            DatabaseMaintenanceCard(onRebuilt: {
-                Task { await vm.reload() }
-            })
-
-            ServerAlertsDebugCard()
-
-            BackendIdentityCard()
-
-            FilesAndPathsCard()
-
-            CapabilitiesCard()
-
-            FiltersCard(vm: vm)
-
-            if let err = vm.error {
-                SectionCard(title: "Message Inspector") {
-                    Label(err, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        if let err = vm.error {
+            SectionCard(title: "Message Inspector") {
+                Label(err, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            if !vm.groups.isEmpty {
-                GroupSummaryCard(vm: vm)
-            }
-
-            ResultsCard(vm: vm, selected: $selected)
         }
-        .task { await vm.autoRefresh(model) }
-        .sheet(item: $selected) { msg in
-            MessageDetailSheet(message: msg)
+
+        if !vm.groups.isEmpty {
+            GroupSummaryCard(vm: vm)
         }
+
+        ResultsCard(vm: vm, selected: $selected)
     }
 }
 
@@ -69,7 +42,7 @@ final class MessageInspectorModel: ObservableObject {
         didSet { UserDefaults.standard.set(senderMode.rawValue, forKey: Self.keySenderMode) }
     }
     @Published var specificSender = ""
-    @Published var chatGuid = ""        // "" = all
+    @Published var chatGuid = ""
     @Published var direction = "all" {
         didSet { UserDefaults.standard.set(direction, forKey: Self.keyDirection) }
     }
@@ -109,15 +82,17 @@ final class MessageInspectorModel: ObservableObject {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .all: return L10n.localized( "All senders")
-            case .fromMe: return L10n.localized( "From me")
-            case .unknown: return L10n.localized( "Unknown sender")
-            case .specific: return L10n.localized( "Specific handle")
+            case .all: return L10n.localized("All senders")
+            case .fromMe: return L10n.localized("From me")
+            case .unknown: return L10n.localized("Unknown sender")
+            case .specific: return L10n.localized("Specific handle")
             }
         }
     }
 
     private weak var model: AppModel?
+    private var reloadGeneration: UInt64 = 0
+    private var activeReloadTask: Task<Void, Never>?
 
     func autoRefresh(_ model: AppModel) async {
         self.model = model
@@ -125,54 +100,96 @@ final class MessageInspectorModel: ObservableObject {
             await reload()
             try? await Task.sleep(nanoseconds: 3_000_000_000)
         }
+        activeReloadTask?.cancel()
+        activeReloadTask = nil
+    }
+
+    func triggerReload() {
+        activeReloadTask?.cancel()
+        reloadGeneration &+= 1
+        let gen = reloadGeneration
+        activeReloadTask = Task { [weak self] in
+            await self?.performReload(generation: gen)
+        }
     }
 
     func reload() async {
-        guard let model, let base = model.baseURL else {
-            error = L10n.localized( "Server is not reachable. Start the server first.")
+        activeReloadTask?.cancel()
+        reloadGeneration &+= 1
+        let gen = reloadGeneration
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.performReload(generation: gen)
+        }
+        activeReloadTask = task
+        await task.value
+    }
+
+    private func performReload(generation: UInt64) async {
+        guard let client = model?.apiClient else {
+            if generation == reloadGeneration {
+                error = L10n.localized("Server is not reachable. Start the server first.")
+                loading = false
+            }
             return
         }
-        loading = true
-        error = nil
-        let client = APIClient(baseURL: base, token: model.token)
 
-        // The sender filters map onto direction (from me) or a server-side
-        // handle filter; "unknown sender" is refined client-side (no handle).
+        loading = true
+        let currentQuery = query
+        let currentChatGuid = chatGuid
+        let currentSenderMode = senderMode
+        let currentSpecificSender = specificSender
+        let currentType = type
+        let currentAttachments = attachments
+        let currentGroupBy = groupBy
+        let currentLimit = limit
+
         var dir = direction
         var senderParam = ""
-        switch senderMode {
+        switch currentSenderMode {
         case .all: break
         case .fromMe: dir = "outgoing"
-        case .specific: senderParam = specificSender
+        case .specific: senderParam = currentSpecificSender
         case .unknown: break
         }
 
         do {
             var resp = try await client.debugRecentMessages(
-                q: query, chatGuid: chatGuid, sender: senderParam,
-                direction: dir, type: type, hasAttachments: attachments,
-                groupBy: groupBy, limit: limit)
+                q: currentQuery,
+                chatGuid: currentChatGuid,
+                sender: senderParam,
+                direction: dir,
+                type: currentType,
+                hasAttachments: currentAttachments,
+                groupBy: currentGroupBy,
+                limit: currentLimit
+            )
+            guard !Task.isCancelled, generation == reloadGeneration else { return }
 
-            if senderMode == .unknown {
+            if currentSenderMode == .unknown {
                 resp.data = resp.data.filter { !$0.isFromMe && ($0.handleId?.isEmpty ?? true) }
             }
-            messages = resp.data
-            groups = resp.groups ?? []
+            let nextGroups = resp.groups ?? []
+            if messages != resp.data { messages = resp.data }
+            if groups != nextGroups { groups = nextGroups }
+            if error != nil { error = nil }
+            loading = false
         } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { return }
+            guard generation == reloadGeneration else { return }
             self.error = (error as? APIError)?.errorDescription ?? error.localizedDescription
             messages = []
             groups = []
+            loading = false
         }
-        loading = false
     }
 
-    /// Distinct senders in the current result set, for the specific-handle menu.
     var sendersInResults: [String] {
         var seen = Set<String>()
         var out: [String] = []
         for m in messages where !m.isFromMe {
-            if let h = m.handleId, !h.isEmpty, !seen.contains(h) {
-                seen.insert(h); out.append(h)
+            if let h = m.handleId, !h.isEmpty, seen.insert(h).inserted {
+                out.append(h)
             }
         }
         return out.sorted()
@@ -186,13 +203,13 @@ private struct FiltersCard: View {
     private let limits = [20, 50, 100, 500]
 
     var body: some View {
-        SectionCard(title: "") {
+        SectionCard {
             HStack(spacing: 8) {
                 Text("Message Inspector")
                     .font(.title3).fontWeight(.semibold)
                 Spacer()
                 if vm.loading { ProgressView().controlSize(.small) }
-                Button { Task { await vm.reload() } } label: {
+                Button { vm.triggerReload() } label: {
                     Label("Apply", systemImage: "arrow.clockwise")
                 }
                 .controlSize(.small)
@@ -203,10 +220,9 @@ private struct FiltersCard: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search text, chat, sender, or attachment name", text: $vm.query)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit { Task { await vm.reload() } }
+                    .onSubmit { vm.triggerReload() }
             }
 
-            // Row 1: sender + direction
             HStack(spacing: 12) {
                 Picker("Sender", selection: $vm.senderMode) {
                     ForEach(MessageInspectorModel.SenderMode.allCases) { Text($0.label).tag($0) }
@@ -225,7 +241,6 @@ private struct FiltersCard: View {
                 .disabled(vm.senderMode == .fromMe)
             }
 
-            // Row 2: type + attachments
             HStack(spacing: 12) {
                 Picker("Type", selection: $vm.type) {
                     Text("All").tag("all")
@@ -251,7 +266,6 @@ private struct FiltersCard: View {
                 }
             }
 
-            // Row 3: chat + group-by + limit
             HStack(spacing: 12) {
                 Picker("Chat", selection: $vm.chatGuid) {
                     Text("All chats").tag("")
@@ -272,25 +286,21 @@ private struct FiltersCard: View {
                 .fixedSize()
             }
         }
-        // Re-query immediately on discrete picker changes (search uses Submit/Apply).
-        .onChange(of: vm.senderMode) { _ in Task { await vm.reload() } }
-        .onChange(of: vm.direction) { _ in Task { await vm.reload() } }
-        .onChange(of: vm.type) { _ in Task { await vm.reload() } }
-        .onChange(of: vm.attachments) { _ in Task { await vm.reload() } }
-        .onChange(of: vm.chatGuid) { _ in Task { await vm.reload() } }
-        .onChange(of: vm.groupBy) { _ in Task { await vm.reload() } }
-        .onChange(of: vm.limit) { _ in Task { await vm.reload() } }
-        .onChange(of: vm.specificSender) { _ in Task { await vm.reload() } }
+        .onChange(of: vm.senderMode) { _ in vm.triggerReload() }
+        .onChange(of: vm.direction) { _ in vm.triggerReload() }
+        .onChange(of: vm.type) { _ in vm.triggerReload() }
+        .onChange(of: vm.attachments) { _ in vm.triggerReload() }
+        .onChange(of: vm.chatGuid) { _ in vm.triggerReload() }
+        .onChange(of: vm.groupBy) { _ in vm.triggerReload() }
+        .onChange(of: vm.limit) { _ in vm.triggerReload() }
+        .onChange(of: vm.specificSender) { _ in vm.triggerReload() }
     }
 
-    // Build a chat option list from whatever chats appear in the loaded model.
-    @EnvironmentObject var model: AppModel
     private var chatOptions: [(String, String)] {
         var seen = Set<String>()
         var out: [(String, String)] = []
         for m in vm.messages {
-            guard let g = m.chatGuid, !g.isEmpty, !seen.contains(g) else { continue }
-            seen.insert(g)
+            guard let g = m.chatGuid, !g.isEmpty, seen.insert(g).inserted else { continue }
             out.append((g, m.chatLabel))
         }
         return out.sorted { $0.1 < $1.1 }
@@ -303,7 +313,7 @@ private struct GroupSummaryCard: View {
     @ObservedObject var vm: MessageInspectorModel
 
     var body: some View {
-        SectionCard(title: L10n.localized( "Groups (\(vm.groups.count))")) {
+        SectionCard(title: L10n.localized("Groups (\(vm.groups.count))")) {
             ForEach(Array(vm.groups.enumerated()), id: \.element.id) { index, g in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -328,7 +338,7 @@ private struct GroupSummaryCard: View {
     private func subtitle(_ g: DebugGroup) -> String {
         var parts: [String] = []
         if g.attachmentCount > 0 { parts.append("\(g.attachmentCount) attachments") }
-        if let ts = g.latestTimestamp { parts.append("latest \(relativeTime(ts))") }
+        if let ts = g.latestTimestamp { parts.append("latest \(AppDateFormatters.relativeShort(unixMs: ts))") }
         return parts.joined(separator: " · ")
     }
 }
@@ -340,17 +350,19 @@ private struct ResultsCard: View {
     @Binding var selected: DebugMessage?
 
     var body: some View {
-        SectionCard(title: L10n.localized( "Messages (\(vm.messages.count))")) {
+        SectionCard(title: L10n.localized("Messages (\(vm.messages.count))")) {
             if vm.messages.isEmpty {
-                Text(vm.loading ? L10n.localized( "Loading…") : L10n.localized( "No messages match the current filters."))
+                Text(vm.loading ? L10n.localized("Loading…") : L10n.localized("No messages match the current filters."))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                ForEach(vm.messages) { msg in
-                    Button { selected = msg } label: {
-                        MessageInspectorRow(message: msg)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(vm.messages) { msg in
+                        Button { selected = msg } label: {
+                            MessageInspectorRow(message: msg)
+                        }
+                        .buttonStyle(.plain)
+                        Divider()
                     }
-                    .buttonStyle(.plain)
-                    Divider()
                 }
                 Text("Click a row to open the debug detail and copy redacted JSON.")
                     .font(.caption2).foregroundStyle(.secondary)
@@ -372,7 +384,7 @@ private struct MessageInspectorRow: View {
                     Text("· \(message.chatLabel)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
                     if let ts = message.dateCreated {
-                        Text(relativeTime(ts)).font(.caption2).foregroundStyle(.secondary)
+                        Text(AppDateFormatters.relativeShort(unixMs: ts)).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 Text(message.safePreview)
@@ -419,23 +431,9 @@ private struct TypeBadges: View {
     }
 }
 
-struct Badge: View {
-    let text: String
-    var color: Color = .secondary
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .medium))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(color.opacity(0.15))
-            .foregroundStyle(color)
-            .clipShape(Capsule())
-    }
-}
-
 // MARK: - Detail sheet
 
-private struct MessageDetailSheet: View {
+struct MessageDetailSheet: View {
     let message: DebugMessage
     @Environment(\.dismiss) private var dismiss
 
@@ -562,9 +560,6 @@ private struct MessageDetailSheet: View {
         }
     }
 
-    /// Pretty-printed, redaction-safe debug JSON for this message. The server
-    /// payload already omits the token, local paths, and tokenized URLs; this
-    /// re-encodes the decoded message so the copied text matches what is shown.
     private var debugJSON: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -573,431 +568,5 @@ private struct MessageDetailSheet: View {
             return "{}"
         }
         return s
-    }
-}
-
-// MARK: - Shared
-
-/// Compact relative time for inspector rows/groups.
-func relativeTime(_ unixMs: Int64) -> String {
-    let date = Date(timeIntervalSince1970: TimeInterval(unixMs) / 1000)
-    let diff = Date().timeIntervalSince(date)
-    if diff < 60 { return "now" }
-    if diff < 3600 { return "\(Int(diff / 60))m" }
-    if diff < 86400 { return "\(Int(diff / 3600))h" }
-    let fmt = DateFormatter()
-    fmt.dateFormat = "MMM d"
-    return fmt.string(from: date)
-}
-
-// MARK: - Test contact (offline loopback) debug card
-
-/// A two-way scratchpad for the offline test contact, pinned at the top of the
-/// Debug page. Type here → the message pushes to the phone like a received
-/// iMessage; the phone's replies (looped back, never sent) show up here. The
-/// conversation resets to empty on each server start.
-struct TestContactDebugCard: View {
-    @EnvironmentObject var model: AppModel
-    @StateObject private var vm = TestContactDebugModel()
-    @State private var draft = ""
-    @State private var sending = false
-
-    var body: some View {
-        SectionCard(title: "") {
-            HStack(spacing: 8) {
-                Text("Test Contact")
-                    .font(.title3).fontWeight(.semibold)
-                Spacer()
-                if vm.busy { ProgressView().controlSize(.small) }
-                Toggle("", isOn: Binding(
-                    get: { vm.available },
-                    set: { enabled in Task { await vm.setEnabled(enabled, model) } }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-                .disabled(vm.busy || !model.reachable)
-            }
-
-            if !vm.available {
-                if !vm.statusText.isEmpty {
-                    Text(vm.statusText)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Divider()
-                if let err = vm.error {
-                    Label(err, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-                conversation
-                composer
-            }
-        }
-        .task { await vm.autoRefresh(model) }
-    }
-
-    private var conversation: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                if vm.messages.isEmpty {
-                    Text("No messages yet. Say hello 👋")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                // Oldest first (the API returns newest-first).
-                ForEach(vm.messages.reversed()) { msg in
-                    TestContactBubble(message: msg)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-        }
-        .frame(height: 200)
-    }
-
-    private var composer: some View {
-        HStack(spacing: 8) {
-            TextField("Message as the test contact…", text: $draft, onCommit: submit)
-                .textFieldStyle(.roundedBorder)
-                .disabled(vm.busy || sending)
-            Button(sending ? L10n.localized( "Sending…") : L10n.localized( "Send"), action: submit)
-                .disabled(!canSend)
-        }
-    }
-
-    private var canSend: Bool {
-        !vm.busy && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func submit() {
-        guard canSend else { return }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        sending = true
-        Task {
-            let ok = await vm.send(text, model)
-            await MainActor.run {
-                if ok {
-                    draft = ""
-                }
-                sending = false
-            }
-        }
-    }
-}
-
-private struct TestContactBubble: View {
-    let message: RecentMessage
-
-    // Relay perspective: isFromMe == the phone user sent it. In this card the Mac
-    // operator plays the test contact, so the test contact's messages (!isFromMe)
-    // sit on the right and the phone's on the left.
-    private var fromCard: Bool { !message.isFromMe }
-
-    var body: some View {
-        HStack {
-            if fromCard { Spacer(minLength: 40) }
-            Text(message.text?.isEmpty == false ? message.text! : "[attachment]")
-                .font(.callout)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(fromCard ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.18))
-                .foregroundStyle(fromCard ? Color.white : Color.primary)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            if !fromCard { Spacer(minLength: 40) }
-        }
-    }
-}
-
-@MainActor
-final class TestContactDebugModel: ObservableObject {
-    @Published private(set) var available = false
-    @Published private(set) var messages: [RecentMessage] = []
-    @Published private(set) var busy = false
-    @Published private(set) var error: String?
-    @Published private(set) var statusText = ""
-
-    private var chatGuid = ""
-    private weak var model: AppModel?
-
-    func autoRefresh(_ model: AppModel) async {
-        self.model = model
-        while !Task.isCancelled {
-            await reload()
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-        }
-    }
-
-    private func client() -> APIClient? {
-        guard let base = model?.baseURL else { return nil }
-        return APIClient(baseURL: base, token: model?.token ?? "")
-    }
-
-    func reload() async {
-        guard let client = client() else { statusText = L10n.localized( "Start the server first."); return }
-        do {
-            let info = try await client.testContactInfo()
-            available = info.enabled
-            chatGuid = info.chatGuid ?? ""
-            if available, !chatGuid.isEmpty {
-                messages = try await client.chatMessages(guid: chatGuid)
-                error = nil
-            }
-        } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-        }
-    }
-
-    func send(_ text: String, _ model: AppModel) async -> Bool {
-        guard let client = client() else { return false }
-        busy = true; defer { busy = false }
-        do {
-            try await client.sendTestInbound(text)
-            await reload()
-            return true
-        } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-            return false
-        }
-    }
-
-    func setEnabled(_ enabled: Bool, _ model: AppModel) async {
-        guard let client = client() else { return }
-        busy = true; defer { busy = false }
-        UserDefaults.standard.set(enabled, forKey: "debug.testContactEnabled")
-        do {
-            let info = try await client.setTestContact(enabled: enabled)
-            available = info.enabled
-            chatGuid = info.chatGuid ?? ""
-            await reload()
-        } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-        }
-    }
-}
-
-// MARK: - Debug Sync Options (migrated from Sync Control)
-
-private struct DebugSyncOptionsCard: View {
-    @ObservedObject var store: SyncControlStore
-    let model: AppModel
-    @State private var saveError: String?
-
-    var body: some View {
-        SectionCard(title: "") {
-            HStack(spacing: 8) {
-                Text(L10n.tr("debug.syncOptions.title"))
-                    .font(.title3).fontWeight(.semibold)
-                Spacer()
-                if store.debugFlagsBusy {
-                    ProgressView().controlSize(.small)
-                }
-            }
-
-            Toggle(L10n.tr("debug.syncOptions.unknown"), isOn: Binding(
-                get: { store.savedSettings.includeUnknown },
-                set: { next in
-                    Task {
-                        saveError = await store.saveDebugFlags(
-                            includeUnknown: next,
-                            includeDebugInNormal: store.savedSettings.includeDebugInNormal,
-                            model: model
-                        )
-                    }
-                }
-            ))
-            .disabled(store.debugFlagsBusy || !store.reachable)
-
-            Toggle(L10n.tr("debug.syncOptions.noise"), isOn: Binding(
-                get: { store.savedSettings.includeDebugInNormal },
-                set: { next in
-                    Task {
-                        saveError = await store.saveDebugFlags(
-                            includeUnknown: store.savedSettings.includeUnknown,
-                            includeDebugInNormal: next,
-                            model: model
-                        )
-                    }
-                }
-            ))
-            .disabled(store.debugFlagsBusy || !store.reachable)
-
-            if let saveError, !saveError.isEmpty {
-                Text(saveError)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .task {
-            await store.loadSettingsForDebug(model: model)
-        }
-    }
-}
-
-// MARK: - Database Maintenance (Developer Tools)
-
-private struct DatabaseMaintenanceCard: View {
-    @EnvironmentObject var model: AppModel
-    var onRebuilt: () -> Void
-    @State private var confirmRebuild = false
-    @State private var rebuilding = false
-    @State private var resultMessage: String?
-    @State private var errorMessage: String?
-
-    var body: some View {
-        SectionCard(title: "") {
-            HStack(spacing: 8) {
-                Text(L10n.tr("debug.database.title"))
-                    .font(.title3).fontWeight(.semibold)
-                Spacer()
-                if rebuilding {
-                    ProgressView().controlSize(.small)
-                }
-            }
-
-            Text(L10n.tr("debug.database.body"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button(role: .destructive) {
-                    confirmRebuild = true
-                } label: {
-                    Label(
-                        rebuilding
-                            ? L10n.tr("debug.database.rebuilding")
-                            : L10n.tr("debug.database.rebuildButton"),
-                        systemImage: "arrow.triangle.2.circlepath.circle"
-                    )
-                }
-                .buttonStyle(.bordered)
-                .disabled(rebuilding || !model.reachable)
-                Spacer()
-            }
-
-            if let resultMessage, !resultMessage.isEmpty {
-                Text(resultMessage)
-                    .font(.caption)
-                    .foregroundStyle(.green)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let errorMessage, !errorMessage.isEmpty {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .alert(L10n.tr("debug.database.confirmTitle"), isPresented: $confirmRebuild) {
-            Button(L10n.tr("debug.database.cancel"), role: .cancel) {}
-            Button(L10n.tr("debug.database.confirmAction"), role: .destructive) {
-                Task { await performRebuild() }
-            }
-        } message: {
-            Text(L10n.tr("debug.database.confirmBody"))
-        }
-    }
-
-    @MainActor
-    private func performRebuild() async {
-        guard let base = model.baseURL, !rebuilding else { return }
-        let client = APIClient(baseURL: base, token: model.token)
-        rebuilding = true
-        resultMessage = nil
-        errorMessage = nil
-        do {
-            let res = try await client.rebuildDatabase()
-            let seconds = Double(res.durationMs) / 1000.0
-            resultMessage = String(
-                format: L10n.tr("debug.database.doneSummary"),
-                res.chatsSynced,
-                res.messagesWritten,
-                res.attachmentsWritten,
-                res.mediaCacheCleared,
-                seconds
-            )
-            await model.refresh()
-            await model.refreshStats(force: true)
-            onRebuilt()
-        } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-        }
-        rebuilding = false
-    }
-}
-
-// MARK: - Server Alerts Test (Developer Tools)
-
-private struct ServerAlertsDebugCard: View {
-    @State private var sending = false
-    @State private var statusText: String?
-    @State private var statusIsError = false
-    @State private var showOpenSettings = false
-
-    var body: some View {
-        SectionCard(title: "") {
-            HStack(spacing: 8) {
-                Text(L10n.tr("debug.serverAlerts.title"))
-                    .font(.title3).fontWeight(.semibold)
-                Spacer()
-                if sending {
-                    ProgressView().controlSize(.small)
-                }
-            }
-
-            Text(L10n.tr("debug.serverAlerts.body"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button {
-                    Task { await sendTest() }
-                } label: {
-                    Label(L10n.tr("debug.serverAlerts.sendTest"), systemImage: "bell.badge")
-                }
-                .buttonStyle(.bordered)
-                .disabled(sending)
-
-                if showOpenSettings {
-                    Button(L10n.tr("settings.serverAlerts.openSystemSettings")) {
-                        FaultNotifications.openSystemNotificationSettings()
-                    }
-                    .buttonStyle(.link)
-                    .controlSize(.small)
-                }
-                Spacer()
-            }
-
-            if let statusText, !statusText.isEmpty {
-                Text(statusText)
-                    .font(.caption)
-                    .foregroundStyle(statusIsError ? .orange : .green)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    @MainActor
-    private func sendTest() async {
-        guard !sending else { return }
-        sending = true
-        statusText = nil
-        showOpenSettings = false
-        let res = await FaultNotifications.sendTestAlert()
-        if res.sent {
-            statusText = L10n.tr("debug.serverAlerts.sent")
-            statusIsError = false
-        } else if res.denied {
-            statusText = L10n.tr("settings.serverAlerts.denied")
-            statusIsError = true
-            showOpenSettings = true
-        } else {
-            statusText = res.error ?? L10n.tr("debug.serverAlerts.failed")
-            statusIsError = true
-        }
-        sending = false
     }
 }

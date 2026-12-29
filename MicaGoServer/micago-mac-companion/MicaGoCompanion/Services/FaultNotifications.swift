@@ -18,24 +18,23 @@ enum FaultNotificationSettings {
 
     static var isEnabled: Bool { bool(forKey: enabledKey) }
 
-    static func key(for rawFault: String) -> String {
-        switch rawFault {
-        case "backend": return backendKey
-        case "messages": return messagesKey
-        case "fullDiskAccess": return fullDiskAccessKey
-        case "tunnel": return tunnelKey
-        default: return enabledKey
+    static func key(for fault: FaultNotifications.Fault) -> String {
+        switch fault {
+        case .backend: return backendKey
+        case .messages: return messagesKey
+        case .fullDiskAccess: return fullDiskAccessKey
+        case .tunnel: return tunnelKey
         }
     }
 
-    static func isFaultEnabled(_ rawFault: String) -> Bool {
-        isEnabled && bool(forKey: key(for: rawFault))
+    static func isFaultEnabled(_ fault: FaultNotifications.Fault) -> Bool {
+        isEnabled && bool(forKey: key(for: fault))
     }
 }
 
 @MainActor
 final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
-    private enum Fault: String {
+    enum Fault: String, CaseIterable {
         case messages, backend, fullDiskAccess, tunnel
 
         var notificationIdentifier: String { "micago.fault.\(rawValue)" }
@@ -118,8 +117,6 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Sends a local test banner from Developer Tools to verify macOS alert
-    /// delivery and permission status.
     static func sendTestAlert() async -> (sent: Bool, denied: Bool, error: String?) {
         let center = UNUserNotificationCenter.current()
         let status = await requestAuthorizationIfNotDetermined()
@@ -152,7 +149,7 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
 
         if model.authValid && backend.processState != .stopping {
             if !RuntimeMonitor.shared.messagesRunning { faults.insert(.messages) }
-            if model.status?.permissions.fullDiskAccess.status == "denied" {
+            if model.status?.permissions.fullDiskAccess.status == .denied {
                 faults.insert(.fullDiskAccess)
             }
         }
@@ -160,7 +157,7 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
             faults.insert(backend.failureKind == .fullDiskAccess ? .fullDiskAccess : .backend)
         }
         if TunnelController.shared.hasUnregisteredTunnel { faults.insert(.tunnel) }
-        return faults.filter { FaultNotificationSettings.isFaultEnabled($0.rawValue) }
+        return faults.filter { FaultNotificationSettings.isFaultEnabled($0) }
     }
 
     private func check() async {
@@ -188,9 +185,7 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
         let center = UNUserNotificationCenter.current()
         let status = await Self.requestAuthorizationIfNotDetermined()
         let authorized = status == .authorized || status == .provisional
-        guard !Task.isCancelled, activeFaults().contains(fault) else { return }
-        reported.insert(fault)
-        guard authorized else { return }
+        guard authorized, !Task.isCancelled, activeFaults().contains(fault) else { return }
 
         let content = UNMutableNotificationContent()
         content.title = "micaGO"
@@ -199,7 +194,10 @@ final class FaultNotifications: NSObject, UNUserNotificationCenterDelegate {
         let request = UNNotificationRequest(
             identifier: fault.notificationIdentifier, content: content, trigger: nil
         )
-        try? await center.add(request)
+        do {
+            try await center.add(request)
+            reported.insert(fault)
+        } catch {}
     }
 
     nonisolated func userNotificationCenter(

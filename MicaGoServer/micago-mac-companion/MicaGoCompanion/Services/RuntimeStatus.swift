@@ -2,9 +2,7 @@ import Foundation
 import AppKit
 import IOKit.pwr_mgt
 
-/// Local checks/actions for Messages.app. The companion runs on the same Mac as
-/// the server, so it can check this directly via NSWorkspace — no server round
-/// trip and no Automation permission required.
+/// Local checks/actions for Messages.app via NSWorkspace (no Automation permission needed).
 enum MessagesApp {
     static let bundleID = "com.apple.MobileSMS"
 
@@ -17,8 +15,6 @@ enum MessagesApp {
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// Launches Messages.app silently in the background (hidden, without stealing focus)
-    /// when it is not already running — used on login / backend startup so sending works immediately.
     static func launchInBackgroundIfNeeded() {
         guard !isRunning() else { return }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
@@ -34,13 +30,8 @@ private final class PowerAssertions {
     private var ids: [IOPMAssertionID] = []
     private var activityToken: NSObjectProtocol?
 
-    /// Takes the strongest user-space sleep-prevention assertions available on macOS.
-    /// Returns false (and holds none) when macOS refuses all of them.
     func acquire(reason: String) -> Bool {
         guard ids.isEmpty else { return true }
-        // PreventSystemSleep (equivalent to `caffeinate -s`, prevents system sleep on AC)
-        // + PreventUserIdleSystemSleep (equivalent to `caffeinate -i`, prevents idle sleep)
-        // + NetworkClientActive (keeps network traffic awake).
         let types = [
             kIOPMAssertionTypePreventSystemSleep,
             kIOPMAssertionTypePreventUserIdleSystemSleep,
@@ -59,7 +50,6 @@ private final class PowerAssertions {
                 acquired.append(id)
             }
         }
-        // Retain the assertions accepted by macOS.
         guard !acquired.isEmpty else { return false }
         ids = acquired
         activityToken = ProcessInfo.processInfo.beginActivity(
@@ -81,42 +71,51 @@ private final class PowerAssertions {
     deinit { release() }
 }
 
-/// RuntimeMonitor is a single shared source of macOS-local runtime state
-/// (Messages.app running, Keep-Awake) so multiple companion surfaces (Dashboard,
-/// Permissions) reflect the same values. Keep-awake lives in the companion,
-/// never in the Go relay core.
+/// Single shared source of macOS-local runtime state (Messages.app running, Keep-Awake).
 @MainActor
 final class RuntimeMonitor: ObservableObject {
     static let shared = RuntimeMonitor()
 
     @Published private(set) var messagesRunning: Bool = MessagesApp.isRunning()
     @Published private(set) var keepAwakeActive: Bool = false
-    /// Default ON: automatically open Messages.app silently in the background when
-    /// micaGO Companion starts or the backend launches (including after macOS reboot).
     @Published var autoLaunchMessages: Bool {
-        didSet { UserDefaults.standard.set(autoLaunchMessages, forKey: Self.autoLaunchMessagesKey) }
+        didSet { UserDefaults.standard.set(autoLaunchMessages, forKey: AppDefaultsKey.autoLaunchMessages) }
     }
 
-    private static let autoLaunchMessagesKey = "autoLaunchMessages"
-    private static let keepAwakeEnabledKey = "keepAwakeEnabled"
     private let powerAssertions = PowerAssertions()
-    private var pollTask: Task<Void, Never>?
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     init() {
-        if UserDefaults.standard.object(forKey: Self.autoLaunchMessagesKey) == nil {
+        if UserDefaults.standard.object(forKey: AppDefaultsKey.autoLaunchMessages) == nil {
             autoLaunchMessages = true
         } else {
-            autoLaunchMessages = UserDefaults.standard.bool(forKey: Self.autoLaunchMessagesKey)
+            autoLaunchMessages = UserDefaults.standard.bool(forKey: AppDefaultsKey.autoLaunchMessages)
         }
     }
 
     func startMonitoring() {
-        guard pollTask == nil else { return }
-        pollTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                self?.messagesRunning = MessagesApp.isRunning()
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+        guard workspaceObservers.isEmpty else { return }
+        updateMessagesRunning()
+        let nc = NSWorkspace.shared.notificationCenter
+        let names: [NSNotification.Name] = [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ]
+        workspaceObservers = names.map { name in
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                   app.bundleIdentifier != MessagesApp.bundleID {
+                    return
+                }
+                Task { @MainActor in self?.updateMessagesRunning() }
             }
+        }
+    }
+
+    private func updateMessagesRunning() {
+        let running = MessagesApp.isRunning()
+        if messagesRunning != running {
+            messagesRunning = running
         }
     }
 
@@ -126,41 +125,32 @@ final class RuntimeMonitor: ObservableObject {
 
     func ensureMessagesRunningIfEnabled() {
         guard autoLaunchMessages else { return }
-        guard !MessagesApp.isRunning() else {
-            messagesRunning = true
+        if MessagesApp.isRunning() {
+            if !messagesRunning { messagesRunning = true }
             return
         }
         MessagesApp.launchInBackgroundIfNeeded()
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
-            self?.messagesRunning = MessagesApp.isRunning()
+            self?.updateMessagesRunning()
         }
     }
 
-    /// Re-acquires Keep Mac Awake on app launch / reboot if the user left it enabled.
     func restoreKeepAwakeIfEnabled() {
-        guard UserDefaults.standard.bool(forKey: Self.keepAwakeEnabledKey) else { return }
-        let ok = powerAssertions.acquire(reason: "micaGO is relaying messages")
-        keepAwakeActive = ok
+        guard UserDefaults.standard.bool(forKey: AppDefaultsKey.keepAwakeEnabled) else { return }
+        keepAwakeActive = powerAssertions.acquire(reason: "micaGO is relaying messages")
     }
 
-    /// Toggles Keep Mac Awake and persists the user's choice across restarts.
-    /// The published flag mirrors the assertions actually held, so a refusal by
-    /// macOS shows as "off" instead of a lying switch.
     func setKeepAwake(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: Self.keepAwakeEnabledKey)
+        UserDefaults.standard.set(on, forKey: AppDefaultsKey.keepAwakeEnabled)
         if on {
-            let ok = powerAssertions.acquire(reason: "micaGO is relaying messages")
-            keepAwakeActive = ok
+            keepAwakeActive = powerAssertions.acquire(reason: "micaGO is relaying messages")
         } else {
             powerAssertions.release()
             keepAwakeActive = false
         }
     }
 
-    /// Releases the assertions on quit — power assertions are process-scoped, but
-    /// dropping them explicitly keeps `pmset -g assertions` clean during restarts.
-    /// Does not clear the persisted preference so it restores on next launch.
     func releaseKeepAwake() {
         powerAssertions.release()
         keepAwakeActive = false

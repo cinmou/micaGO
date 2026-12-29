@@ -71,5 +71,5 @@ import Foundation
     }
 }
 SWIFT
-xcrun swiftc -parse-as-library MicaGoCompanion/Services/BackendController.swift MicaGoCompanion/Services/ConfigReader.swift MicaGoCompanion/Localization.swift "$TASK_TMP/main.swift" -o "$TASK_TMP/test"
+xcrun swiftc -parse-as-library MicaGoCompanion/Models/AppDefaultsKey.swift MicaGoCompanion/Services/BackendController.swift MicaGoCompanion/Services/ConfigReader.swift MicaGoCompanion/Localization.swift "$TASK_TMP/main.swift" -o "$TASK_TMP/test"
 MICAGO_TEST_STARTS="$TASK_TMP/starts" "$TASK_TMP/test" "$TASK_TMP/backend"

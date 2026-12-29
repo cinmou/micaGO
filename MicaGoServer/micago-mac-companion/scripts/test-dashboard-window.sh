@@ -46,5 +46,5 @@ struct Tests {
     }
 }
 SWIFT
-xcrun swiftc -parse-as-library MicaGoCompanion/Services/DashboardWindowOpener.swift MicaGoCompanion/Models/StatusModels.swift MicaGoCompanion/Models/NotificationsModels.swift "$TASK_TMP/main.swift" -o "$TASK_TMP/test"
+xcrun swiftc -parse-as-library MicaGoCompanion/Localization.swift MicaGoCompanion/Services/DashboardWindowOpener.swift MicaGoCompanion/Models/StatusModels.swift MicaGoCompanion/Models/NotificationsModels.swift "$TASK_TMP/main.swift" -o "$TASK_TMP/test"
 "$TASK_TMP/test"

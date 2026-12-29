@@ -7,6 +7,8 @@ struct APIClient {
     var session: URLSession = Self.sharedSession
 
     private static let pathSegmentAllowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+    private static let encoder = JSONEncoder()
+    private static let decoder = JSONDecoder()
 
     private static func encodePathSegment(_ segment: String) -> String {
         if segment == "." { return "%2E" }
@@ -45,8 +47,12 @@ struct APIClient {
         return req
     }
 
-    private func jsonRequest(_ path: String, method: String, body: [String: Any]) throws -> URLRequest {
-        request(path, method: method, body: try JSONSerialization.data(withJSONObject: body))
+    private func jsonRequest<Body: Encodable>(_ path: String, method: String, body: Body) throws -> URLRequest {
+        request(path, method: method, body: try Self.encoder.encode(body))
+    }
+
+    private func jsonRequest<Body: Encodable>(segments: [String], method: String, body: Body) throws -> URLRequest {
+        request(segments: segments, method: method, body: try Self.encoder.encode(body))
     }
 
     private static let sharedSession: URLSession = {
@@ -59,17 +65,101 @@ struct APIClient {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         guard (200..<300).contains(http.statusCode) else {
-            let message = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.message
+            let message = (try? Self.decoder.decode(ErrorEnvelope.self, from: data))?.error.message
             throw APIError.status(http.statusCode, message: message)
         }
         return data
     }
 
     private func decode<T: Decodable>(_ request: URLRequest, as type: T.Type) async throws -> T {
-        try JSONDecoder().decode(type, from: await data(for: request))
+        try Self.decoder.decode(type, from: await data(for: request))
     }
 
+    // MARK: - Request Payloads
+
     private struct CheckResponse: Decodable { let ok: Bool }
+
+    private struct LANVisibilityPayload: Encodable {
+        let hiddenBaseUrls: [String]
+        let vpnOverrides: [String: Bool]?
+    }
+
+    private struct PublicURLPayload: Encodable {
+        let publicBaseUrl: String
+        let verifyTls: Bool
+        let preferredPairingEndpoint: String
+    }
+
+    private struct SyncRulePayload: Encodable {
+        let targetKind: RuleTargetKind
+        let targetValue: String
+        let syncMode: SyncMode
+        let pushMode: PushMode
+    }
+
+    private struct SyncPolicyPayload: Encodable {
+        let defaultSyncPolicy: DefaultSyncPolicy
+        let defaultPushPolicy: DefaultPushPolicy
+    }
+
+    private struct NotificationsConfigPayload: Encodable {
+        let enabled: Bool
+        let provider: String
+        let preview: String
+        let fcmEnabled: Bool
+        let fcmProjectId: String
+        let serviceAccountPath: String
+        let googleServicesPath: String
+        let publicUrlSync: Bool
+        let clearFirebaseConfig: Bool
+    }
+
+    private struct ContactCachePayload: Encodable {
+        struct Entry: Encodable {
+            let id: String
+            let name: String
+            let addresses: [String]
+            let avatarHash: String?
+        }
+        let contacts: [Entry]
+    }
+
+    private struct ContactAvatarsPayload: Encodable {
+        struct Entry: Encodable {
+            let hash: String
+            let mimeType: String
+            let dataBase64: String
+        }
+        let avatars: [Entry]
+    }
+
+    private struct ContactSyncEnabledPayload: Encodable {
+        let syncEnabled: Bool
+    }
+
+    private struct WebUIUpdatePayload: Encodable {
+        let enabled: Bool?
+        let password: String?
+        let revokeSessions: Bool
+    }
+
+    private struct PairingCodePayload: Encodable {
+        let pairingCode: String
+    }
+
+    private struct RenameDevicePayload: Encodable {
+        let name: String
+    }
+
+    private struct TestContactTogglePayload: Encodable {
+        let enabled: Bool
+    }
+
+    private struct TestInboundPayload: Encodable {
+        let text: String
+    }
+
+    // MARK: - Auth & Status
 
     /// Preserve HTTP failures and transport errors so callers do not confuse an
     /// interrupted request or unavailable authorization service with HTTP 401.
@@ -79,78 +169,80 @@ struct APIClient {
     }
 
     func status() async throws -> ServerStatus {
-        return try await decode(request("api/server/status"), as: ServerStatus.self)
+        try await decode(request("api/server/status"), as: ServerStatus.self)
     }
 
     func serverStats(days: Int = 7) async throws -> ServerStatsResponse {
-        return try await decode(
+        try await decode(
             request("api/server/stats", query: [URLQueryItem(name: "days", value: "\(days)")]),
             as: ServerStatsResponse.self
         )
     }
 
     func chatPreferences() async throws -> ChatPreferencesResponse {
-        return try await decode(request("api/chat-preferences"), as: ChatPreferencesResponse.self)
+        try await decode(request("api/chat-preferences"), as: ChatPreferencesResponse.self)
     }
 
     func patchChatPreferences(_ mutation: ChatPreferenceMutation) async throws -> ChatPreferencesResponse {
-        let req = request("api/chat-preferences", method: "PATCH", body: try JSONEncoder().encode(mutation))
+        let req = try jsonRequest("api/chat-preferences", method: "PATCH", body: mutation)
         return try await decode(req, as: ChatPreferencesResponse.self)
     }
 
     func devices() async throws -> [DeviceInfo] {
-        return try await decode(request("api/devices"), as: DeviceListResponse.self).data
+        try await decode(request("api/devices"), as: DeviceListResponse.self).data
     }
 
     func activeConnections() async throws -> [ActiveConnectionInfo] {
-        return try await decode(request("api/server/connections"), as: ActiveConnectionListResponse.self).data
+        try await decode(request("api/server/connections"), as: ActiveConnectionListResponse.self).data
     }
 
     /// 安装 helper 后刷新后端能力探测缓存。
     @discardableResult
     func refreshMessageActions() async throws -> MessageActionsStatus {
-        return try await decode(request("api/messages/actions/refresh", method: "POST"), as: MessageActionsStatus.self)
+        try await decode(request("api/messages/actions/refresh", method: "POST"), as: MessageActionsStatus.self)
     }
 
     // MARK: - Connection endpoints
 
     func serverURLs() async throws -> ServerURLs {
-        return try await decode(request("api/server/urls"), as: ServerURLs.self)
+        try await decode(request("api/server/urls"), as: ServerURLs.self)
     }
 
     func setLANVisibility(_ hiddenBaseURLs: Set<String>, vpnOverrides: [String: Bool]? = nil) async throws -> ServerURLs {
-        var body: [String: Any] = ["hiddenBaseUrls": hiddenBaseURLs.sorted()]
-        body["vpnOverrides"] = vpnOverrides
-        let req = try jsonRequest("api/server/lan-visibility", method: "PUT", body: body)
+        let req = try jsonRequest(
+            "api/server/lan-visibility",
+            method: "PUT",
+            body: LANVisibilityPayload(hiddenBaseUrls: hiddenBaseURLs.sorted(), vpnOverrides: vpnOverrides)
+        )
         return try await decode(req, as: ServerURLs.self)
     }
 
     /// Sets (or clears, with an empty string) the optional public endpoint.
     @discardableResult
     func setPublicURL(_ publicBaseURL: String, verifyTLS: Bool, preferred: String) async throws -> ServerURLs {
-        let req = try jsonRequest("api/server/public-url", method: "POST", body: [
-            "publicBaseUrl": publicBaseURL,
-            "verifyTls": verifyTLS,
-            "preferredPairingEndpoint": preferred,
-        ])
+        let req = try jsonRequest(
+            "api/server/public-url",
+            method: "POST",
+            body: PublicURLPayload(
+                publicBaseUrl: publicBaseURL,
+                verifyTls: verifyTLS,
+                preferredPairingEndpoint: preferred
+            )
+        )
         return try await decode(req, as: ServerURLs.self)
     }
 
     func checkPublicURL() async throws -> PublicURLCheckResult {
-        return try await decode(request("api/server/public-url/check", method: "POST"), as: PublicURLCheckResult.self)
+        try await decode(request("api/server/public-url/check", method: "POST"), as: PublicURLCheckResult.self)
     }
 
     // MARK: - Sync
 
-    /// Triggers an immediate server sync and returns the resulting diagnostics.
     @discardableResult
     func runSyncNow() async throws -> SyncDiagnostics {
-        return try await decode(request("api/sync/now", method: "POST"), as: SyncNowResponse.self).diagnostics
+        try await decode(request("api/sync/now", method: "POST"), as: SyncNowResponse.self).diagnostics
     }
 
-    /// Clears synced message/chat/attachment tables and server media caches,
-    /// then silently rebuilds relay.db from chat.db (preserving paired devices
-    /// and settings).
     func rebuildDatabase() async throws -> DatabaseRebuildResult {
         var req = request("api/server/database/rebuild", method: "POST")
         req.timeoutInterval = 120
@@ -158,48 +250,54 @@ struct APIClient {
     }
 
     func syncSettings() async throws -> SyncSettings {
-        return try await decode(request("api/sync/settings"), as: SyncSettings.self)
+        try await decode(request("api/sync/settings"), as: SyncSettings.self)
     }
 
     @discardableResult
     func putSyncSettings(_ settings: SyncSettings) async throws -> SyncSettingsResponse {
-        let req = request("api/sync/settings", method: "PUT", body: try JSONEncoder().encode(settings))
+        let req = try jsonRequest("api/sync/settings", method: "PUT", body: settings)
         return try await decode(req, as: SyncSettingsResponse.self)
     }
 
     // MARK: - Sync control
 
     func syncRules() async throws -> SyncRulesResponse {
-        return try await decode(request("api/sync/rules"), as: SyncRulesResponse.self)
+        try await decode(request("api/sync/rules"), as: SyncRulesResponse.self)
     }
 
     @discardableResult
-    func putSyncRule(targetKind: String, targetValue: String, syncMode: String, pushMode: String) async throws -> SyncRulesResponse {
-        let req = try jsonRequest("api/sync/rules", method: "PUT", body: [
-            "targetKind": targetKind,
-            "targetValue": targetValue,
-            "syncMode": syncMode,
-            "pushMode": pushMode,
-        ])
+    func putSyncRule(targetKind: RuleTargetKind, targetValue: String, syncMode: SyncMode, pushMode: PushMode) async throws -> SyncRulesResponse {
+        let req = try jsonRequest(
+            "api/sync/rules",
+            method: "PUT",
+            body: SyncRulePayload(
+                targetKind: targetKind,
+                targetValue: targetValue,
+                syncMode: syncMode,
+                pushMode: pushMode
+            )
+        )
         return try await decode(req, as: SyncRulesResponse.self)
     }
 
     @discardableResult
-    func deleteSyncRule(targetKind: String, targetValue: String) async throws -> SyncRulesResponse {
-        return try await decode(request(segments: ["api", "sync", "rules", targetKind, targetValue], method: "DELETE"), as: SyncRulesResponse.self)
+    func deleteSyncRule(targetKind: RuleTargetKind, targetValue: String) async throws -> SyncRulesResponse {
+        try await decode(
+            request(segments: ["api", "sync", "rules", targetKind.rawValue, targetValue], method: "DELETE"),
+            as: SyncRulesResponse.self
+        )
     }
 
     @discardableResult
-    func setSyncPolicy(defaultSync: String, defaultPush: String) async throws -> SyncRulesResponse {
-        let req = try jsonRequest("api/sync/policy", method: "PUT", body: [
-            "defaultSyncPolicy": defaultSync,
-            "defaultPushPolicy": defaultPush,
-        ])
+    func setSyncPolicy(defaultSync: DefaultSyncPolicy, defaultPush: DefaultPushPolicy) async throws -> SyncRulesResponse {
+        let req = try jsonRequest(
+            "api/sync/policy",
+            method: "PUT",
+            body: SyncPolicyPayload(defaultSyncPolicy: defaultSync, defaultPushPolicy: defaultPush)
+        )
         return try await decode(req, as: SyncRulesResponse.self)
     }
 
-    /// Message Inspector (debug). Structural filters run server-side in SQL;
-    /// query/type/attachment refinement and grouping are applied on the page.
     func debugRecentMessages(
         q: String = "",
         chatGuid: String = "",
@@ -230,51 +328,70 @@ struct APIClient {
         return try await decode(request("api/debug/recent-messages", query: items), as: DebugRecentResponse.self)
     }
 
-    /// Chats (all services, including archived) so users can target rules.
     func chats() async throws -> [ChatSummary] {
-        return try await decode(request(
-            "api/chats",
-            query: [URLQueryItem(name: "service", value: "all"),
+        try await decode(
+            request(
+                "api/chats",
+                query: [
+                    URLQueryItem(name: "service", value: "all"),
                     URLQueryItem(name: "withArchived", value: "true"),
-                    URLQueryItem(name: "limit", value: "500")]), as: ChatListResponse.self).data
+                    URLQueryItem(name: "limit", value: "500"),
+                ]
+            ),
+            as: ChatListResponse.self
+        ).data
     }
 
     // MARK: - Notifications / FCM config
 
     @discardableResult
-    func setNotificationsConfig(enabled: Bool, provider: String, preview: String,
-                                fcmEnabled: Bool, fcmProjectID: String,
-                                serviceAccountPath: String, googleServicesPath: String,
-                                publicURLSync: Bool, clearFirebaseConfig: Bool = false) async throws -> NotificationsConfigResponse {
-        let req = try jsonRequest("api/server/notifications", method: "POST", body: [
-            "enabled": enabled,
-            "provider": provider,
-            "preview": preview,
-            "fcmEnabled": fcmEnabled,
-            "fcmProjectId": fcmProjectID,
-            "serviceAccountPath": serviceAccountPath,
-            "googleServicesPath": googleServicesPath,
-            "publicUrlSync": publicURLSync,
-            "clearFirebaseConfig": clearFirebaseConfig,
-        ])
+    func setNotificationsConfig(
+        enabled: Bool,
+        provider: String,
+        preview: String,
+        fcmEnabled: Bool,
+        fcmProjectID: String,
+        serviceAccountPath: String,
+        googleServicesPath: String,
+        publicURLSync: Bool,
+        clearFirebaseConfig: Bool = false
+    ) async throws -> NotificationsConfigResponse {
+        let req = try jsonRequest(
+            "api/server/notifications",
+            method: "POST",
+            body: NotificationsConfigPayload(
+                enabled: enabled,
+                provider: provider,
+                preview: preview,
+                fcmEnabled: fcmEnabled,
+                fcmProjectId: fcmProjectID,
+                serviceAccountPath: serviceAccountPath,
+                googleServicesPath: googleServicesPath,
+                publicUrlSync: publicURLSync,
+                clearFirebaseConfig: clearFirebaseConfig
+            )
+        )
         return try await decode(req, as: NotificationsConfigResponse.self)
     }
 
-    /// Sends a real test push through the server's current notification setup.
-    func testNotifications() async -> String {
+    func testNotificationsBanner() async -> OperationBanner {
         do {
             let envelope = try await decode(request("api/server/notifications/test", method: "POST"), as: TestNotificationsEnvelope.self)
             let result = envelope.data
             if result.failed == 0 {
-                return "Test push sent to \(result.sent) device\(result.sent == 1 ? "" : "s")."
+                return .success("Test push sent to \(result.sent) device\(result.sent == 1 ? "" : "s").")
             }
             let first = result.failures?.first ?? "Unknown error"
-            return "Sent \(result.sent), failed \(result.failed). \(first)"
+            return .failure("Sent \(result.sent), failed \(result.failed). \(first)")
         } catch is URLError {
-            return "Test push failed: could not reach server."
+            return .failure("Test push failed: could not reach server.")
         } catch {
-            return "Test push failed: \(error.localizedDescription)"
+            return .failure("Test push failed: \(error.localizedDescription)")
         }
+    }
+
+    func testNotifications() async -> String {
+        await testNotificationsBanner().message
     }
 
     struct ContactCacheSyncEnvelope: Decodable {
@@ -294,20 +411,17 @@ struct APIClient {
 
     @discardableResult
     func putContactCache(_ contacts: [ServerContactEntry]) async throws -> [String] {
-        let rows: [[String: Any]] = contacts.map { entry in
-            var dict: [String: Any] = [
-                "id": entry.id,
-                "name": entry.name,
-                "addresses": entry.addresses,
-            ]
-            if let hash = entry.avatarHash, !hash.isEmpty {
-                dict["avatarHash"] = hash
-            }
-            return dict
+        let rows = contacts.map { entry in
+            ContactCachePayload.Entry(
+                id: entry.id,
+                name: entry.name,
+                addresses: entry.addresses,
+                avatarHash: entry.avatarHash?.isEmpty == false ? entry.avatarHash : nil
+            )
         }
-        let req = try jsonRequest("api/server/contacts/cache", method: "PUT", body: ["contacts": rows])
+        let req = try jsonRequest("api/server/contacts/cache", method: "PUT", body: ContactCachePayload(contacts: rows))
         let raw = try await data(for: req)
-        if let decoded = try? JSONDecoder().decode(ContactCacheSyncEnvelope.self, from: raw) {
+        if let decoded = try? Self.decoder.decode(ContactCacheSyncEnvelope.self, from: raw) {
             return decoded.data.missingAvatarHashes ?? []
         }
         return []
@@ -315,14 +429,14 @@ struct APIClient {
 
     func putContactAvatars(_ avatars: [ContactAvatarUpload]) async throws {
         guard !avatars.isEmpty else { return }
-        let rows: [[String: Any]] = avatars.map { av in
-            [
-                "hash": av.hash,
-                "mimeType": av.mimeType,
-                "dataBase64": av.data.base64EncodedString(),
-            ]
+        let rows = avatars.map { av in
+            ContactAvatarsPayload.Entry(
+                hash: av.hash,
+                mimeType: av.mimeType,
+                dataBase64: av.data.base64EncodedString()
+            )
         }
-        let req = try jsonRequest("api/server/contacts/avatars", method: "PUT", body: ["avatars": rows])
+        let req = try jsonRequest("api/server/contacts/avatars", method: "PUT", body: ContactAvatarsPayload(avatars: rows))
         _ = try await data(for: req)
     }
 
@@ -331,45 +445,47 @@ struct APIClient {
     }
 
     func setContactSyncEnabled(_ enabled: Bool) async throws -> ContactSyncSettings {
-        let req = try jsonRequest("api/server/contacts/settings", method: "PUT", body: ["syncEnabled": enabled])
+        let req = try jsonRequest("api/server/contacts/settings", method: "PUT", body: ContactSyncEnabledPayload(syncEnabled: enabled))
         return try await decode(req, as: ContactSyncSettings.self)
     }
 
     // MARK: - Web UI config
 
     func webUIConfig() async throws -> WebUIConfig {
-        return try await decode(request("api/server/web-ui"), as: WebUIConfig.self)
+        try await decode(request("api/server/web-ui"), as: WebUIConfig.self)
     }
 
     @discardableResult
     func updateWebUIConfig(enabled: Bool? = nil, password: String? = nil, revokeSessions: Bool = false) async throws -> WebUIConfig {
-        var body: [String: Any] = ["revokeSessions": revokeSessions]
-        if let enabled { body["enabled"] = enabled }
-        if let password { body["password"] = password }
-        let req = try jsonRequest("api/server/web-ui", method: "PUT", body: body)
+        let req = try jsonRequest(
+            "api/server/web-ui",
+            method: "PUT",
+            body: WebUIUpdatePayload(enabled: enabled, password: password, revokeSessions: revokeSessions)
+        )
         return try await decode(req, as: WebUIConfig.self)
     }
 
     @discardableResult
     func revokeAllWebSessions() async throws -> WebUIConfig {
-        let req = request("api/server/web-ui/revoke-all", method: "POST")
-        return try await decode(req, as: WebUIConfig.self)
+        try await decode(request("api/server/web-ui/revoke-all", method: "POST"), as: WebUIConfig.self)
     }
 
-    /// A short-lived invitation returned by the local control API.
     struct PairingInvitation: Decodable {
         let pairingCode: String
         let expiresAt: Int64
         let tlsFingerprint: String
     }
+
     func createPairingCode() async throws -> PairingInvitation {
         try await decode(request("api/pairing/create", method: "POST"), as: PairingInvitation.self)
     }
 
     struct PairingStatus: Decodable { let state: String }
-    func pairingStatus(code: String) async throws -> String {
-        let req = try jsonRequest("api/pairing/status", method: "POST", body: ["pairingCode": code])
-        return try await decode(req, as: PairingStatus.self).state
+
+    func pairingStatus(code: String) async throws -> PairingState? {
+        let req = try jsonRequest("api/pairing/status", method: "POST", body: PairingCodePayload(pairingCode: code))
+        let raw = try await decode(req, as: PairingStatus.self).state
+        return PairingState(rawValue: raw)
     }
 
     func deleteDevice(deviceID: String) async throws {
@@ -379,34 +495,27 @@ struct APIClient {
 
     @discardableResult
     func renameDevice(deviceID: String, name: String) async throws -> DeviceInfo {
-        let body = try JSONSerialization.data(withJSONObject: ["name": name])
-        let req = request(segments: ["api", "devices", deviceID], method: "PATCH", body: body)
+        let req = try jsonRequest(segments: ["api", "devices", deviceID], method: "PATCH", body: RenameDevicePayload(name: name))
         return try await decode(req, as: DeviceSingleResponse.self).data
     }
 
     // MARK: - Test contact (offline loopback)
 
-    /// GET /api/test-contact — whether the offline test contact is on.
     func testContactInfo() async throws -> TestContactInfo {
-        return try await decode(request("api/test-contact"), as: TestContactInfo.self)
+        try await decode(request("api/test-contact"), as: TestContactInfo.self)
     }
 
-    /// PUT /api/test-contact — turn the offline test contact on or off.
     func setTestContact(enabled: Bool) async throws -> TestContactInfo {
-        let req = try jsonRequest("api/test-contact", method: "PUT", body: ["enabled": enabled])
+        let req = try jsonRequest("api/test-contact", method: "PUT", body: TestContactTogglePayload(enabled: enabled))
         _ = try await data(for: req)
-        // PUT returns {enabled}; re-read for the full info shape.
         return try await testContactInfo()
     }
 
-    /// POST /api/test-contact/inbound — inject a message *from* the test contact,
-    /// which pushes to the client like a received iMessage.
     func sendTestInbound(_ text: String) async throws {
-        let req = try jsonRequest("api/test-contact/inbound", method: "POST", body: ["text": text])
+        let req = try jsonRequest("api/test-contact/inbound", method: "POST", body: TestInboundPayload(text: text))
         _ = try await data(for: req)
     }
 
-    /// GET /api/chats/{guid}/messages — the conversation, newest first.
     func chatMessages(guid: String, limit: Int = 200) async throws -> [RecentMessage] {
         let req = request(segments: ["api", "chats", guid, "messages"], query: [URLQueryItem(name: "limit", value: "\(limit)")])
         return try await decode(req, as: RecentMessagesResponse.self).data
@@ -436,10 +545,10 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .badResponse: return L10n.localized( "Unexpected response from the server.")
+        case .badResponse: return L10n.localized("Unexpected response from the server.")
         case .status(let code, let message):
             if let message, !message.isEmpty { return "HTTP \(code): \(message)" }
-            return L10n.localized( "Server returned HTTP \(code).")
+            return L10n.localized("Server returned HTTP \(code).")
         }
     }
 }

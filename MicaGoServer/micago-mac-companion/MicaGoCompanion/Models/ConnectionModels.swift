@@ -1,7 +1,6 @@
 import Foundation
 
-// Codable mirrors of GET /api/server/urls and the public-url endpoints (v0.11).
-// Local + LAN are always-present derived endpoints; public is an optional extra.
+// Codable mirrors of GET /api/server/urls and the public-url endpoints.
 
 /// Tri-state reachability decoded from JSON `true`, `false`, or `"unknown"`.
 enum Reachability: Codable, Hashable {
@@ -34,14 +33,6 @@ enum Reachability: Codable, Hashable {
         case .unknown: try container.encode("unknown")
         }
     }
-
-    var label: String {
-        switch self {
-        case .yes: return "reachable"
-        case .no: return "unreachable"
-        case .unknown: return "unknown"
-        }
-    }
 }
 
 struct ConnectionEndpoint: Codable, Identifiable, Hashable {
@@ -56,7 +47,7 @@ struct ConnectionEndpoint: Codable, Identifiable, Hashable {
     var id: String { baseUrl }
 }
 
-struct PublicEndpoint: Codable {
+struct PublicEndpoint: Codable, Equatable {
     var enabled: Bool
     var kind: String?
     var baseUrl: String
@@ -66,18 +57,14 @@ struct PublicEndpoint: Codable {
     var verifyTls: Bool
 }
 
-struct ServerURLs: Codable {
-    // C25: loopback/local is no longer part of the connection flow — the only
-    // client-usable endpoints are LAN and the optional Public.
+struct ServerURLs: Codable, Equatable {
     var lan: [ConnectionEndpoint]
     var `public`: PublicEndpoint
     var preferredPairingEndpoint: String
-    /// C23: a revision that changes whenever the LAN/Public connection settings
-    /// change, so paired clients can refresh candidates without rescanning.
     var connectionRevision: String?
 }
 
-struct PublicURLCheckResult: Codable {
+struct PublicURLCheckResult: Codable, Equatable {
     var ok: Bool
     var reachable: Bool
     var status: Int

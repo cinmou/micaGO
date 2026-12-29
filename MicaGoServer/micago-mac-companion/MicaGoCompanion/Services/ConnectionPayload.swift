@@ -1,13 +1,36 @@
 import Foundation
 
-/// One connection candidate for the unified payload. `kind` is "lan" or
-/// "public" — the client treats the list generically.
-struct ConnectionCandidate {
+/// One connection candidate for the unified payload. `kind` is "lan" or "public".
+struct ConnectionCandidate: Codable, Equatable {
     let kind: String
     let baseUrl: String
     let wsUrl: String
     var vpn: Bool? = nil
 }
+
+struct PairingPayload: Codable, Equatable {
+    struct IndexedCandidate: Codable, Equatable {
+        let kind: String
+        let baseUrl: String
+        let wsUrl: String
+        let priority: Int
+        let vpn: Bool?
+    }
+
+    let version: Int
+    let tlsFingerprint: String
+    let expiresAt: Int64
+    let pairingCode: String
+    let serverName: String
+    let configRevision: String
+    let candidates: [IndexedCandidate]
+}
+
+private let pairingPayloadEncoder: JSONEncoder = {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return encoder
+}()
 
 /// Encodes the visible LAN routes and optional public route in a v4 invitation.
 /// Invalid or empty candidates produce "{}", which the UI treats as unavailable.
@@ -20,39 +43,34 @@ func unifiedConnectionPayload(
     tlsFingerprint: String,
     expiresAt: Int64
 ) -> String {
-    var candidates: [[String: Any]] = []
-    var priority = 1
-    func add(_ c: ConnectionCandidate) {
-        var row: [String: Any] = [
-            "kind": c.kind,
-            "baseUrl": c.baseUrl,
-            "wsUrl": c.wsUrl,
-            "priority": priority,
-        ]
-        if let vpn = c.vpn { row["vpn"] = vpn }
-        candidates.append(row)
-        priority += 1
+    var all = lanCandidates
+    if let publicCandidate { all.append(publicCandidate) }
+
+    guard !all.isEmpty, tlsFingerprint.count == 64, expiresAt > 0,
+          all.allSatisfy({ $0.baseUrl.hasPrefix("https://") && $0.wsUrl.hasPrefix("wss://") }) else {
+        return "{}"
     }
-    // LAN first (every LAN endpoint), then Public as the optional fallback.
-    for c in lanCandidates { add(c) }
-    if let publicCandidate { add(publicCandidate) }
 
-    guard !candidates.isEmpty, tlsFingerprint.count == 64, expiresAt > 0,
-          candidates.allSatisfy({
-              ($0["baseUrl"] as? String)?.hasPrefix("https://") == true &&
-              ($0["wsUrl"] as? String)?.hasPrefix("wss://") == true
-          }) else { return "{}" }
+    let indexed = all.enumerated().map { index, c in
+        PairingPayload.IndexedCandidate(
+            kind: c.kind,
+            baseUrl: c.baseUrl,
+            wsUrl: c.wsUrl,
+            priority: index + 1,
+            vpn: c.vpn
+        )
+    }
 
-    let obj: [String: Any] = [
-        "version": 4,
-        "tlsFingerprint": tlsFingerprint,
-        "expiresAt": expiresAt,
-        "pairingCode": pairingCode,
-        "serverName": serverName,
-        "configRevision": configRevision,
-        "candidates": candidates,
-    ]
-    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+    let payload = PairingPayload(
+        version: 4,
+        tlsFingerprint: tlsFingerprint,
+        expiresAt: expiresAt,
+        pairingCode: pairingCode,
+        serverName: serverName,
+        configRevision: configRevision,
+        candidates: indexed
+    )
+    guard let data = try? pairingPayloadEncoder.encode(payload),
           let json = String(data: data, encoding: .utf8) else {
         return "{}"
     }

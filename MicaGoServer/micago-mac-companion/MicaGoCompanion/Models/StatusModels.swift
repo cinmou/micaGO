@@ -1,9 +1,40 @@
 import Foundation
 
 // Codable mirrors of the server's GET /api/server/status payload.
-// See docs/reference/api.md and docs/platforms/macos.md.
 
-struct ServerStatus: Codable {
+enum PairingState: String, Codable, Equatable {
+    case idle
+    case active
+    case used
+    case expired
+    case invalidated
+}
+
+enum PermissionState: String, Codable, Equatable {
+    case ok
+    case denied
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PermissionState(rawValue: raw) ?? .unknown
+    }
+}
+
+enum MessageActionState: String, Codable, Equatable {
+    case missing
+    case notRunnable = "not_runnable"
+    case unsupportedSelectors = "unsupported_selectors"
+    case ready
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = MessageActionState(rawValue: raw) ?? .unknown
+    }
+}
+
+struct ServerStatus: Codable, Equatable {
     var ok: Bool
     var version: String
     var uptimeSeconds: Int64
@@ -14,23 +45,20 @@ struct ServerStatus: Codable {
     var notifications: NotificationStatus
     var devices: DevicesStatus
     var permissions: PermissionStatus
-    // Added by v0.11.x schema probing. Optional so older servers still decode.
     var capabilities: ServerCapabilities?
-    // C26: IMCore helper status for the advanced iMessage actions (edit/unsend/
-    // delete). Optional so pre-C26 servers still decode (absence → unavailable).
     var messageActions: MessageActionsStatus?
-    // Optional build details; absence leaves binary freshness unverified.
     var backend: BackendStatus?
+
+    func equalsIgnoringUptime(_ other: ServerStatus?) -> Bool {
+        guard var other else { return false }
+        other.uptimeSeconds = uptimeSeconds
+        return self == other
+    }
 }
 
-/// C26: whether the bundled IMCore helper that performs edit / unsend / delete is
-/// present and runnable. `available` is the gate; `reason` explains a missing or
-/// failing helper. Mirrors the server's `messageActions` status block.
-struct MessageActionsStatus: Codable {
+struct MessageActionsStatus: Codable, Equatable {
     var available: Bool
-    /// missing | not_runnable | unsupported_selectors | ready. Optional so a
-    /// pre-C28 server (no `state`) still decodes.
-    var state: String?
+    var state: MessageActionState?
     var edit: Bool
     var retract: Bool
     var delete: Bool
@@ -41,8 +69,7 @@ struct MessageActionsStatus: Codable {
     var platformWarning: String?
 }
 
-/// C17: identity of the running backend binary, from /api/server/status.
-struct BackendStatus: Codable {
+struct BackendStatus: Codable, Equatable {
     var version: String
     var commit: String
     var buildTime: String
@@ -56,8 +83,7 @@ struct BackendStatus: Codable {
     var chatDbImmutable: Bool
 }
 
-/// C17: live sync settings echoed by the server (backfill mode, service scope).
-struct SyncSettingsStatus: Codable {
+struct SyncSettingsStatus: Codable, Equatable {
     var backfillMode: String
     var recentMessagesPerChat: Int
     var includeIMessage: Bool
@@ -67,11 +93,11 @@ struct SyncSettingsStatus: Codable {
     var includeDebugInNormal: Bool
 }
 
-struct ServerCapabilities: Codable {
+struct ServerCapabilities: Codable, Equatable {
     var schema: SchemaCapabilities
 }
 
-struct SchemaCapabilities: Codable {
+struct SchemaCapabilities: Codable, Equatable {
     var editedMessages: Bool
     var unsentMessages: Bool
     var readStatus: Bool
@@ -81,32 +107,27 @@ struct SchemaCapabilities: Codable {
     var attachmentMetadata: Bool
 }
 
-struct AddressStatus: Codable {
+struct AddressStatus: Codable, Equatable {
     var listen: String
     var baseUrl: String
     var lan: [String]
 }
 
-struct AuthStatus: Codable {
+struct AuthStatus: Codable, Equatable {
     var enabled: Bool
 }
 
-struct SyncStatus: Codable {
-    // C11 live sync monitor. Optional so older servers still decode.
+struct SyncStatus: Codable, Equatable {
     var diagnostics: SyncDiagnostics?
-    // C17: settings the running backend actually loaded.
     var settings: SyncSettingsStatus?
 }
 
-/// Envelope for POST /api/sync/now (`{ok, diagnostics}`).
 struct SyncNowResponse: Codable {
     var ok: Bool
     var diagnostics: SyncDiagnostics
 }
 
-/// C11 live-sync diagnostics surfaced by GET /api/server/status (and the
-/// POST /api/sync/now response). No tokens or full message text.
-struct SyncDiagnostics: Codable {
+struct SyncDiagnostics: Codable, Equatable {
     var lastStartedAt: Int64?
     var lastCompletedAt: Int64?
     var lastDurationMillis: Int64?
@@ -139,7 +160,7 @@ struct SyncDiagnostics: Codable {
     }
 }
 
-struct NotificationStatus: Codable {
+struct NotificationStatus: Codable, Equatable {
     var enabled: Bool
     var provider: String
     var preview: String
@@ -153,16 +174,15 @@ struct NotificationStatus: Codable {
     var unifiedPushVapidPublicKey: String?
 }
 
-struct DevicesStatus: Codable {
+struct DevicesStatus: Codable, Equatable {
     var count: Int
 }
 
-// GET /api/server/connections -> { "data": [ActiveConnectionInfo] }
 struct ActiveConnectionListResponse: Codable {
     var data: [ActiveConnectionInfo]
 }
 
-struct ActiveConnectionInfo: Codable, Identifiable {
+struct ActiveConnectionInfo: Codable, Identifiable, Equatable {
     var id: String
     var clientName: String?
     var clientType: String?
@@ -181,7 +201,6 @@ struct ActiveConnectionInfo: Codable, Identifiable {
     }
 
     var subtitle: String {
-        // The client runtime ("flutter") isn't useful to the user — omit it.
         var parts: [String] = []
         if let platform, !platform.isEmpty { parts.append(platform) }
         if let appVersion, !appVersion.isEmpty { parts.append("micaGO \(appVersion)") }
@@ -197,27 +216,30 @@ struct ActiveConnectionInfo: Codable, Identifiable {
         Self.relativeTime(lastSeenAt)
     }
 
+    private static let shortRelativeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return formatter
+    }()
+
     private static func relativeTime(_ millis: Int64) -> String {
         guard millis > 0 else { return "unknown" }
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000)
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: Date())
+        return shortRelativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }
 
-struct PermissionStatus: Codable {
+struct PermissionStatus: Codable, Equatable {
     var fullDiskAccess: PermissionCheck
     var attachments: PermissionCheck
     var automation: PermissionCheck
 }
 
-struct PermissionCheck: Codable {
-    var status: String   // "ok" | "denied" | "unknown"
+struct PermissionCheck: Codable, Equatable {
+    var status: PermissionState
     var detail: String?
 }
 
-// GET /api/server/stats?days=7 -> ServerStatsResponse
 struct ServerStatsResponse: Codable, Equatable {
     var days: Int
     var todayCount: Int
@@ -251,7 +273,6 @@ struct TopContactStat: Codable, Equatable, Identifiable {
     var id: String { chatGuid }
 }
 
-// GET /api/devices -> { "data": [DeviceInfo] }
 struct DeviceListResponse: Codable {
     var data: [DeviceInfo]
 }
@@ -260,7 +281,7 @@ struct DeviceSingleResponse: Codable {
     var data: DeviceInfo
 }
 
-struct DeviceInfo: Codable, Identifiable {
+struct DeviceInfo: Codable, Identifiable, Equatable {
     var id: String
     var name: String
     var platform: String
@@ -269,46 +290,12 @@ struct DeviceInfo: Codable, Identifiable {
     var mode: String?
     var pushProvider: String
     var pushEnabled: Bool
-    /// UnifiedPush distributor host (e.g. ntfy.example.com, fcm.googleapis.com).
     var pushEndpointHost: String?
     var background: Bool?
     var connected: Bool?
     var lastSeenAt: Int64?
     var createdAt: Int64
     var updatedAt: Int64
-
-    /// "{name} - micaGO {version}" — the card's main line (C21u).
-    var displayTitle: String {
-        if let v = appVersion, !v.isEmpty {
-            return "\(name) - micaGO \(v)"
-        }
-        return name
-    }
-
-    /// "LAN" / "LAN + Public" for the secondary line.
-    var modeLabel: String {
-        switch mode {
-        case "lan_public": return "LAN + Public"
-        default: return "LAN"
-        }
-    }
-
-    /// Push capability, shown plainly when not configured (C21u/C22).
-    var pushLabel: String {
-        if pushProvider == "none" || pushProvider.isEmpty {
-            return "not configured"
-        }
-        guard pushEnabled else { return "disabled" }
-        if pushProvider == "unifiedpush", let host = pushEndpointHost, !host.isEmpty {
-            return "enabled (UnifiedPush via \(host))"
-        }
-        return "enabled (\(pushProvider))"
-    }
-
-    /// Background (FCM wake) capability for the secondary line (C22).
-    var backgroundLabel: String {
-        (background ?? false) ? "enabled" : "disabled"
-    }
 
     var platformAssetName: String? {
         switch platform.lowercased() {
@@ -355,7 +342,7 @@ struct DeviceInfo: Codable, Identifiable {
         return raw.hasPrefix("v") ? raw : "v\(raw)"
     }
 
-    /// Concise push status for the paired-device row (no mode/background noise).
+    /// Concise push status for paired-device and notification status rows.
     var compactPushLabel: String {
         if pushProvider == "none" || pushProvider.isEmpty {
             return L10n.tr("devices.push.none")
@@ -377,9 +364,6 @@ struct DeviceInfo: Codable, Identifiable {
         }
     }
 
-    /// Desktop clients (Windows / Linux / macOS) receive live notifications over
-    /// WebSocket rather than mobile push, so omit "Push: Not configured" unless
-    /// a push provider was actually registered.
     var showsPushStatus: Bool {
         let p = platform.lowercased()
         if p == "web" || p.contains("win") || p.contains("linux") || p.contains("mac") || p.contains("darwin") {
@@ -388,7 +372,6 @@ struct DeviceInfo: Codable, Identifiable {
         return true
     }
 
-    /// Secondary metadata line: version + push (when applicable).
     var compactMetaLine: String {
         var parts: [String] = []
         if let v = versionLabel {
@@ -403,12 +386,15 @@ struct DeviceInfo: Codable, Identifiable {
     var isConnected: Bool { connected ?? false }
     var awaitingRegistration: Bool { platform == "unknown" && lastSeenAt == nil && !isConnected }
 
-    /// Human "last connected" string from `lastSeenAt`.
+    private static let abbreviatedRelativeFormatter: RelativeDateTimeFormatter = {
+        let fmt = RelativeDateTimeFormatter()
+        fmt.unitsStyle = .abbreviated
+        return fmt
+    }()
+
     var lastConnectedLabel: String {
         guard let ms = lastSeenAt else { return "never" }
         let date = Date(timeIntervalSince1970: Double(ms) / 1000.0)
-        let fmt = RelativeDateTimeFormatter()
-        fmt.unitsStyle = .abbreviated
-        return fmt.localizedString(for: date, relativeTo: Date())
+        return Self.abbreviatedRelativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }

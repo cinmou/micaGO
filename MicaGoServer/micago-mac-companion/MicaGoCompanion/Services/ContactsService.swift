@@ -69,16 +69,6 @@ final class ContactsStore: ObservableObject {
 
     var isAuthorized: Bool { status == .authorized }
 
-    var statusDescription: String {
-        switch status {
-        case .notDetermined: return "not requested"
-        case .restricted: return "restricted"
-        case .denied: return "denied"
-        case .authorized: return "authorized"
-        @unknown default: return "unknown"
-        }
-    }
-
     func refreshStatus() {
         status = CNContactStore.authorizationStatus(for: .contacts)
     }

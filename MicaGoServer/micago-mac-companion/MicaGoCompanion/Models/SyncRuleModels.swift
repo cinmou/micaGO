@@ -1,22 +1,72 @@
 import Foundation
 
-// Codable mirrors of the v0.11.3 sync-control API.
-// See docs/features/messaging.md.
+// Codable mirrors of the sync-control API.
+
+enum RuleTargetKind: String, Codable, Hashable, ExpressibleByStringLiteral {
+    case chat
+    case handle
+
+    init(stringLiteral value: String) {
+        self = RuleTargetKind(rawValue: value) ?? .chat
+    }
+}
+
+enum SyncMode: String, Codable, Hashable {
+    case allow
+    case block
+    case inherit
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = SyncMode(rawValue: raw) ?? .inherit
+    }
+}
+
+enum PushMode: String, Codable, Hashable {
+    case enabled
+    case muted
+    case inherit
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PushMode(rawValue: raw) ?? .inherit
+    }
+}
+
+enum DefaultSyncPolicy: String, Codable, Hashable {
+    case allowAll = "allow_all"
+    case blockAll = "block_all"
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = raw == Self.blockAll.rawValue ? .blockAll : .allowAll
+    }
+}
+
+enum DefaultPushPolicy: String, Codable, Hashable {
+    case enabled
+    case muted
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = raw == Self.muted.rawValue ? .muted : .enabled
+    }
+}
 
 struct SyncRule: Codable, Identifiable, Hashable {
-    var targetKind: String   // "chat" | "handle"
+    var targetKind: RuleTargetKind
     var targetValue: String
-    var syncMode: String     // "allow" | "block" | "inherit"
-    var pushMode: String     // "enabled" | "muted" | "inherit"
+    var syncMode: SyncMode
+    var pushMode: PushMode
     var createdAt: Int64
     var updatedAt: Int64
 
-    var id: String { "\(targetKind):\(targetValue)" }
+    var id: String { "\(targetKind.rawValue):\(targetValue)" }
 }
 
 struct SyncRulesResponse: Codable, Equatable {
-    var defaultSyncPolicy: String   // "allow_all" | "block_all"
-    var defaultPushPolicy: String   // "enabled" | "muted"
+    var defaultSyncPolicy: DefaultSyncPolicy
+    var defaultPushPolicy: DefaultPushPolicy
     var rules: [SyncRule]
 }
 
@@ -30,44 +80,19 @@ struct SyncSettings: Codable, Equatable {
     var includeDebugInNormal: Bool
     var allowSmsSend: Bool
 
-    static let defaults = SyncSettings(backfillMode: "hybrid",
-                                       recentMessagesPerChat: 200,
-                                       includeIMessage: true,
-                                       includeSMS: true,
-                                       includeRCS: true,
-                                       includeUnknown: false,
-                                       includeDebugInNormal: false,
-                                       allowSmsSend: false)
+    static let defaults = SyncSettings(
+        backfillMode: "hybrid",
+        recentMessagesPerChat: 200,
+        includeIMessage: true,
+        includeSMS: true,
+        includeRCS: true,
+        includeUnknown: false,
+        includeDebugInNormal: false,
+        allowSmsSend: false
+    )
+}
 
-    enum CodingKeys: String, CodingKey {
-        case backfillMode
-        case recentMessagesPerChat
-        case includeIMessage
-        case includeSMS
-        case includeRCS
-        case includeUnknown
-        case includeDebugInNormal
-        case allowSmsSend
-    }
-
-    init(backfillMode: String,
-         recentMessagesPerChat: Int,
-         includeIMessage: Bool,
-         includeSMS: Bool,
-         includeRCS: Bool,
-         includeUnknown: Bool,
-         includeDebugInNormal: Bool,
-         allowSmsSend: Bool) {
-        self.backfillMode = backfillMode
-        self.recentMessagesPerChat = recentMessagesPerChat
-        self.includeIMessage = includeIMessage
-        self.includeSMS = includeSMS
-        self.includeRCS = includeRCS
-        self.includeUnknown = includeUnknown
-        self.includeDebugInNormal = includeDebugInNormal
-        self.allowSmsSend = allowSmsSend
-    }
-
+extension SyncSettings {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         backfillMode = try c.decode(String.self, forKey: .backfillMode)
@@ -91,7 +116,7 @@ struct RecentMessagesResponse: Codable {
     var data: [RecentMessage]
 }
 
-struct RecentMessage: Codable, Identifiable {
+struct RecentMessage: Codable, Identifiable, Equatable {
     var guid: String
     var text: String?
     var isFromMe: Bool

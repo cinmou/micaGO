@@ -1,474 +1,7 @@
 import SwiftUI
 import AppKit
 
-// MARK: - Unified rule tier & models
-
-/// Mutually exclusive per-target tier shown in the unified list.
-/// - Blacklist mode (`allow_all`): `.mute` | `.hide` | `.block`
-/// - Whitelist mode (`block_all`): `.normal` | `.mute` | `.hide`
-enum SyncRuleTier: String, Hashable {
-    case normal // allow sync + normal push (whitelist mode)
-    case mute   // sync (allow/inherit) + push muted
-    case hide   // sync (allow/inherit) + hidden across devices (chats only)
-    case block  // stop syncing new messages (blacklist mode)
-
-    var label: String {
-        switch self {
-        case .normal: return L10n.tr("sync.tier.normal")
-        case .mute: return L10n.tr("sync.tier.mute")
-        case .hide: return L10n.tr("sync.tier.hide")
-        case .block: return L10n.tr("sync.tier.block")
-        }
-    }
-}
-
-struct RuleTargetRef: Identifiable, Hashable {
-    let kind: String   // "chat" | "handle"
-    let value: String  // chat GUID or raw/normalized handle
-    var id: String { "\(kind):\(value)" }
-}
-
-struct UnifiedRuleEntry: Identifiable, Hashable {
-    let kind: String   // "chat" | "handle"
-    let value: String
-    let title: String
-    let subtitle: String
-    let tier: SyncRuleTier
-
-    var id: String { "\(kind):\(value)" }
-    var target: RuleTargetRef { RuleTargetRef(kind: kind, value: value) }
-}
-
-// MARK: - Isolated Sync Control Store (immune to 3s status polling)
-
-@MainActor
-final class SyncControlStore: ObservableObject {
-    @Published private(set) var syncRules: SyncRulesResponse?
-    @Published private(set) var chatsList: [ChatSummary] = []
-    @Published private(set) var savedSettings: SyncSettings = .defaults
-    @Published var draftSettings: SyncSettings = .defaults
-    @Published private(set) var busy = false
-    @Published private(set) var debugFlagsBusy = false
-    @Published private(set) var syncNowBusy = false
-    @Published private(set) var loadError: String?
-    @Published private(set) var actionError: String?
-
-    // Mirrored selectively from AppModel only when values actually change.
-    @Published private(set) var reachable = false
-    @Published private(set) var lastSyncError: String?
-
-    // O(1) lookup caches rebuilt only when data changes.
-    private(set) var chatsByGuid: [String: ChatSummary] = [:]
-    private(set) var rulesById: [String: SyncRule] = [:]
-    private var settingsLoaded = false
-
-    var isAllowlistMode: Bool {
-        (syncRules?.defaultSyncPolicy ?? "allow_all") == "block_all"
-    }
-
-    /// Compares only the user-facing sync settings managed on the Sync Control page.
-    /// Debug flags (`includeUnknown`, `includeDebugInNormal`) are saved directly on the Debug page.
-    var isSettingsDirty: Bool {
-        draftSettings.backfillMode != savedSettings.backfillMode
-            || draftSettings.recentMessagesPerChat != savedSettings.recentMessagesPerChat
-            || draftSettings.includeIMessage != savedSettings.includeIMessage
-            || draftSettings.includeSMS != savedSettings.includeSMS
-            || draftSettings.includeRCS != savedSettings.includeRCS
-            || draftSettings.allowSmsSend != savedSettings.allowSmsSend
-    }
-
-    func updateEnvironment(reachable: Bool, lastSyncError: String?) {
-        if self.reachable != reachable { self.reachable = reachable }
-        let normalizedErr = (lastSyncError?.isEmpty == false) ? lastSyncError : nil
-        if self.lastSyncError != normalizedErr { self.lastSyncError = normalizedErr }
-    }
-
-    func setSyncNowBusy(_ value: Bool) {
-        if syncNowBusy != value { syncNowBusy = value }
-    }
-
-    func setActionError(_ message: String?) {
-        if actionError != message { actionError = message }
-    }
-
-    func discardDraftSettings() {
-        draftSettings = savedSettings
-    }
-
-    func storedRule(kind: String, value: String) -> SyncRule? {
-        if let exact = rulesById["\(kind):\(value)"] { return exact }
-        if kind == "handle" {
-            let norm = ContactsStore.normalize(value)
-            return rulesById["handle:\(norm)"]
-        }
-        return nil
-    }
-
-    private func applyRules(_ next: SyncRulesResponse?) {
-        guard syncRules != next else { return }
-        syncRules = next
-        var map: [String: SyncRule] = [:]
-        if let rules = next?.rules {
-            map.reserveCapacity(rules.count)
-            for rule in rules {
-                map[rule.id] = rule
-            }
-        }
-        rulesById = map
-    }
-
-    private func applyChats(_ next: [ChatSummary]) {
-        guard chatsList != next else { return }
-        chatsList = next
-        chatsByGuid = Dictionary(uniqueKeysWithValues: next.map { ($0.guid, $0) })
-    }
-
-    private func applyFetchedSettings(_ fetched: SyncSettings) {
-        let wasDirty = isSettingsDirty
-        savedSettings = fetched
-        settingsLoaded = true
-        if !wasDirty {
-            draftSettings = fetched
-        } else {
-            // Preserve user's unsaved sync-control edits while reflecting latest debug flags.
-            draftSettings.includeUnknown = fetched.includeUnknown
-            draftSettings.includeDebugInNormal = fetched.includeDebugInNormal
-        }
-    }
-
-    func load(model: AppModel) async {
-        guard let client = model.apiClient else {
-            loadError = L10n.tr("sync.notConnected")
-            return
-        }
-        var failures: [String] = []
-        do { applyRules(try await client.syncRules()) }
-        catch { failures.append("sync rules — \(error.localizedDescription)") }
-        do { applyFetchedSettings(try await client.syncSettings()) }
-        catch { failures.append("sync settings — \(error.localizedDescription)") }
-        do { applyChats(try await client.chats()) }
-        catch { failures.append("chats — \(error.localizedDescription)") }
-
-        await model.chatPreferences.sync(client: client)
-
-        actionError = nil
-        if failures.isEmpty {
-            loadError = nil
-        } else {
-            loadError = L10n.tr("sync.requestsFailed") + "\n"
-                + failures.map { "• \($0)" }.joined(separator: "\n")
-        }
-    }
-
-    /// Loads current sync settings for the Debug page without needing Sync Control to open first.
-    func loadSettingsForDebug(model: AppModel) async {
-        guard let client = model.apiClient else { return }
-        if let fetched = try? await client.syncSettings() {
-            applyFetchedSettings(fetched)
-        }
-    }
-
-    /// Updates debug-only sync flags from the Debug page without disturbing user-facing settings.
-    func saveDebugFlags(includeUnknown: Bool, includeDebugInNormal: Bool, model: AppModel) async -> String? {
-        guard let client = model.apiClient else { return L10n.tr("sync.notConnected") }
-        debugFlagsBusy = true
-        defer { debugFlagsBusy = false }
-        do {
-            var base = settingsLoaded ? savedSettings : (try await client.syncSettings())
-            base.includeUnknown = includeUnknown
-            base.includeDebugInNormal = includeDebugInNormal
-            let resp = try await client.putSyncSettings(base)
-            applyFetchedSettings(resp.settings)
-            if let d = resp.diagnostics { model.lastSyncDiagnostics = d }
-            return nil
-        } catch {
-            return error.localizedDescription
-        }
-    }
-
-    func saveSettings(model: AppModel) async {
-        guard let client = model.apiClient else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            var payload = draftSettings
-            // Keep latest debug flags from savedSettings so Sync Control never clobbers Debug changes.
-            payload.includeUnknown = savedSettings.includeUnknown
-            payload.includeDebugInNormal = savedSettings.includeDebugInNormal
-            let resp = try await client.putSyncSettings(payload)
-            savedSettings = resp.settings
-            draftSettings = resp.settings
-            settingsLoaded = true
-            if let d = resp.diagnostics { model.lastSyncDiagnostics = d }
-            actionError = nil
-            await load(model: model)
-        } catch {
-            actionError = error.localizedDescription
-        }
-    }
-
-    func saveDefaultPolicy(_ policy: String, model: AppModel) async {
-        guard let client = model.apiClient else { return }
-        guard (syncRules?.defaultSyncPolicy ?? "allow_all") != policy else { return }
-        busy = true
-        defer { busy = false }
-        let pushPolicy = syncRules?.defaultPushPolicy ?? "enabled"
-        do {
-            applyRules(try await client.setSyncPolicy(defaultSync: policy, defaultPush: pushPolicy))
-            actionError = nil
-        } catch {
-            actionError = error.localizedDescription
-        }
-    }
-
-    func applyTier(_ tier: SyncRuleTier, to targets: [RuleTargetRef], model: AppModel) async {
-        guard let client = model.apiClient, !targets.isEmpty else { return }
-        busy = true
-        defer { busy = false }
-
-        let allowlist = isAllowlistMode
-        var hiddenUpdates: [(String, Bool)] = []
-        var latestRules = syncRules
-        var firstError: String?
-
-        for target in targets {
-            let effectiveTier: SyncRuleTier = (tier == .hide && target.kind == "handle") ? .mute : tier
-            let isChat = target.kind == "chat"
-            let currentlyHidden = isChat && model.chatPreferences.hidden.contains(target.value)
-            let hasStoredRule = storedRule(kind: target.kind, value: target.value) != nil
-
-            let desiredSync: String?
-            let desiredPush: String?
-            let desiredHidden: Bool
-
-            if allowlist {
-                switch effectiveTier {
-                case .normal:
-                    desiredSync = "allow"
-                    desiredPush = "inherit"
-                    desiredHidden = false
-                case .mute:
-                    desiredSync = "allow"
-                    desiredPush = "muted"
-                    desiredHidden = false
-                case .hide:
-                    desiredSync = "allow"
-                    desiredPush = "inherit"
-                    desiredHidden = true
-                case .block:
-                    desiredSync = "block"
-                    desiredPush = "inherit"
-                    desiredHidden = false
-                }
-            } else {
-                switch effectiveTier {
-                case .mute:
-                    desiredSync = "inherit"
-                    desiredPush = "muted"
-                    desiredHidden = false
-                case .hide:
-                    desiredSync = nil
-                    desiredPush = nil
-                    desiredHidden = true
-                case .block:
-                    desiredSync = "block"
-                    desiredPush = "inherit"
-                    desiredHidden = false
-                case .normal:
-                    desiredSync = nil
-                    desiredPush = nil
-                    desiredHidden = false
-                }
-            }
-
-            do {
-                if let s = desiredSync, let p = desiredPush {
-                    latestRules = try await client.putSyncRule(
-                        targetKind: target.kind,
-                        targetValue: target.value,
-                        syncMode: s,
-                        pushMode: p
-                    )
-                } else if hasStoredRule {
-                    let storedValue = storedRule(kind: target.kind, value: target.value)?.targetValue ?? target.value
-                    latestRules = try await client.deleteSyncRule(
-                        targetKind: target.kind,
-                        targetValue: storedValue
-                    )
-                }
-            } catch {
-                if firstError == nil { firstError = error.localizedDescription }
-            }
-
-            if isChat && currentlyHidden != desiredHidden {
-                hiddenUpdates.append((target.value, desiredHidden))
-            }
-        }
-
-        applyRules(latestRules)
-        if !hiddenUpdates.isEmpty {
-            await model.chatPreferences.setHiddenBatch(hiddenUpdates, client: client)
-        }
-        actionError = firstError
-    }
-
-    func removeTargets(_ targets: [RuleTargetRef], model: AppModel) async {
-        guard let client = model.apiClient, !targets.isEmpty else { return }
-        busy = true
-        defer { busy = false }
-
-        var hiddenUpdates: [(String, Bool)] = []
-        var latestRules = syncRules
-        var firstError: String?
-
-        for target in targets {
-            if let existing = storedRule(kind: target.kind, value: target.value) {
-                do {
-                    latestRules = try await client.deleteSyncRule(
-                        targetKind: existing.targetKind,
-                        targetValue: existing.targetValue
-                    )
-                } catch {
-                    if firstError == nil { firstError = error.localizedDescription }
-                }
-            }
-            if target.kind == "chat" && model.chatPreferences.hidden.contains(target.value) {
-                hiddenUpdates.append((target.value, false))
-            }
-        }
-
-        applyRules(latestRules)
-        if !hiddenUpdates.isEmpty {
-            await model.chatPreferences.setHiddenBatch(hiddenUpdates, client: client)
-        }
-        actionError = firstError
-    }
-
-    /// Builds the deduplicated unified rules/allowlist entries in O(R + H).
-    func unifiedEntries(hiddenGuids: Set<String>, contacts: ContactsStore) -> [UnifiedRuleEntry] {
-        let allowlist = isAllowlistMode
-        var entriesById: [String: UnifiedRuleEntry] = [:]
-
-        if allowlist {
-            for rule in syncRules?.rules ?? [] where rule.syncMode == "allow" {
-                let tier: SyncRuleTier
-                if rule.targetKind == "chat" && hiddenGuids.contains(rule.targetValue) {
-                    tier = .hide
-                } else if rule.pushMode == "muted" {
-                    tier = .mute
-                } else {
-                    tier = .normal
-                }
-                let (title, subtitle) = displayInfo(kind: rule.targetKind, value: rule.targetValue, contacts: contacts)
-                let entry = UnifiedRuleEntry(
-                    kind: rule.targetKind,
-                    value: rule.targetValue,
-                    title: title,
-                    subtitle: subtitle,
-                    tier: tier
-                )
-                entriesById[entry.id] = entry
-            }
-        } else {
-            for rule in syncRules?.rules ?? [] {
-                let isChatHidden = rule.targetKind == "chat" && hiddenGuids.contains(rule.targetValue)
-                let tier: SyncRuleTier?
-                if rule.syncMode == "block" {
-                    tier = .block
-                } else if isChatHidden {
-                    tier = .hide
-                } else if rule.pushMode == "muted" {
-                    tier = .mute
-                } else {
-                    tier = nil
-                }
-                guard let tier else { continue }
-                let (title, subtitle) = displayInfo(kind: rule.targetKind, value: rule.targetValue, contacts: contacts)
-                let entry = UnifiedRuleEntry(
-                    kind: rule.targetKind,
-                    value: rule.targetValue,
-                    title: title,
-                    subtitle: subtitle,
-                    tier: tier
-                )
-                entriesById[entry.id] = entry
-            }
-
-            for guid in hiddenGuids {
-                let id = "chat:\(guid)"
-                guard entriesById[id] == nil else { continue }
-                let (title, subtitle) = displayInfo(kind: "chat", value: guid, contacts: contacts)
-                entriesById[id] = UnifiedRuleEntry(
-                    kind: "chat",
-                    value: guid,
-                    title: title,
-                    subtitle: subtitle,
-                    tier: .hide
-                )
-            }
-        }
-
-        return entriesById.values.sorted { lhs, rhs in
-            let cmp = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
-            if cmp != .orderedSame { return cmp == .orderedAscending }
-            return lhs.id < rhs.id
-        }
-    }
-
-    func displayInfo(kind: String, value: String, contacts: ContactsStore) -> (title: String, subtitle: String) {
-        if kind == "chat" {
-            if let chat = chatsByGuid[value] {
-                return chatDisplayInfo(chat, contacts: contacts)
-            }
-            let (service, ident, isGroup) = parseChatGuid(value)
-            let resolved = (!isGroup && !ident.isEmpty) ? (contacts.displayName(forHandle: ident) ?? ident) : value
-            let sub = formatSubtitle(service: service, detail: resolved == ident ? nil : ident, isGroup: isGroup)
-            return (resolved, sub)
-        } else {
-            if let name = contacts.displayName(forHandle: value) {
-                return (name, value)
-            }
-            return (value, "")
-        }
-    }
-
-    func chatDisplayInfo(_ chat: ChatSummary, contacts: ContactsStore) -> (title: String, subtitle: String) {
-        let (service, parsedIdent, isGroup) = parseChatGuid(chat.guid)
-        let ident = (chat.chatIdentifier?.isEmpty == false) ? chat.chatIdentifier! : parsedIdent
-
-        let title: String
-        if let display = chat.displayName, !display.isEmpty {
-            title = display
-        } else if !isGroup, !ident.isEmpty, let contactName = contacts.displayName(forHandle: ident) {
-            title = contactName
-        } else {
-            title = chat.label
-        }
-
-        let detail = (title == ident || isGroup) ? nil : ident
-        let subtitle = formatSubtitle(service: service, detail: detail, isGroup: isGroup)
-        return (title, subtitle)
-    }
-
-    private func parseChatGuid(_ guid: String) -> (service: String?, identifier: String, isGroup: Bool) {
-        let parts = guid.split(separator: ";", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return (nil, guid, false) }
-        let service = String(parts[0])
-        let kindFlag = String(parts[1])
-        let identifier = String(parts[2])
-        return (service.isEmpty ? nil : service, identifier, kindFlag == "+")
-    }
-
-    private func formatSubtitle(service: String?, detail: String?, isGroup: Bool) -> String {
-        var parts: [String] = []
-        if let service, !service.isEmpty { parts.append(service) }
-        if isGroup { parts.append("Group") }
-        if let detail, !detail.isEmpty { parts.append(detail) }
-        return parts.joined(separator: " · ")
-    }
-}
-
-// MARK: - Sync Control Page (Native macOS controls matching Dashboard, Connections, Notifications & Settings)
+// MARK: - Sync Control Page
 
 struct SyncControlPage: View {
     @ObservedObject var store: SyncControlStore
@@ -481,20 +14,7 @@ struct SyncControlPage: View {
     var body: some View {
         Group {
             if let err = store.actionError {
-                SectionCard(title: "") {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        Text(err)
-                            .font(.callout)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button { store.setActionError(nil) } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
+                AppErrorBanner(message: err, onDismiss: { store.setActionError(nil) })
             }
 
             if let err = store.loadError {
@@ -523,7 +43,7 @@ struct SyncControlPage: View {
             await store.load(model: model)
             await contacts.loadIfAuthorized()
             if contacts.isAuthorized {
-                await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash)
+                await model.syncContactCacheIfNeeded(contacts: contacts)
             }
         }
         .sheet(isPresented: $showingAddSheet) {
@@ -570,7 +90,7 @@ private struct PreferencesConflictBanner: View {
     let model: AppModel
 
     var body: some View {
-        SectionCard(title: "") {
+        SectionCard {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(preferences.errorMessage ?? L10n.tr(preferences.errorKey ?? "prefs.conflict"))
@@ -603,7 +123,7 @@ private struct UnsavedSyncSettingsBanner: View {
     let model: AppModel
 
     var body: some View {
-        SectionCard(title: "") {
+        SectionCard {
             HStack(spacing: 8) {
                 Circle()
                     .fill(Color.orange)
@@ -639,27 +159,13 @@ private struct ContactsCompactCard: View {
     @EnvironmentObject var contacts: ContactsStore
     @State private var refreshing = false
 
-    private var matchedChatCount: Int {
-        guard contacts.isAuthorized else { return 0 }
-        var count = 0
-        for chat in store.chatsList {
-            if let ident = chat.chatIdentifier, !ident.isEmpty,
-               contacts.displayName(forHandle: ident) != nil {
-                count += 1
-            }
-        }
-        return count
-    }
-
     private var updatedTimeText: String? {
         guard let date = contacts.lastRefreshedAt else { return nil }
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
-        return String(format: L10n.tr("sync.contacts.updatedAt"), f.string(from: date))
+        return String(format: L10n.tr("sync.contacts.updatedAt"), AppDateFormatters.timeOfDay(date))
     }
 
     var body: some View {
-        SectionCard(title: "") {
+        SectionCard {
             HStack(spacing: 10) {
                 Text(L10n.tr("sync.contacts"))
                     .font(.title3).fontWeight(.semibold)
@@ -696,7 +202,7 @@ private struct ContactsCompactCard: View {
                             refreshing = true
                             defer { refreshing = false }
                             await contacts.load()
-                            await model.syncContactCache(contacts.serverEntries, avatars: contacts.avatarUploadsByHash)
+                            await model.syncContactCacheIfNeeded(contacts: contacts)
                         }
                     } label: {
                         Label(L10n.tr("sync.contacts.refresh"), systemImage: "arrow.clockwise")
@@ -707,6 +213,7 @@ private struct ContactsCompactCard: View {
             }
 
             if contacts.isAuthorized {
+                let matched = store.matchedChatCount(contacts: contacts)
                 Divider()
                 HStack(spacing: 0) {
                     contactMetricCell(
@@ -723,7 +230,7 @@ private struct ContactsCompactCard: View {
                     Divider().frame(height: 30)
                     contactMetricCell(
                         title: L10n.tr("sync.contacts.metricMatchedChats"),
-                        value: store.chatsList.isEmpty ? "—" : "\(matchedChatCount) / \(store.chatsList.count)",
+                        value: store.chatsList.isEmpty ? "—" : "\(matched) / \(store.chatsList.count)",
                         leadingPadding: 14
                     )
                 }
@@ -739,13 +246,13 @@ private struct ContactsCompactCard: View {
                     }
                     Spacer()
                     Toggle("", isOn: Binding(
-                        get: { model.contactSyncEnabled },
-                        set: { next in Task { await model.setContactSyncEnabled(next) } }
+                        get: { store.contactSyncEnabled },
+                        set: { next in Task { await store.setContactSyncEnabled(next, model: model) } }
                     ))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .disabled(model.contactSyncBusy || !model.reachable)
+                    .disabled(store.contactSyncBusy || !store.reachable)
                 }
             }
 
@@ -781,7 +288,7 @@ private struct HistoryFetchCard: View {
     private let limits = [50, 100, 200, 500]
 
     var body: some View {
-        SectionCard(title: "") {
+        SectionCard {
             HStack(spacing: 8) {
                 Text(L10n.tr("sync.history.title"))
                     .font(.title3).fontWeight(.semibold)
@@ -835,7 +342,7 @@ private struct SourcesAndPolicyCard: View {
     let model: AppModel
 
     var body: some View {
-        SectionCard(title: "") {
+        SectionCard {
             HStack(spacing: 8) {
                 Text(L10n.tr("sync.sources.title"))
                     .font(.title3).fontWeight(.semibold)
@@ -864,11 +371,11 @@ private struct SourcesAndPolicyCard: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Picker("", selection: Binding(
-                    get: { store.syncRules?.defaultSyncPolicy ?? "allow_all" },
+                    get: { store.syncRules?.defaultSyncPolicy ?? .allowAll },
                     set: { next in Task { await store.saveDefaultPolicy(next, model: model) } }
                 )) {
-                    Text(L10n.tr("sync.policy.allowAll")).tag("allow_all")
-                    Text(L10n.tr("sync.policy.blockAll")).tag("block_all")
+                    Text(L10n.tr("sync.policy.allowAll")).tag(DefaultSyncPolicy.allowAll)
+                    Text(L10n.tr("sync.policy.blockAll")).tag(DefaultSyncPolicy.blockAll)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -879,7 +386,7 @@ private struct SourcesAndPolicyCard: View {
     }
 }
 
-// MARK: - Card 4: Rules / Allowlist (Native segmented filter & row pickers, matching Dashboard & Settings)
+// MARK: - Card 4: Rules / Allowlist
 
 private struct UnifiedRulesCard: View {
     @ObservedObject var store: SyncControlStore
@@ -890,7 +397,7 @@ private struct UnifiedRulesCard: View {
 
     private let pageSize = 10
 
-    @AppStorage("syncControl.rulesFilter") private var filterSelection = "all" // "all" | SyncRuleTier.rawValue
+    @AppStorage(AppDefaultsKey.syncControlRulesFilter) private var filterSelection = "all"
     @State private var searchQuery = ""
     @State private var currentPage = 0
     @State private var batchMode = false
@@ -909,8 +416,7 @@ private struct UnifiedRulesCard: View {
         let showSearch = allEntries.count > pageSize
         let showPagination = filteredEntries.count > pageSize
 
-        SectionCard(title: "") {
-            // Header — matches DashboardDevicesCard
+        SectionCard {
             HStack(spacing: 8) {
                 Text(allowlist ? L10n.tr("sync.rules.whitelistTitle") : L10n.tr("sync.rules.blacklistTitle"))
                     .font(.title3).fontWeight(.semibold)
@@ -937,7 +443,6 @@ private struct UnifiedRulesCard: View {
                 .disabled(!store.reachable)
             }
 
-            // Native segmented filter bar + optional search
             if !allEntries.isEmpty {
                 HStack(spacing: 10) {
                     Picker("", selection: $filterSelection) {
@@ -958,11 +463,10 @@ private struct UnifiedRulesCard: View {
                 }
             }
 
-            // Batch edit strip (only in multi-select mode)
             if batchMode {
                 let selectedEntries = allEntries.filter { selectedIds.contains($0.id) }
                 let selectedTargets = selectedEntries.map(\.target)
-                let onlyHandles = !selectedEntries.isEmpty && selectedEntries.allSatisfy { $0.kind == "handle" }
+                let onlyHandles = !selectedEntries.isEmpty && selectedEntries.allSatisfy { $0.kind == .handle }
                 let pageIds = Set(pageEntries.map(\.id))
                 let pageAllSelected = !pageIds.isEmpty && pageIds.isSubset(of: selectedIds)
 
@@ -1009,7 +513,6 @@ private struct UnifiedRulesCard: View {
                 }
             }
 
-            // Flat rows directly inside SectionCard — matches DashboardDevicesCard
             if pageEntries.isEmpty {
                 Text(L10n.tr("sync.rules.empty"))
                     .font(.caption)
@@ -1042,7 +545,6 @@ private struct UnifiedRulesCard: View {
                 }
             }
 
-            // Pagination footer (only when > 10 entries)
             if showPagination {
                 Divider()
                 HStack(spacing: 8) {
@@ -1120,9 +622,9 @@ private struct UnifiedRuleRow: View {
     var body: some View {
         let tiers: [SyncRuleTier] = {
             if allowlist {
-                return entry.kind == "handle" ? [.normal, .mute] : [.normal, .mute, .hide]
+                return entry.kind == .handle ? [.normal, .mute] : [.normal, .mute, .hide]
             } else {
-                return entry.kind == "handle" ? [.mute, .block] : [.mute, .hide, .block]
+                return entry.kind == .handle ? [.mute, .block] : [.mute, .hide, .block]
             }
         }()
 
@@ -1179,7 +681,7 @@ private struct UnifiedRuleRow: View {
     }
 }
 
-// MARK: - Multi-Select Picker Sheet (Native macOS sheet matching RenameDeviceSheet)
+// MARK: - Multi-Select Picker Sheet
 
 private struct AddTargetsSheet: View {
     @ObservedObject var store: SyncControlStore
@@ -1190,7 +692,7 @@ private struct AddTargetsSheet: View {
 
     enum Tab: String { case chats, contacts }
 
-    @AppStorage("syncControl.addSheetTab") private var tab: Tab = .chats
+    @AppStorage(AppDefaultsKey.syncControlAddSheetTab) private var tab: Tab = .chats
     @State private var query = ""
     @State private var selected: Set<RuleTargetRef> = []
     @State private var submitting = false
@@ -1207,7 +709,7 @@ private struct AddTargetsSheet: View {
         let allowlist = store.isAllowlistMode
         let existingIds = Set(store.unifiedEntries(hiddenGuids: preferences.hidden, contacts: contacts).map(\.id))
         let rows = filteredCandidates(existingIds: existingIds)
-        let onlyHandlesSelected = !selected.isEmpty && selected.allSatisfy { $0.kind == "handle" }
+        let onlyHandlesSelected = !selected.isEmpty && selected.allSatisfy { $0.kind == .handle }
 
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -1382,7 +884,7 @@ private struct AddTargetsSheet: View {
                         return nil
                     }
                 }
-                let target = RuleTargetRef(kind: "chat", value: chat.guid)
+                let target = RuleTargetRef(kind: .chat, value: chat.guid)
                 return CandidateRow(
                     target: target,
                     title: title,
@@ -1394,7 +896,7 @@ private struct AddTargetsSheet: View {
             let rows = contacts.searchAddresses(q)
             return rows.map { row in
                 let normalized = ContactsStore.normalize(row.address)
-                let target = RuleTargetRef(kind: "handle", value: row.address)
+                let target = RuleTargetRef(kind: .handle, value: row.address)
                 let added = existingIds.contains("handle:\(row.address)") || existingIds.contains("handle:\(normalized)")
                 return CandidateRow(
                     target: target,

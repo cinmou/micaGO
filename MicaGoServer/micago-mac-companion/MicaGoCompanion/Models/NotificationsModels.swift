@@ -1,5 +1,21 @@
 import Foundation
 
+enum OperationBanner: Equatable {
+    case success(String)
+    case failure(String)
+
+    var message: String {
+        switch self {
+        case .success(let text), .failure(let text): return text
+        }
+    }
+
+    var isSuccess: Bool {
+        if case .success = self { return true }
+        return false
+    }
+}
+
 /// Merge remote settings field by field, preserving only actual unsaved edits.
 struct NotificationFormValues: Equatable {
     var enabled: Bool

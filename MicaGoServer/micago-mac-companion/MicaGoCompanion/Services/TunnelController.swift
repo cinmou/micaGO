@@ -1,21 +1,17 @@
 import Foundation
 import Combine
 
-/// Lifecycle of the *companion-launched* cloudflared tunnel.
+/// Lifecycle of the companion-launched cloudflared tunnel.
 enum TunnelState: Equatable {
     case stopped
     case starting
     case running
     case failed(String)
-    case runningExternally // a cloudflared we did not launch is already up
+    case runningExternally
     case unknown
 }
 
-/// Optional integration with an **already-configured** Cloudflare Tunnel.
-///
-/// micaGO never logs into Cloudflare, creates tunnels/DNS, or bundles/downloads
-/// cloudflared. It only runs an existing local `cloudflared tunnel run <name>`
-/// if the user enables it, so the public URL keeps working without Terminal.
+/// Optional integration with an already-configured Cloudflare Tunnel.
 @MainActor
 final class TunnelController: ObservableObject {
     static let shared = TunnelController()
@@ -36,13 +32,13 @@ final class TunnelController: ObservableObject {
     // Persisted settings
     @Published var startWithServer: Bool {
         didSet {
-            defaults.set(startWithServer, forKey: K.startWithServer)
+            defaults.set(startWithServer, forKey: AppDefaultsKey.tunnelStartWithServer)
             if !startWithServer { cancelRecovery() }
         }
     }
     @Published var stopWithServer: Bool {
         didSet {
-            defaults.set(stopWithServer, forKey: K.stopWithServer)
+            defaults.set(stopWithServer, forKey: AppDefaultsKey.tunnelStopWithServer)
             if stopWithServer && lastObservedServerHealthy == false { stop() }
         }
     }
@@ -52,12 +48,13 @@ final class TunnelController: ObservableObject {
     private var process: Process?
     private var intentionalStop = false
     private let defaults: UserDefaults
-    private let externalProbe: () -> Bool
+    private let externalProbe: () async -> Bool
     private let makeProcess: (String, String) -> Process
     private let sleep: (TimeInterval) async throws -> Void
     private let uptime: () -> TimeInterval
     private var recovery = TunnelRecovery()
     private var retryTask: Task<Void, Never>?
+    private var launchTask: Task<Void, Never>?
     private var retryGeneration = UUID()
     private var processGeneration: UUID?
     private var outputHandle: FileHandle?
@@ -69,15 +66,12 @@ final class TunnelController: ObservableObject {
     private var processOutput = ""
     private static let maxLogLines = 200
 
-    private enum K {
-        static let startWithServer = "tunnelStartWithServer"
-        static let stopWithServer = "tunnelStopWithServer"
-    }
-
     init(
         defaults: UserDefaults = .standard,
         configuration: (path: String, tunnelName: String)? = nil,
-        externalProbe: @escaping () -> Bool = { TunnelController.externalTunnelRunning() },
+        externalProbe: @escaping () async -> Bool = {
+            await Task.detached(priority: .utility) { TunnelController.externalTunnelRunning() }.value
+        },
         makeProcess: @escaping (String, String) -> Process = { path, name in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: path)
@@ -94,12 +88,8 @@ final class TunnelController: ObservableObject {
         self.makeProcess = makeProcess
         self.sleep = sleep
         self.uptime = uptime
-        startWithServer = defaults.bool(forKey: K.startWithServer)
-        stopWithServer = defaults.bool(forKey: K.stopWithServer)
-        // C18: discovery is async, off the main thread. The old synchronous init
-        // (login-shell `command -v` + pgrep, each with waitUntilExit) ran during
-        // app bootstrap and could delay backend auto-start. The backend never
-        // waits on tunnel discovery; the tunnel is purely optional.
+        startWithServer = defaults.bool(forKey: AppDefaultsKey.tunnelStartWithServer)
+        stopWithServer = defaults.bool(forKey: AppDefaultsKey.tunnelStopWithServer)
         if let configuration {
             cloudflaredPath = configuration.path
             tunnelName = configuration.tunnelName
@@ -128,7 +118,6 @@ final class TunnelController: ObservableObject {
 
     // MARK: - Discovery (async, never blocks the main thread)
 
-    /// Result bundle produced by the background probes.
     private struct Discovery: Sendable {
         let cloudflaredPath: String?
         let configFound: Bool
@@ -137,25 +126,25 @@ final class TunnelController: ObservableObject {
         let externalRunning: Bool
     }
 
-    /// Re-detects cloudflared, the config file, tunnel name + hostname, and any
-    /// externally-running tunnel. All probes (file stats, login shell, pgrep)
-    /// run detached; only the published-state update touches the main actor.
     func refreshDiscovery() {
         let generation = UUID()
         discoveryGeneration = generation
         let observedLifecycle = lifecycleGeneration
-        Task.detached(priority: .utility) { [weak self] in
-            let path = Self.findCloudflared()
-            let config = Self.readConfigFile()
-            let external = Self.externalTunnelRunning()
+        let probe = externalProbe
+        Task { @MainActor [weak self] in
+            async let pathAndConfig: (String?, (tunnelName: String?, hostname: String?)?) = Task.detached(priority: .utility) {
+                (Self.findCloudflared(), Self.readConfigFile())
+            }.value
+            async let external = probe()
+            let ((path, config), externalRunning) = await (pathAndConfig, external)
             let discovery = Discovery(
                 cloudflaredPath: path,
                 configFound: config != nil,
                 tunnelName: config?.tunnelName,
                 publicHostname: config?.hostname,
-                externalRunning: external
+                externalRunning: externalRunning
             )
-            await self?.apply(discovery, generation: generation, observedLifecycle: observedLifecycle)
+            self?.apply(discovery, generation: generation, observedLifecycle: observedLifecycle)
         }
     }
 
@@ -202,8 +191,7 @@ final class TunnelController: ObservableObject {
     }
 
     /// Locates cloudflared in common install paths, then the login-shell PATH.
-    /// nonisolated: must only run from the detached discovery task (the login
-    /// shell can take seconds and must never block the main actor).
+    /// Drains stdout before waitUntilExit with a watchdog timeout to prevent deadlocks.
     private nonisolated static func findCloudflared() -> String? {
         let fm = FileManager.default
         let candidates = [
@@ -214,17 +202,23 @@ final class TunnelController: ObservableObject {
         for c in candidates where fm.isExecutableFile(atPath: c) {
             return c
         }
-        // Fall back to the user's PATH via a login shell.
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
         proc.arguments = ["-lc", "command -v cloudflared"]
+        proc.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         proc.standardOutput = pipe
-        proc.standardError = Pipe()
+        proc.standardError = FileHandle.nullDevice
         do {
             try proc.run()
-            proc.waitUntilExit()
+            let watchdog = DispatchWorkItem {
+                if proc.isRunning { proc.terminate() }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: watchdog)
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            watchdog.cancel()
+            guard proc.terminationStatus == 0 else { return nil }
             let out = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !out.isEmpty, fm.isExecutableFile(atPath: out) { return out }
         } catch {}
@@ -236,11 +230,17 @@ final class TunnelController: ObservableObject {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
         proc.arguments = ["-f", "cloudflared tunnel run"]
-        proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
         do {
             try proc.run()
+            let watchdog = DispatchWorkItem {
+                if proc.isRunning { proc.terminate() }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: watchdog)
             proc.waitUntilExit()
+            watchdog.cancel()
             return proc.terminationStatus == 0
         } catch {
             return false
@@ -257,11 +257,10 @@ final class TunnelController: ObservableObject {
         launch()
     }
 
-    /// Only our child-process lifetime is supervised. cloudflared itself owns
-    /// connection retries while alive; never spawn a second copy for a 530.
     private func launch() {
         guard !quitting, process == nil, recovery.enabled else { return }
-        lifecycleGeneration = UUID()
+        let launchGen = UUID()
+        lifecycleGeneration = launchGen
         intentionalStop = false
         guard let path = cloudflaredPath, configFound else {
             cancelRecovery()
@@ -271,14 +270,27 @@ final class TunnelController: ObservableObject {
             lastError = reason
             return
         }
-        if externalProbe() {
-            cancelRecovery()
-            lastError = nil
-            state = .runningExternally
-            appendLog("a cloudflared tunnel is already running (not launched by micaGO)")
-            return
-        }
 
+        launchTask?.cancel()
+        let probe = externalProbe
+        launchTask = Task { @MainActor [weak self] in
+            let isExternal = await probe()
+            guard let self, !Task.isCancelled, !self.quitting,
+                  self.process == nil, self.recovery.enabled,
+                  self.lifecycleGeneration == launchGen else { return }
+            self.launchTask = nil
+            if isExternal {
+                self.cancelRecovery()
+                self.lastError = nil
+                self.state = .runningExternally
+                self.appendLog("a cloudflared tunnel is already running (not launched by micaGO)")
+                return
+            }
+            self.spawnProcess(path: path)
+        }
+    }
+
+    private func spawnProcess(path: String) {
         lastError = nil
         connectedAt = nil
         processOutput = ""
@@ -327,6 +339,8 @@ final class TunnelController: ObservableObject {
 
     func stop() {
         lifecycleGeneration = UUID()
+        launchTask?.cancel()
+        launchTask = nil
         cancelRecovery()
         restartAfterTermination = false
         intentionalStop = true
@@ -342,8 +356,6 @@ final class TunnelController: ObservableObject {
         guard !quitting else { return }
         stop()
         if process != nil {
-            // Restart after this exact child exits, rather than guessing how
-            // long terminate() takes. A later Stop/quit cancels this intent.
             restartAfterTermination = true
         } else {
             start()
@@ -352,11 +364,6 @@ final class TunnelController: ObservableObject {
 
     private var lastObservedServerHealthy: Bool?
 
-    /// The tunnel optionally FOLLOWS server health ("start/stop tunnel with
-    /// server"); the backend never depends on the tunnel. Decisions come from
-    /// the pure TunnelAutopilot and fire only on health transitions, so a
-    /// steady poll loop cannot repeatedly retry a failed tunnel, and a backend
-    /// that is simply down at app launch never kills anything.
     func serverHealthChanged(healthy: Bool) {
         let action = TunnelAutopilot.decide(
             previousHealthy: lastObservedServerHealthy,
@@ -369,7 +376,6 @@ final class TunnelController: ObservableObject {
         )
         let previousHealthy = lastObservedServerHealthy
         lastObservedServerHealthy = healthy
-        // A failed child has no Process, but may still have a pending restart.
         if previousHealthy == true && !healthy && stopWithServer && recovery.enabled {
             stop()
             return
@@ -381,7 +387,6 @@ final class TunnelController: ObservableObject {
         }
     }
 
-    /// Stop our child on app quit (never affects external processes).
     func shutdownForQuit() {
         quitting = true
         stop()
@@ -452,8 +457,6 @@ final class TunnelController: ObservableObject {
     }
 
     private func appendLog(_ line: String) {
-        // Defensive redaction — cloudflared logs are normally safe, but never
-        // surface anything token-like.
         var safe = line
         if safe.lowercased().contains("token") { safe = "<redacted line>" }
         logLines.append(safe)
