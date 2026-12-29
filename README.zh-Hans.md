@@ -99,4 +99,10 @@ brew install --cask cinmou/micago/micago
 
 [BlueBubbles](https://github.com/BlueBubblesApp) 与 [imsg](https://imsg.sh) 为 Messages 行为研究提供参考，它们是独立项目。第三方图形与库保留各自[声明](MicaGoWindowsClient/THIRD-PARTY-NOTICES.md)和[符号来源](MicaGoFlutterClient/tool/compat_symbols/NOTICE.md)。
 
+## 许可协议
+
+代码采用 [MIT](LICENSE) 协议许可。
+
+<p align="center">
 Made with ❤️ for everyone.
+</p>
