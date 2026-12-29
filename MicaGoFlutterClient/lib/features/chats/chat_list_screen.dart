@@ -1700,22 +1700,20 @@ class _ChatRow extends StatelessWidget {
     final time = merged.lastMessageAt;
     if (time == null && !hasUnread) return const SizedBox.shrink();
     final textTheme = Theme.of(context).textTheme;
-    // Badge is draggable: flick it away to mark the chat read (C43).
+    // Badge is draggable: flick it away to mark the chat read (C43). Keep the
+    // wrapper present in selectMode/Linux with gestures disabled so toggling
+    // selection never shifts row height or trailing width.
     final badge = hasUnread
-        ? (isLinuxDesktop || selectMode)
-              ? (muted || unreadCount <= 0
-                    ? const _UnreadDot()
-                    : _UnreadCountPill(count: unreadCount))
-              : _DraggableUnreadBadge(
-                  onDismiss: onDismissUnread ?? () {},
-                  child: muted || unreadCount <= 0
-                      ? const _UnreadDot()
-                      : _UnreadCountPill(count: unreadCount),
-                )
+        ? _DraggableUnreadBadge(
+            enabled: !isLinuxDesktop && !selectMode,
+            onDismiss: onDismissUnread ?? () {},
+            child: muted || unreadCount <= 0
+                ? const _UnreadDot()
+                : _UnreadCountPill(count: unreadCount),
+          )
         : null;
     // C45: time on top, badge below, centered on a single vertical line so the
-    // dot sits directly under the timestamp (the badge's transparent hit-padding
-    // would otherwise nudge a right-aligned badge off the time's right edge).
+    // badge sits directly under the timestamp.
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -1732,7 +1730,7 @@ class _ChatRow extends StatelessWidget {
               fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
-        if (badge != null) ...[const SizedBox(height: 4), badge],
+        if (badge != null) ...[const SizedBox(height: 3), badge],
       ],
     );
   }
@@ -1807,8 +1805,8 @@ class _UnreadCountPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = count > 9999 ? '9999+' : '$count';
     return Container(
-      constraints: const BoxConstraints(minWidth: 24, minHeight: 22),
-      padding: const EdgeInsets.symmetric(horizontal: 9),
+      constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: const Color(0xFFFF3B30), // iOS-style red badge
@@ -1852,7 +1850,12 @@ class _UnreadDot extends StatelessWidget {
 class _DraggableUnreadBadge extends StatefulWidget {
   final Widget child;
   final VoidCallback onDismiss;
-  const _DraggableUnreadBadge({required this.child, required this.onDismiss});
+  final bool enabled;
+  const _DraggableUnreadBadge({
+    required this.child,
+    required this.onDismiss,
+    this.enabled = true,
+  });
 
   @override
   State<_DraggableUnreadBadge> createState() => _DraggableUnreadBadgeState();
@@ -1862,8 +1865,6 @@ class _DraggableUnreadBadgeState extends State<_DraggableUnreadBadge>
     with TickerProviderStateMixin {
   // Release past this distance to dismiss; under it, spring back.
   static const double _threshold = 44;
-  // Transparent padding around the visible badge that enlarges the grab area.
-  static const double _hitPadding = 9;
 
   Offset _drag = Offset.zero;
   bool _dragging = false;
@@ -1922,10 +1923,12 @@ class _DraggableUnreadBadgeState extends State<_DraggableUnreadBadge>
 
   @override
   Widget build(BuildContext context) {
-    final badge = Padding(
-      padding: const EdgeInsets.all(_hitPadding),
-      child: widget.child,
+    // Fixed minimum hit box fits inside the 72dp row without stretching it.
+    final badge = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 24, minHeight: 26),
+      child: Center(widthFactor: 1, heightFactor: 1, child: widget.child),
     );
+    if (!widget.enabled) return badge;
 
     // Pop-and-fade: keep flinging in the drag direction, scale up, fade out.
     if (_dismissing) {

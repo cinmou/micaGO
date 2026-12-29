@@ -634,6 +634,70 @@ void main() {
     },
   );
 
+  testWidgets(
+    'unread badge does not inflate row size or shift dimensions in multi-select mode',
+    (tester) async {
+      final store = _MemoryStore();
+      final cache = _ChatFixtureCache()
+        ..rows = [
+          ChatSummary(
+            guid: 'read-row',
+            chatIdentifier: '+1001',
+            displayName: 'Alice',
+            isGroupRaw: false,
+            lastMessageAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+          ChatSummary(
+            guid: 'unread-row',
+            chatIdentifier: '+1002',
+            displayName: 'Bob',
+            isGroupRaw: false,
+            hasUnread: true,
+            unreadCount: 3,
+            lastMessageAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ];
+      final app = _CachedApp(store: store, fixture: cache);
+      final contacts = ContactsService(store: store);
+      final display = MessageDisplayController(store: store);
+      addTearDown(app.dispose);
+      addTearDown(contacts.dispose);
+      addTearDown(display.dispose);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppController>.value(value: app),
+            ChangeNotifierProvider<ContactsService>.value(value: contacts),
+            ChangeNotifierProvider<MessageDisplayController>.value(
+              value: display,
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(body: ChatListScreen(onOpen: (_) {})),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final readRow = find.byKey(const ValueKey('chat-row-chat:read-row'));
+      final unreadRow = find.byKey(const ValueKey('chat-row-chat:unread-row'));
+      final readSize = tester.getSize(readRow);
+      final unreadSize = tester.getSize(unreadRow);
+      final badgeBefore = tester.getRect(find.text('3'));
+      expect(unreadSize, readSize);
+
+      await tester.longPress(readRow);
+      await tester.pumpAndSettle();
+
+      expect(tester.getSize(readRow), readSize);
+      expect(tester.getSize(unreadRow), unreadSize);
+      expect(tester.getRect(find.text('3')).left, badgeBefore.left);
+      expect(tester.getRect(find.text('3')).right, badgeBefore.right);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test(
     'rejection locks records and ignores stale rejection from an older profile',
     () async {
