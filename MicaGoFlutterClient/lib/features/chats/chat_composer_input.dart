@@ -12,7 +12,7 @@ class ChatComposerInput extends StatelessWidget {
   final ValueChanged<KeyboardInsertedContent> onContentInserted;
   final VoidCallback? onSend;
   final Future<bool> Function()? onPasteAttachments;
-  final bool stableLineHeight;
+  final double verticalPadding;
 
   const ChatComposerInput({
     super.key,
@@ -25,17 +25,17 @@ class ChatComposerInput extends StatelessWidget {
     required this.onContentInserted,
     this.onSend,
     this.onPasteAttachments,
-    this.stableLineHeight = false,
+    this.verticalPadding = 12,
   });
 
   @override
   Widget build(BuildContext context) {
     final textStyle = TextStyle(color: textColor, fontSize: 16, height: 1.3);
     final hintStyle = textStyle.copyWith(color: hintColor);
-    final strut = StrutStyle(
+    const strut = StrutStyle(
       fontSize: 16,
       height: 1.3,
-      forceStrutHeight: stableLineHeight,
+      forceStrutHeight: true,
     );
     final input = TextField(
       controller: controller,
@@ -89,18 +89,15 @@ class ChatComposerInput extends StatelessWidget {
               );
             },
       decoration: InputDecoration(
-        // The Miuix placeholder and editable text share one line height,
-        // including when their glyphs come from different fallback fonts.
-        hint: stableLineHeight
-            ? Text(
-                hint,
-                style: hintStyle,
-                strutStyle: strut,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              )
-            : null,
-        hintText: stableLineHeight ? null : hint,
+        // Keep placeholder and editable text on one forced strut line height
+        // across all themes, including fallback CJK/emoji fonts.
+        hint: Text(
+          hint,
+          style: hintStyle,
+          strutStyle: strut,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         hintStyle: hintStyle,
         filled: false,
         fillColor: Colors.transparent,
@@ -109,7 +106,7 @@ class ChatComposerInput extends StatelessWidget {
         focusedBorder: InputBorder.none,
         disabledBorder: InputBorder.none,
         isCollapsed: true,
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        contentPadding: EdgeInsets.symmetric(vertical: verticalPadding),
       ),
     );
     final pasteInput = onPasteAttachments == null

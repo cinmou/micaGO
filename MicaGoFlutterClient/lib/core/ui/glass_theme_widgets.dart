@@ -613,7 +613,7 @@ class MicaGlassCircleButton extends StatelessWidget {
         prominent: true,
       );
       final btn = GlassIconButton(
-        key: ValueKey('mica-glass-circle-$effectiveQuality-$prominent'),
+        key: ValueKey('mica-glass-circle-$effectiveQuality'),
         icon: icon,
         onPressed: onPressed,
         size: size,

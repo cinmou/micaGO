@@ -7217,22 +7217,17 @@ class _ComposerState extends State<_Composer> {
             ),
           ),
           const SizedBox(width: 8),
-          AnimatedScale(
+          AnimatedOpacity(
             duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOut,
-            scale: widget.canSend ? 1.0 : 0.85,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 150),
-              opacity: widget.canSend ? 1.0 : 0.5,
-              child: IconButton.filled(
-                style: IconButton.styleFrom(
-                  backgroundColor: scheme.tertiary,
-                  foregroundColor: scheme.onTertiary,
-                  fixedSize: const Size(52, 52),
-                ),
-                onPressed: widget.canSend ? widget.onSend : null,
-                icon: const Icon(Icons.send),
+            opacity: widget.canSend ? 1.0 : 0.5,
+            child: IconButton.filled(
+              style: IconButton.styleFrom(
+                backgroundColor: scheme.tertiary,
+                foregroundColor: scheme.onTertiary,
+                fixedSize: const Size(52, 52),
               ),
+              onPressed: widget.canSend ? widget.onSend : null,
+              icon: const Icon(Icons.send),
             ),
           ),
         ],
@@ -7252,7 +7247,7 @@ class _ComposerState extends State<_Composer> {
     Color onInput,
     Color hintColor,
     Color inputIconColor, {
-    bool stableLineHeight = false,
+    double verticalPadding = 12,
   }) =>
       ChatComposerInput(
         controller: widget.controller,
@@ -7264,7 +7259,7 @@ class _ComposerState extends State<_Composer> {
         onContentInserted: widget.onContentInserted,
         onPasteAttachments: widget.onPasteAttachments,
         onSend: widget.canSend ? widget.onSend : null,
-        stableLineHeight: stableLineHeight,
+        verticalPadding: verticalPadding,
       );
 
   Widget _buildLiquidComposer(BuildContext context) {
@@ -7352,22 +7347,17 @@ class _ComposerState extends State<_Composer> {
             ),
           ),
           const SizedBox(width: 8),
-          AnimatedScale(
-            duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOut,
-            scale: widget.canSend ? 1.0 : 0.88,
-            child: MicaGlassCircleButton(
-              size: 46,
-              useOwnLayer: true,
-              tooltip: MicaLocalizations.of(context).t('chat.send'),
-              onPressed: widget.canSend ? widget.onSend : null,
-              prominent: widget.canSend,
-              color: widget.canSend ? scheme.primary : null,
-              iconColor: widget.canSend
-                  ? scheme.onPrimary
-                  : scheme.onSurfaceVariant,
-              icon: const Icon(CupertinoIcons.arrow_up),
-            ),
+          MicaGlassCircleButton(
+            size: 46,
+            useOwnLayer: true,
+            tooltip: MicaLocalizations.of(context).t('chat.send'),
+            onPressed: widget.canSend ? widget.onSend : null,
+            prominent: widget.canSend,
+            color: widget.canSend ? scheme.primary : null,
+            iconColor: widget.canSend
+                ? scheme.onPrimary
+                : scheme.onSurfaceVariant,
+            icon: const Icon(CupertinoIcons.arrow_up),
           ),
         ],
       ),
@@ -7442,7 +7432,7 @@ class _ComposerState extends State<_Composer> {
                               onInput,
                               hintColor,
                               colors.primary,
-                              stableLineHeight: true,
+                              verticalPadding: 10,
                             ),
                           ),
                           AnimatedSwitcher(

@@ -595,8 +595,25 @@ void main() {
       final bar = tester.widget<GlassAppBar>(find.byType(GlassAppBar));
       expect(bar.automaticSurfaceVisibility, isFalse);
 
+      final composerPill = find.byWidgetPredicate(
+        (w) =>
+            w is MicaGlassSurface &&
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('composer-input-'),
+      );
+      final emptyPillRect = tester.getRect(composerPill);
+      expect(emptyPillRect.height, 46);
+      expect(find.byType(AnimatedScale), findsNothing);
+
+      final input = find.byType(TextField).first;
+      for (final text in ['Hello', '你好', '🙂']) {
+        await tester.enterText(input, text);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(composerPill), emptyPillRect, reason: text);
+      }
+
       // Typing into the composer must keep the bar configured as always visible.
-      await tester.enterText(find.byType(TextField).first, 'Hello\nworld');
+      await tester.enterText(input, 'Hello\nworld');
       await tester.pumpAndSettle();
       final barAfterTyping = tester.widget<GlassAppBar>(
         find.byType(GlassAppBar),

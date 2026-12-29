@@ -357,17 +357,26 @@ void main() {
     expect(find.text('Hello Miuix'), findsOneWidget);
     expect(find.byType(MicaMiuixIconButton), findsWidgets);
     final composer = find.byType(ChatComposerInput);
+    final pill = find.ancestor(
+      of: composer,
+      matching: find.byWidgetPredicate(
+        (w) => w is ConstrainedBox && w.constraints.minHeight == 42,
+      ),
+    );
     final input = find.descendant(
       of: composer,
       matching: find.byType(TextField),
     );
     await tester.tap(input);
     await tester.pumpAndSettle();
+    final emptyRect = tester.getRect(pill);
+    expect(emptyRect.height, 42);
     final emptyHeight = tester.getSize(composer).height;
     for (final text in ['Hello', '你好', '🙂']) {
       await tester.enterText(input, text);
       await tester.pumpAndSettle();
       expect(tester.getSize(composer).height, emptyHeight, reason: text);
+      expect(tester.getRect(pill), emptyRect, reason: text);
     }
     await tester.enterText(input, 'Hello\nMiuix');
     await tester.pumpAndSettle();
@@ -375,6 +384,7 @@ void main() {
     await tester.enterText(input, '');
     await tester.pumpAndSettle();
     expect(tester.getSize(composer).height, emptyHeight);
+    expect(tester.getRect(pill), emptyRect);
     expect(tester.takeException(), isNull);
   });
 
