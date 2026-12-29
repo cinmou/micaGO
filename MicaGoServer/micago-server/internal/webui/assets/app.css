@@ -993,8 +993,8 @@ textarea {
 
 .login-top-actions {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  top: calc(16px + env(safe-area-inset-top));
+  right: calc(16px + env(safe-area-inset-right));
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2425,9 +2425,23 @@ textarea {
 
 /* ==================== MOBILE ==================== */
 @media (max-width: 767px) {
+  .login-screen {
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  }
+  .login-card {
+    padding: 28px 20px 24px;
+  }
+  .login-input,
+  .search-input,
+  .composer-input {
+    font-size: 16px;
+  }
   .sidebar {
     width: 100%;
     border-right: none;
+  }
+  .sidebar-header {
+    padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
   }
   .shell.sidebar-open .main {
     display: none;
@@ -2435,29 +2449,110 @@ textarea {
   .shell:not(.sidebar-open) .sidebar {
     display: none;
   }
+  .conv-header {
+    height: auto;
+    min-height: calc(54px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .conv-header-left {
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+  }
+  .header-route-select {
+    max-width: 100%;
+  }
+  .chat-search-panel {
+    padding: 8px 12px;
+  }
+  .chat-search-results {
+    max-height: 36dvh;
+  }
   .messages {
-    padding: 14px 14px 16px;
+    padding: 12px 12px 16px;
+    overflow-x: hidden;
   }
   .msg-row {
     max-width: 84%;
   }
+  .att-img,
+  .att-video {
+    max-width: 100%;
+  }
+  .att-audio {
+    max-width: 100%;
+  }
+  .att-file-card {
+    min-width: 0;
+    max-width: 100%;
+  }
   .hover-actions {
     display: none;
+  }
+  .scroll-bottom-btn {
+    right: 12px;
+    bottom: 12px;
   }
   .media-drawer {
     position: absolute;
     inset: 0;
     width: 100%;
     border-left: none;
+    z-index: 20;
+  }
+  .drawer-content {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
   }
   .composer {
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    padding: 8px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+  .composer-top-meta {
+    margin-bottom: 6px;
+  }
+  .route-select {
+    max-width: 100%;
+  }
+  .lightbox {
+    padding: 12px;
+  }
+  .lightbox img {
+    max-width: 100%;
+    max-height: 82dvh;
+  }
+  .lightbox-toolbar {
+    top: calc(12px + env(safe-area-inset-top));
+    right: calc(12px + env(safe-area-inset-right));
+  }
+  .lightbox-counter {
+    top: calc(20px + env(safe-area-inset-top));
+    left: calc(14px + env(safe-area-inset-left));
+  }
+  .lightbox-nav {
+    width: 36px;
+    height: 36px;
+  }
+  .lightbox-nav.prev { left: 8px; }
+  .lightbox-nav.next { right: 8px; }
+  .toasts {
+    top: calc(12px + env(safe-area-inset-top));
+    left: 12px;
+    right: 12px;
+    bottom: auto;
+    max-width: none;
+  }
+  .modal-backdrop {
+    padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
   }
   .settings-modal {
-    max-height: 88vh;
+    max-height: 88dvh;
   }
   .settings-row {
     flex-wrap: wrap;
     gap: 10px;
+  }
+  .settings-row .segmented,
+  .settings-row .settings-select {
+    max-width: 100%;
   }
 }

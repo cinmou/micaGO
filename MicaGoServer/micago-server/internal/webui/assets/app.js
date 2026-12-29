@@ -21,6 +21,7 @@ import {
   applyThemeMode,
   initTheme,
   toggleTheme,
+  updateThemeButtons,
   state,
   getConvMessages,
   hasConvMessages,
@@ -74,8 +75,71 @@ import {
 
 const root = document.getElementById("app");
 let highlightTimer = null;
+let toastSeq = 0;
 let sidebarRefreshQueued = false;
 let lastIsDesktop = isDesktop();
+
+function addToast(text, kind = "info") {
+  const id = ++toastSeq;
+  state.toasts.push({ id, text, kind });
+  renderToasts();
+  setTimeout(() => {
+    state.toasts = state.toasts.filter((toast) => toast.id !== id);
+    renderToasts();
+  }, 3200);
+}
+
+function scrollMessagesToBottom(smooth = false) {
+  if (state.selectedConvKey) {
+    setSavedScrollAnchor(state.selectedConvKey, null);
+  }
+  state.unreadBelow = 0;
+  requestAnimationFrame(() => {
+    const el = document.getElementById("messages-scroll");
+    if (!el) return;
+    if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    else el.scrollTop = el.scrollHeight;
+    state.showScrollBottom = false;
+    syncScrollBottomBtn();
+  });
+}
+
+function syncScrollBottomBtn() {
+  const btn = document.getElementById("btn-scroll-bottom");
+  if (!btn) return;
+  const badge = document.getElementById("scroll-bottom-badge");
+  const show = state.showScrollBottom || state.unreadBelow > 0;
+  btn.classList.toggle("hidden", !show);
+  if (badge) {
+    const count = state.unreadBelow;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    badge.classList.toggle("hidden", count <= 0);
+  }
+}
+
+function updateDocumentTitle() {
+  if (!state.authenticated) {
+    document.title = "micaGO";
+    return;
+  }
+  const unread = getAllConversations().filter((c) => c.unread).length;
+  document.title = unread > 0 ? `(${unread}) micaGO` : "micaGO";
+}
+
+function getHiddenChatEntries() {
+  const byGuid = new Map(state.chats.map((c) => [c.guid, c]));
+  const items = [];
+  for (const guid of state.hiddenChats) {
+    const chat = byGuid.get(guid);
+    const title = chat
+      ? convDisplayName({ primary: chat, routes: [chat] })
+      : resolveHandle(guid.replace(/^[^;]+;[^;]*;/, "")) || guid;
+    const subtitle = chat && !chat.isGroup ? chat.participants?.[0] || chat.chatIdentifier || guid : guid;
+    items.push({ guid, title, subtitle });
+  }
+  items.sort((a, b) => a.title.localeCompare(b.title));
+  return items;
+}
 
 function scheduleSidebarRefresh() {
   if (sidebarRefreshQueued) return;
