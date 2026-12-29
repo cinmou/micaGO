@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"micagoserver/internal/config"
 	"micagoserver/internal/realtime"
 	"micagoserver/internal/relaydb"
 )
@@ -24,18 +23,19 @@ func TestRebuildDatabaseIsLocalAdminOnly(t *testing.T) {
 	defer hub.Close()
 	adminToken := "admin-secret-token"
 	auth := NewDeviceAuth(db, hub, adminToken, "fp")
-	h := NewHandlers(nil, nil, nil, nil, "", nil, nil, config.Config{}, StatusDeps{})
 	called := 0
-	h.SetDatabaseRebuilder(func(context.Context) (DatabaseRebuildResult, error) {
-		called++
-		return DatabaseRebuildResult{
-			OK:                 true,
-			ChatsSynced:        12,
-			MessagesWritten:    420,
-			AttachmentsWritten: 35,
-			MediaCacheCleared:  7,
-			DurationMs:         88,
-		}, nil
+	h := NewHandlers(Deps{
+		RebuildDatabase: func(context.Context) (DatabaseRebuildResult, error) {
+			called++
+			return DatabaseRebuildResult{
+				OK:                 true,
+				ChatsSynced:        12,
+				MessagesWritten:    420,
+				AttachmentsWritten: 35,
+				MediaCacheCleared:  7,
+				DurationMs:         88,
+			}, nil
+		},
 	})
 	router := NewRouter(h, hub, auth)
 

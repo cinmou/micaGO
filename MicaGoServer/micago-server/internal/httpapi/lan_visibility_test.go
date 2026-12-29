@@ -19,7 +19,7 @@ func TestPairingVisibilityPersistsAndChangesEndpointRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newURLHandlers("192.168.4.2:3000", NewNetworkController(config.Config{}))
-	h.SetLANVisibility(db, nil)
+	h.lanVisibility = db
 	router := NewRouter(h, nil, newTestAuth(t, "test-token"))
 	call := func(body string, auth bool) *httptest.ResponseRecorder {
 		r := newLocalRequest(http.MethodPut, "/api/server/lan-visibility", strings.NewReader(body))
@@ -70,7 +70,7 @@ func TestPairingVisibilityPersistsAndChangesEndpointRevision(t *testing.T) {
 	if err != nil || len(saved) != 1 {
 		t.Fatal("pairing visibility lost on restart")
 	}
-	h.SetLANVisibility(db, nil)
+	h.lanVisibility = db
 	response = call(`{"hiddenBaseUrls":[]}`, true)
 	var restored ServerURLsResponse
 	if err = json.Unmarshal(response.Body.Bytes(), &restored); err != nil {

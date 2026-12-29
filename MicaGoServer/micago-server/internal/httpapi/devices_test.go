@@ -15,8 +15,13 @@ import (
 
 func newDeviceHandlers() (*Handlers, *stubDeviceStore) {
 	ds := &stubDeviceStore{}
-	h := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", ds, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	h := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: ds,
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 	return h, ds
 }
 
@@ -126,12 +131,31 @@ func TestRegisterUnifiedPushRejectsPlainHTTPEndpoint(t *testing.T) {
 // Paired devices (not just the admin token) must be able to fetch the VAPID
 // key, otherwise the Android client can never subscribe.
 func TestDeviceCredentialMayReadPushConfig(t *testing.T) {
+	auth := newTestAuth(t, "test-admin")
+	code, _, err := auth.store.CreatePairingCode(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := auth.store.RedeemPairingCode(t.Context(), code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := newDeviceHandlers()
+	router := NewRouter(h, nil, auth)
 	for _, path := range []string{"/api/fcm/client", "/api/push/unifiedpush"} {
-		if !clientRouteAllowed(httptest.NewRequest(http.MethodGet, path, nil), "dev-1") {
-			t.Errorf("device credential blocked from GET %s", path)
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("device credential blocked from GET %s: status=%d", path, rec.Code)
 		}
 	}
-	if clientRouteAllowed(httptest.NewRequest(http.MethodPost, "/api/server/notifications", nil), "dev-1") {
-		t.Error("device credential must not change notification config")
+	req := httptest.NewRequest(http.MethodPost, "/api/server/notifications", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("device credential must not change notification config: status=%d", rec.Code)
 	}
 }

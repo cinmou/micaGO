@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"micagoserver/internal/config"
 	"micagoserver/internal/realtime"
 	"micagoserver/internal/relaydb"
 )
@@ -25,9 +24,14 @@ func TestContactsSyncEndpointsAndACL(t *testing.T) {
 
 	hub := realtime.NewHub()
 	t.Cleanup(hub.Close)
-	h := NewHandlers(relay, nil, nil, relay, "", relay, nil, config.Config{}, StatusDeps{})
-	h.SetRuleService(relay)
-	h.SetMacContactsService(relay, hub)
+	h := NewHandlers(Deps{
+		Queries:     relay,
+		Attachments: relay,
+		Devices:     relay,
+		Rules:       relay,
+		MacContacts: relay,
+		Events:      hub,
+	})
 
 	const adminToken = "admin-test-token-0123456789"
 	auth := NewDeviceAuth(relay, hub, adminToken, "fp")

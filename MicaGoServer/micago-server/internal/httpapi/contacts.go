@@ -34,6 +34,14 @@ type macContactsStore interface {
 	GetFilteredMacContactAvatar(ctx context.Context, hash string) (*relaydb.MacContactAvatar, error)
 }
 
+type avatarAccessChecker interface {
+	IsAvatarAllowed(ctx context.Context, hash string) (bool, error)
+}
+
+type chatHandleLister interface {
+	ListChatHandles(ctx context.Context) ([]string, error)
+}
+
 type contactCacheEntryPayload struct {
 	ID         string   `json:"id,omitempty"`
 	Name       string   `json:"name"`
@@ -56,16 +64,7 @@ type contactAvatarsUploadRequest struct {
 }
 
 func (h *Handlers) broadcastContactsUpdated(ctx context.Context, revision int64, syncEnabled bool) {
-	if h.macContactsEvents == nil {
-		return
-	}
-	_ = h.macContactsEvents.Broadcast(context.WithoutCancel(ctx), realtime.Event{
-		Type: "contacts:updated",
-		Data: map[string]any{
-			"revision":    revision,
-			"syncEnabled": syncEnabled,
-		},
-	})
+	h.broadcast(context.WithoutCancel(ctx), realtime.ContactsUpdatedEvent(revision, syncEnabled))
 }
 
 func (h *Handlers) PutContactCache(w http.ResponseWriter, r *http.Request) {
@@ -155,19 +154,6 @@ func allowedAvatarMime(raw string) string {
 	}
 }
 
-func isValidHexSHA256(h string) bool {
-	if len(h) != 64 {
-		return false
-	}
-	for i := 0; i < len(h); i++ {
-		c := h[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
 // PUT /api/server/contacts/avatars — admin-only incremental thumbnail upload from Mac Companion.
 func (h *Handlers) PutContactAvatars(w http.ResponseWriter, r *http.Request) {
 	if h.macContacts == nil {
@@ -191,7 +177,7 @@ func (h *Handlers) PutContactAvatars(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		hash := strings.ToLower(strings.TrimSpace(item.Hash))
-		if !isValidHexSHA256(hash) {
+		if !relaydb.IsValidHexSHA256(hash) {
 			writeBadRequest(w, "invalid avatar hash")
 			return
 		}
@@ -309,14 +295,25 @@ func (h *Handlers) GetContactAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash := strings.ToLower(strings.TrimSpace(r.PathValue("hash")))
-	if !isValidHexSHA256(hash) {
+	if !relaydb.IsValidHexSHA256(hash) {
 		writeBadRequest(w, "invalid avatar hash")
 		return
 	}
 	etag := `"` + hash + `"`
 	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm == etag || inm == hash {
-		// Still verify syncEnabled + Sync Control permission before returning 304.
-		if _, err := h.macContacts.GetFilteredMacContactAvatar(r.Context(), hash); err != nil {
+		// Verify syncEnabled + Sync Control permission + existence without loading the BLOB.
+		if checker, ok := h.macContacts.(avatarAccessChecker); ok {
+			allowed, err := checker.IsAvatarAllowed(r.Context(), hash)
+			if err != nil {
+				h.logInternal("check mac contact avatar", err)
+				writeInternalError(w)
+				return
+			}
+			if !allowed {
+				writeNotFound(w, "avatar not found")
+				return
+			}
+		} else if _, err := h.macContacts.GetFilteredMacContactAvatar(r.Context(), hash); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				writeNotFound(w, "avatar not found")
 				return
@@ -362,10 +359,26 @@ func (h *Handlers) GetWebContactNames(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"names": names, "avatars": avatars})
 		return
 	}
-	chats, err := h.queries.ListChats(r.Context(), 500, 0, false, "all", false)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"names": names, "avatars": avatars})
-		return
+	var handles []string
+	if lister, ok := h.queries.(chatHandleLister); ok {
+		var err error
+		handles, err = lister.ListChatHandles(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"names": names, "avatars": avatars})
+			return
+		}
+	} else {
+		chats, err := h.queries.ListChats(r.Context(), 500, 0, false, "all", false)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"names": names, "avatars": avatars})
+			return
+		}
+		for _, chat := range chats {
+			if chat.ChatIdentifier != nil {
+				handles = append(handles, *chat.ChatIdentifier)
+			}
+			handles = append(handles, chat.Participants...)
+		}
 	}
 
 	// Prefer persisted & Sync-Control-filtered contacts when available.
@@ -387,7 +400,7 @@ func (h *Handlers) GetWebContactNames(w http.ResponseWriter, r *http.Request) {
 					if _, ok := byNorm[norm]; !ok {
 						byNorm[norm] = c
 					}
-					if digits := extractDigits(addr); len(digits) >= 10 {
+					if digits := relaydb.ExtractDigits(addr); len(digits) >= 10 {
 						suffix := digits[len(digits)-10:]
 						if _, ok := byLast10[suffix]; !ok {
 							byLast10[suffix] = c
@@ -395,18 +408,18 @@ func (h *Handlers) GetWebContactNames(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			addPersisted := func(handle string) {
+			for _, handle := range handles {
 				trimmed := strings.TrimSpace(handle)
 				if trimmed == "" {
-					return
+					continue
 				}
 				if _, exists := names[trimmed]; exists {
-					return
+					continue
 				}
 				norm := relaydb.NormalizeHandle(trimmed)
 				rec, ok := byNorm[norm]
 				if !ok && !strings.Contains(norm, "@") {
-					if digits := extractDigits(trimmed); len(digits) >= 10 {
+					if digits := relaydb.ExtractDigits(trimmed); len(digits) >= 10 {
 						rec, ok = byLast10[digits[len(digits)-10:]]
 					}
 				}
@@ -415,14 +428,6 @@ func (h *Handlers) GetWebContactNames(w http.ResponseWriter, r *http.Request) {
 					if rec.AvatarHash != "" {
 						avatars[trimmed] = rec.AvatarHash
 					}
-				}
-			}
-			for _, chat := range chats {
-				if chat.ChatIdentifier != nil {
-					addPersisted(*chat.ChatIdentifier)
-				}
-				for _, p := range chat.Participants {
-					addPersisted(p)
 				}
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"names": names, "avatars": avatars})
@@ -436,35 +441,17 @@ func (h *Handlers) GetWebContactNames(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"names": names, "avatars": avatars})
 		return
 	}
-	add := func(handle string) {
+	for _, handle := range handles {
 		trimmed := strings.TrimSpace(handle)
 		if trimmed == "" {
-			return
+			continue
 		}
 		if _, exists := names[trimmed]; exists {
-			return
+			continue
 		}
 		if resolved := resolver.ResolveContactName(trimmed); resolved != "" {
 			names[trimmed] = resolved
 		}
 	}
-	for _, chat := range chats {
-		if chat.ChatIdentifier != nil {
-			add(*chat.ChatIdentifier)
-		}
-		for _, p := range chat.Participants {
-			add(p)
-		}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"names": names, "avatars": avatars})
-}
-
-func extractDigits(raw string) string {
-	var b strings.Builder
-	for _, r := range raw {
-		if r >= '0' && r <= '9' {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }

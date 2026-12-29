@@ -45,10 +45,20 @@ func (f *fakeTestContact) TestContactWelcome(context.Context) (*store.MessageJSO
 	return &store.MessageJSON{GUID: testcontact.WelcomeGUID, ChatGUID: &chat, Text: &txt}, nil
 }
 
+func newTestContactHandlers(tc testContactStore) *Handlers {
+	return NewHandlers(Deps{
+		Queries:     &stubQueries{},
+		Logger:      log.New(io.Discard, "", 0),
+		Devices:     &stubDeviceStore{},
+		Notify:      stubNotifier{},
+		Config:      config.Config{HTTPAddr: "127.0.0.1:3000"},
+		TestContact: tc,
+	})
+}
+
 func TestTestContactEndpointsToggle(t *testing.T) {
 	tc := &fakeTestContact{}
-	h := newTestHandlers(&stubQueries{})
-	h.SetTestContactService(tc)
+	h := newTestContactHandlers(tc)
 
 	// GET reports disabled + available.
 	rec := httptest.NewRecorder()
@@ -69,8 +79,7 @@ func TestTestContactEndpointsToggle(t *testing.T) {
 
 func TestSendTextLoopsBackForTestChat(t *testing.T) {
 	tc := &fakeTestContact{enabled: true}
-	h := newTestHandlers(&stubQueries{})
-	h.SetTestContactService(tc)
+	h := newTestContactHandlers(tc)
 
 	body := strings.NewReader(`{"tempGuid":"t-1","message":"hi"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/x/send", body)
@@ -91,8 +100,7 @@ func TestSendTextLoopsBackForTestChat(t *testing.T) {
 
 func TestSendTextTestChatRejectedWhenDisabled(t *testing.T) {
 	tc := &fakeTestContact{enabled: false}
-	h := newTestHandlers(&stubQueries{})
-	h.SetTestContactService(tc)
+	h := newTestContactHandlers(tc)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/x/send", strings.NewReader(`{"tempGuid":"t","message":"hi"}`))
 	req.SetPathValue("guid", testcontact.ChatGUID)
@@ -106,8 +114,7 @@ func TestSendTextTestChatRejectedWhenDisabled(t *testing.T) {
 
 func TestPostTestContactInbound(t *testing.T) {
 	tc := &fakeTestContact{enabled: true}
-	h := newTestHandlers(&stubQueries{})
-	h.SetTestContactService(tc)
+	h := newTestContactHandlers(tc)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/test-contact/inbound", strings.NewReader(`{"text":"ping"}`))
 	rec := httptest.NewRecorder()
@@ -146,18 +153,14 @@ func TestPostTestContactInboundDispatchesNotification(t *testing.T) {
 		},
 	}}
 	notifier := &captureTestNotifier{}
-	h := NewHandlers(
-		&stubQueries{},
-		log.New(io.Discard, "", 0),
-		nil,
-		nil,
-		"",
-		devices,
-		notifier,
-		config.Config{WebhookURL: "", HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{},
-	)
-	h.SetTestContactService(tc)
+	h := NewHandlers(Deps{
+		Queries:     &stubQueries{},
+		Logger:      log.New(io.Discard, "", 0),
+		Devices:     devices,
+		Notify:      notifier,
+		Config:      config.Config{WebhookURL: "", HTTPAddr: "127.0.0.1:3000"},
+		TestContact: tc,
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/test-contact/inbound", strings.NewReader(`{"text":"ping"}`))
 	rec := httptest.NewRecorder()
@@ -186,8 +189,7 @@ func TestPostTestContactInboundDispatchesNotification(t *testing.T) {
 
 func TestPostTestContactInboundRejectedWhenDisabled(t *testing.T) {
 	tc := &fakeTestContact{enabled: false}
-	h := newTestHandlers(&stubQueries{})
-	h.SetTestContactService(tc)
+	h := newTestContactHandlers(tc)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/test-contact/inbound", strings.NewReader(`{"text":"ping"}`))
 	rec := httptest.NewRecorder()
@@ -200,8 +202,7 @@ func TestPostTestContactInboundRejectedWhenDisabled(t *testing.T) {
 
 func TestSendAttachmentRejectedForTestChat(t *testing.T) {
 	tc := &fakeTestContact{enabled: true}
-	h := newTestHandlers(&stubQueries{})
-	h.SetTestContactService(tc)
+	h := newTestContactHandlers(tc)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/x/send-attachment", nil)
 	req.SetPathValue("guid", testcontact.ChatGUID)

@@ -83,11 +83,15 @@ func multipartFiles(t *testing.T, field string, files map[string][]byte) (*bytes
 // C19: attachments are sendable only to iMessage chats — SMS/RCS/unknown are
 // read-only on the client and must be rejected server-side too.
 func TestSendAttachmentRejectsNonIMessageChat(t *testing.T) {
-	handlers := NewHandlers(
-		&smsChatQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{Sender: noopSender{}}, nil, t.TempDir(),
-		&stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{},
-	)
+	handlers := NewHandlers(Deps{
+		Queries:         &smsChatQueries{},
+		Logger:          log.New(io.Discard, "", 0),
+		Send:            &SendDependencies{Sender: noopSender{}},
+		AttachmentsRoot: t.TempDir(),
+		Devices:         &stubDeviceStore{},
+		Notify:          stubNotifier{},
+		Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	body, contentType := multipartFile(t, "file", "photo.jpg", []byte("jpegbytes"))
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/c1/send-attachment", body)
@@ -111,11 +115,15 @@ func TestSendAttachmentAcceptsIMessageUpload(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	sender := &recordingAttachmentSender{}
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0), // stubQueries.GetChatInfo → iMessage
-		&SendDependencies{Sender: sender}, nil, root,
-		&stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{},
-	)
+	handlers := NewHandlers(Deps{
+		Queries:         &stubQueries{}, // stubQueries.GetChatInfo → iMessage
+		Logger:          log.New(io.Discard, "", 0),
+		Send:            &SendDependencies{Sender: sender},
+		AttachmentsRoot: root,
+		Devices:         &stubDeviceStore{},
+		Notify:          stubNotifier{},
+		Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	body, contentType := multipartFile(t, "file", "photo.jpg", []byte("jpegbytes"))
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/c1/send-attachment", body)
@@ -144,11 +152,15 @@ func TestSendAttachmentsAcceptsIMessageBatch(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	sender := &recordingAttachmentSender{}
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{Sender: sender}, nil, root,
-		&stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{},
-	)
+	handlers := NewHandlers(Deps{
+		Queries:         &stubQueries{},
+		Logger:          log.New(io.Discard, "", 0),
+		Send:            &SendDependencies{Sender: sender},
+		AttachmentsRoot: root,
+		Devices:         &stubDeviceStore{},
+		Notify:          stubNotifier{},
+		Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	body, contentType := multipartFiles(t, "files", map[string][]byte{
 		"photo.jpg": []byte("jpegbytes"),
@@ -179,11 +191,15 @@ func TestSendAttachmentsAcceptsIMessageBatch(t *testing.T) {
 
 // A failing sender surfaces a 500 and does not leave the temp file behind.
 func TestSendAttachmentReportsSenderFailure(t *testing.T) {
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{Sender: errorSender{}}, nil, t.TempDir(),
-		&stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{},
-	)
+	handlers := NewHandlers(Deps{
+		Queries:         &stubQueries{},
+		Logger:          log.New(io.Discard, "", 0),
+		Send:            &SendDependencies{Sender: errorSender{}},
+		AttachmentsRoot: t.TempDir(),
+		Devices:         &stubDeviceStore{},
+		Notify:          stubNotifier{},
+		Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	body, contentType := multipartFile(t, "file", "doc.pdf", []byte("pdfbytes"))
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/c1/send-attachment", body)
@@ -199,11 +215,15 @@ func TestSendAttachmentReportsSenderFailure(t *testing.T) {
 
 // Missing file field → 400 (not a crash).
 func TestSendAttachmentRequiresFile(t *testing.T) {
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{Sender: noopSender{}}, nil, t.TempDir(),
-		&stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{},
-	)
+	handlers := NewHandlers(Deps{
+		Queries:         &stubQueries{},
+		Logger:          log.New(io.Discard, "", 0),
+		Send:            &SendDependencies{Sender: noopSender{}},
+		AttachmentsRoot: t.TempDir(),
+		Devices:         &stubDeviceStore{},
+		Notify:          stubNotifier{},
+		Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	_ = w.WriteField("tempGuid", "tmp-1")
@@ -250,13 +270,16 @@ func (s stubSyncSettings) SetSyncSettings(_ context.Context, in relaydb.SyncSett
 func TestSendAttachmentSMSGate(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	newH := func(allow bool) *Handlers {
-		h := NewHandlers(
-			&smsChatQueries{}, log.New(io.Discard, "", 0),
-			&SendDependencies{Sender: noopSender{}}, nil, t.TempDir(),
-			&stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{},
-		)
-		h.SetSyncSettingsService(stubSyncSettings{allowSMS: allow})
-		return h
+		return NewHandlers(Deps{
+			Queries:         &smsChatQueries{},
+			Logger:          log.New(io.Discard, "", 0),
+			Send:            &SendDependencies{Sender: noopSender{}},
+			AttachmentsRoot: t.TempDir(),
+			Devices:         &stubDeviceStore{},
+			Notify:          stubNotifier{},
+			Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+			SyncSettings:    stubSyncSettings{allowSMS: allow},
+		})
 	}
 
 	// Off → 400.

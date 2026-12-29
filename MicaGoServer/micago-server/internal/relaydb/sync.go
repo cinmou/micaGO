@@ -33,24 +33,267 @@ type byDateSource interface {
 	ListSyncRecentMessagesByDate(ctx context.Context, afterUnixMilli int64, limit int) ([]store.SyncMessageRow, error)
 }
 
-// unionByGUID appends rows from b not already present (by GUID) in a.
-func unionByGUID(a, b []store.SyncMessageRow) []store.SyncMessageRow {
-	if len(b) == 0 {
-		return a
-	}
-	seen := make(map[string]struct{}, len(a))
-	for _, m := range a {
-		seen[m.GUID] = struct{}{}
-	}
-	out := a
-	for _, m := range b {
+// appendUniqueByGUID appends rows from src whose GUID is not in seen, updating seen in place.
+func appendUniqueByGUID(dst, src []store.SyncMessageRow, seen map[string]struct{}) []store.SyncMessageRow {
+	for _, m := range src {
 		if _, ok := seen[m.GUID]; ok {
 			continue
 		}
 		seen[m.GUID] = struct{}{}
-		out = append(out, m)
+		dst = append(dst, m)
 	}
-	return out
+	return dst
+}
+
+type existingChatRow struct {
+	chatIdentifier   *string
+	serviceName      *string
+	displayName      *string
+	isArchived       bool
+	style            *int64
+	participantCount int64
+	participants     string
+}
+
+func (db *DB) loadExistingChats(ctx context.Context) (map[string]existingChatRow, error) {
+	rows, err := db.sqlDB.QueryContext(ctx, `
+SELECT guid, chat_identifier, service_name, display_name, is_archived, style, COALESCE(participant_count, 0), COALESCE(participants, '')
+FROM chats;
+`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]existingChatRow)
+	for rows.Next() {
+		var (
+			guid       string
+			row        existingChatRow
+			isArchived sql.NullInt64
+		)
+		if err := rows.Scan(
+			&guid,
+			&row.chatIdentifier,
+			&row.serviceName,
+			&row.displayName,
+			&isArchived,
+			&row.style,
+			&row.participantCount,
+			&row.participants,
+		); err != nil {
+			return nil, err
+		}
+		row.isArchived = isArchived.Valid && isArchived.Int64 != 0
+		out[guid] = row
+	}
+	return out, rows.Err()
+}
+
+func chatRowDiffers(prev existingChatRow, next store.SyncChatRow) bool {
+	return !ptrStringEqual(prev.chatIdentifier, next.ChatIdentifier) ||
+		!ptrStringEqual(prev.serviceName, next.ServiceName) ||
+		!ptrStringEqual(prev.displayName, next.DisplayName) ||
+		prev.isArchived != next.IsArchived ||
+		!ptrInt64Equal(prev.style, next.Style) ||
+		prev.participantCount != next.ParticipantCount ||
+		prev.participants != encodeParticipants(next.Participants)
+}
+
+func (db *DB) loadChatsByGUID(ctx context.Context, guids []string) ([]store.SyncChatRow, error) {
+	unique := dedupeStrings(guids)
+	if len(unique) == 0 {
+		return nil, nil
+	}
+	out := make([]store.SyncChatRow, 0, len(unique))
+	for start := 0; start < len(unique); start += sqlVariableChunkSize {
+		end := min(start+sqlVariableChunkSize, len(unique))
+		chunk := unique[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, g := range chunk {
+			args[i] = g
+		}
+		rows, err := db.sqlDB.QueryContext(ctx, `
+SELECT guid, chat_identifier, service_name, display_name, is_archived, style, COALESCE(participant_count, 0), COALESCE(participants, '')
+FROM chats
+WHERE guid IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var (
+				row          store.SyncChatRow
+				isArchived   sql.NullInt64
+				participants string
+			)
+			if err := rows.Scan(
+				&row.GUID,
+				&row.ChatIdentifier,
+				&row.ServiceName,
+				&row.DisplayName,
+				&isArchived,
+				&row.Style,
+				&row.ParticipantCount,
+				&participants,
+			); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			row.IsArchived = isArchived.Valid && isArchived.Int64 != 0
+			row.Participants = splitParticipants(participants)
+			out = append(out, row)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+// SyncIncrementalMessages runs a lightweight ROWID-only incremental sync that
+// skips ListSyncChats and date lookback (used during send confirmation polling
+// so polling doesn't re-scan the full chat table or starve SQLite). Falls back
+// to SyncOnce if initial sync has not yet run.
+func SyncIncrementalMessages(ctx context.Context, source syncSource, relay *DB, limit int) (SyncResult, error) {
+	lastRowIDValue, hasLastRowID, err := relay.GetSyncState("last_message_rowid")
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("get last_message_rowid: %w", err)
+	}
+	if !hasLastRowID {
+		return SyncOnce(ctx, source, relay, limit, 0)
+	}
+	previousLastRowID, err := strconv.ParseInt(lastRowIDValue, 10, 64)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("parse last_message_rowid: %w", err)
+	}
+
+	messages, err := source.ListSyncRecentMessagesSince(ctx, previousLastRowID, limit)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("list incremental sync messages: %w", err)
+	}
+	if len(messages) == 0 {
+		return SyncResult{
+			Mode:                     "incremental",
+			PreviousLastMessageRowID: previousLastRowID,
+			NewLastMessageRowID:      previousLastRowID,
+		}, nil
+	}
+
+	chatGUIDs := make([]string, 0, len(messages))
+	for _, m := range messages {
+		chatGUIDs = append(chatGUIDs, m.ChatGUID)
+	}
+	chats, err := relay.loadChatsByGUID(ctx, chatGUIDs)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("load cached chats: %w", err)
+	}
+
+	snapshot, err := relay.LoadRuleSnapshot(ctx)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("load sync rules: %w", err)
+	}
+	chatService := make(map[string]*string, len(chats))
+	for _, chat := range chats {
+		chatService[chat.GUID] = chat.ServiceName
+	}
+	syncedMessages := make([]store.SyncMessageRow, 0, len(messages))
+	messageGUIDs := make([]string, 0, len(messages))
+	for _, message := range messages {
+		if message.Service == nil {
+			message.Service = chatService[message.ChatGUID]
+		}
+		if snapshot.SyncAllowed(message.ChatGUID, message.HandleID) {
+			syncedMessages = append(syncedMessages, message)
+			messageGUIDs = append(messageGUIDs, message.GUID)
+		}
+	}
+
+	attachments, err := source.ListSyncAttachmentsForMessages(ctx, messageGUIDs)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("list sync attachments: %w", err)
+	}
+
+	result := SyncResult{
+		Mode:                     "incremental",
+		PreviousLastMessageRowID: previousLastRowID,
+		NewLastMessageRowID:      previousLastRowID,
+		MessagesSynced:           len(messages),
+		RowsScanned:              len(messages),
+		AttachmentsSynced:        len(attachments),
+	}
+	for _, message := range syncedMessages {
+		if store.DebugOnlyForSyncRow(message) {
+			result.DebugOnlyRowsHidden++
+		} else {
+			result.RenderableRowsInserted++
+		}
+	}
+	for _, message := range messages {
+		if message.SourceRowID > result.NewLastMessageRowID {
+			result.NewLastMessageRowID = message.SourceRowID
+			result.LastMessageGUID = message.GUID
+			if message.DateCreated != nil {
+				result.LastMessageDateCreated = *message.DateCreated
+			} else {
+				result.LastMessageDateCreated = 0
+			}
+		}
+	}
+
+	tx, err := relay.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UnixMilli()
+	insertedGUIDs, messagesWritten, messagesUnchanged, err := upsertMessagesTx(tx, syncedMessages, now)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	attachmentsWritten, attachmentsUnchanged, err := upsertAttachmentsTx(tx, attachments, now)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	result.MessagesWritten = messagesWritten
+	result.MessagesUnchanged = messagesUnchanged
+	result.AttachmentsWritten = attachmentsWritten
+	result.AttachmentsUnchanged = attachmentsUnchanged
+
+	wroteAny := messagesWritten > 0 || attachmentsWritten > 0 || result.NewLastMessageRowID > previousLastRowID
+	if wroteAny {
+		if err := setSyncStateTx(tx, "last_sync_at", strconv.FormatInt(now, 10)); err != nil {
+			return SyncResult{}, err
+		}
+	}
+	if result.NewLastMessageRowID > previousLastRowID {
+		if err := setSyncStateTx(tx, "last_message_rowid", strconv.FormatInt(result.NewLastMessageRowID, 10)); err != nil {
+			return SyncResult{}, err
+		}
+	}
+	if result.LastMessageGUID != "" {
+		if err := setSyncStateTx(tx, "last_message_guid", result.LastMessageGUID); err != nil {
+			return SyncResult{}, err
+		}
+		if err := setSyncStateTx(tx, "last_message_date_created", strconv.FormatInt(result.LastMessageDateCreated, 10)); err != nil {
+			return SyncResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return SyncResult{}, err
+	}
+
+	if len(insertedGUIDs) > 0 {
+		result.NewMessages, err = relay.GetMessagesByGUIDs(ctx, insertedGUIDs)
+		if err != nil {
+			return SyncResult{}, err
+		}
+		result.NotificationEvents = buildNotificationEvents(store.FilterRenderableMessages(result.NewMessages), syncedMessages, chats, snapshot)
+	}
+	return result, nil
 }
 
 func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, lookback time.Duration) (SyncResult, error) {
@@ -80,11 +323,15 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 	lookbackApplied := false
 	var messages []store.SyncMessageRow
 	var watermarkMessages []store.SyncMessageRow
+	seenGUIDs := make(map[string]struct{})
 	if !hasLastRowID {
 		mode = "initial"
 		messages, err = source.ListSyncRecentMessages(ctx, limit)
 		if err != nil {
 			return SyncResult{}, fmt.Errorf("list initial sync messages: %w", err)
+		}
+		for _, m := range messages {
+			seenGUIDs[m.GUID] = struct{}{}
 		}
 		if settings.BackfillMode == "per_chat_recent" || settings.BackfillMode == "hybrid" {
 			if pc, ok := source.(perChatSource); ok {
@@ -94,7 +341,7 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 					if perErr != nil {
 						return SyncResult{}, fmt.Errorf("list per-chat sync messages: %w", perErr)
 					}
-					messages = unionByGUID(messages, perChat)
+					messages = appendUniqueByGUID(messages, perChat, seenGUIDs)
 				}
 			}
 		}
@@ -103,12 +350,10 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 		if err != nil {
 			return SyncResult{}, fmt.Errorf("list incremental sync messages: %w", err)
 		}
+		for _, m := range messages {
+			seenGUIDs[m.GUID] = struct{}{}
+		}
 		watermarkMessages = messages
-		// C11: also scan a bounded date window (BlueBubbles-style) so rows the
-		// ROWID watermark skipped under WAL/rowid races are recovered. Idempotent
-		// — the relay upsert dedupes by guid and only truly-new rows broadcast.
-		// C57: the caller throttles this (lookback 0 on most triggers); the rowid
-		// watermark stays the primary new-message path on every sync.
 		if lookback > 0 {
 			if bd, ok := source.(byDateSource); ok {
 				afterMs := time.Now().Add(-lookback).UnixMilli()
@@ -116,7 +361,7 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 				if derr != nil {
 					return SyncResult{}, fmt.Errorf("list date-lookback messages: %w", derr)
 				}
-				messages = unionByGUID(messages, dated)
+				messages = appendUniqueByGUID(messages, dated, seenGUIDs)
 				lookbackApplied = true
 			}
 		}
@@ -125,23 +370,24 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 	if !hasLastRowID {
 		watermarkMessages = messages
 	}
-	var reactionCursor int64
+	var prevReactionCursor, reactionCursor int64
 	if reactions, ok := source.(customReactionSource); ok {
 		value, _, readErr := relay.GetSyncState("custom_reaction_rowid")
 		if readErr != nil {
 			return SyncResult{}, readErr
 		}
 		if value != "" {
-			reactionCursor, err = strconv.ParseInt(value, 10, 64)
+			prevReactionCursor, err = strconv.ParseInt(value, 10, 64)
 			if err != nil {
 				return SyncResult{}, err
 			}
+			reactionCursor = prevReactionCursor
 		}
 		rows, readErr := reactions.ListSyncCustomReactions(ctx, reactionCursor, limit)
 		if readErr != nil {
 			return SyncResult{}, readErr
 		}
-		messages = unionByGUID(messages, rows)
+		messages = appendUniqueByGUID(messages, rows, seenGUIDs)
 		for _, row := range rows {
 			if row.SourceRowID > reactionCursor {
 				reactionCursor = row.SourceRowID
@@ -183,24 +429,18 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 		return SyncResult{}, fmt.Errorf("list sync attachments: %w", err)
 	}
 
-	tx, err := relay.sqlDB.BeginTx(ctx, nil)
+	existingChats, err := relay.loadExistingChats(ctx)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, fmt.Errorf("load existing chats: %w", err)
 	}
-	defer tx.Rollback()
-
-	now := time.Now().UnixMilli()
-	chatsWritten, chatsUnchanged, err := upsertChatsTx(tx, chats, now)
-	if err != nil {
-		return SyncResult{}, err
-	}
-	insertedGUIDs, messagesWritten, messagesUnchanged, err := upsertMessagesTx(tx, syncedMessages, now)
-	if err != nil {
-		return SyncResult{}, err
-	}
-	attachmentsWritten, attachmentsUnchanged, err := upsertAttachmentsTx(tx, attachments, now)
-	if err != nil {
-		return SyncResult{}, err
+	chatsToWrite := make([]store.SyncChatRow, 0)
+	chatsSkipped := 0
+	for _, chat := range chats {
+		if prev, ok := existingChats[chat.GUID]; ok && !chatRowDiffers(prev, chat) {
+			chatsSkipped++
+			continue
+		}
+		chatsToWrite = append(chatsToWrite, chat)
 	}
 
 	result := SyncResult{
@@ -212,12 +452,7 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 		RowsScanned:              len(messages),
 		PerChatLimit:             settings.RecentMessagesPerChat,
 		AttachmentsSynced:        len(attachments),
-		ChatsWritten:             chatsWritten,
-		ChatsUnchanged:           chatsUnchanged,
-		MessagesWritten:          messagesWritten,
-		MessagesUnchanged:        messagesUnchanged,
-		AttachmentsWritten:       attachmentsWritten,
-		AttachmentsUnchanged:     attachmentsUnchanged,
+		ChatsUnchanged:           chatsSkipped,
 		LookbackApplied:          lookbackApplied,
 	}
 	for _, message := range syncedMessages {
@@ -239,8 +474,53 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 		}
 	}
 
-	if err := setSyncStateTx(tx, "last_sync_at", strconv.FormatInt(now, 10)); err != nil {
+	reactionCursorAdvanced := reactionCursor > prevReactionCursor
+	if hasLastRowID && len(chatsToWrite) == 0 && len(syncedMessages) == 0 && len(attachments) == 0 && result.NewLastMessageRowID == previousLastRowID && !reactionCursorAdvanced {
+		return result, nil
+	}
+
+	tx, err := relay.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
 		return SyncResult{}, err
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UnixMilli()
+	var chatsWritten, chatsTxUnchanged int
+	if len(chatsToWrite) > 0 {
+		chatsWritten, chatsTxUnchanged, err = upsertChatsTx(tx, chatsToWrite, now)
+		if err != nil {
+			return SyncResult{}, err
+		}
+	}
+	var insertedGUIDs []string
+	var messagesWritten, messagesUnchanged int
+	if len(syncedMessages) > 0 {
+		insertedGUIDs, messagesWritten, messagesUnchanged, err = upsertMessagesTx(tx, syncedMessages, now)
+		if err != nil {
+			return SyncResult{}, err
+		}
+	}
+	var attachmentsWritten, attachmentsUnchanged int
+	if len(attachments) > 0 {
+		attachmentsWritten, attachmentsUnchanged, err = upsertAttachmentsTx(tx, attachments, now)
+		if err != nil {
+			return SyncResult{}, err
+		}
+	}
+
+	result.ChatsWritten = chatsWritten
+	result.ChatsUnchanged = chatsSkipped + chatsTxUnchanged
+	result.MessagesWritten = messagesWritten
+	result.MessagesUnchanged = messagesUnchanged
+	result.AttachmentsWritten = attachmentsWritten
+	result.AttachmentsUnchanged = attachmentsUnchanged
+
+	wroteAny := chatsWritten > 0 || messagesWritten > 0 || attachmentsWritten > 0 || result.NewLastMessageRowID > previousLastRowID || reactionCursorAdvanced || !hasLastRowID
+	if wroteAny {
+		if err := setSyncStateTx(tx, "last_sync_at", strconv.FormatInt(now, 10)); err != nil {
+			return SyncResult{}, err
+		}
 	}
 	if result.NewLastMessageRowID > previousLastRowID {
 		if err := setSyncStateTx(tx, "last_message_rowid", strconv.FormatInt(result.NewLastMessageRowID, 10)); err != nil {
@@ -256,7 +536,7 @@ func SyncOnce(ctx context.Context, source syncSource, relay *DB, limit int, look
 		}
 	}
 
-	if reactionCursor > 0 {
+	if reactionCursor > 0 && reactionCursorAdvanced {
 		if err := setSyncStateTx(tx, "custom_reaction_rowid", strconv.FormatInt(reactionCursor, 10)); err != nil {
 			return SyncResult{}, err
 		}

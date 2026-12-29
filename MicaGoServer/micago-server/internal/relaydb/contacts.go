@@ -44,7 +44,7 @@ type MacContactAvatar struct {
 	Data     []byte
 }
 
-func isValidAvatarHash(h string) bool {
+func IsValidHexSHA256(h string) bool {
 	if len(h) != 64 {
 		return false
 	}
@@ -108,7 +108,7 @@ func sanitizeMacContacts(in []MacContactRecord) ([]MacContactRecord, int) {
 		}
 		seenIDs[id] = struct{}{}
 		hash := strings.ToLower(strings.TrimSpace(entry.AvatarHash))
-		if !isValidAvatarHash(hash) {
+		if !IsValidHexSHA256(hash) {
 			hash = ""
 		}
 		out = append(out, MacContactRecord{
@@ -284,7 +284,7 @@ func (db *DB) UpsertMacContactAvatars(ctx context.Context, avatars []MacContactA
 	stored := 0
 	for _, av := range avatars {
 		hash := strings.ToLower(strings.TrimSpace(av.Hash))
-		if !isValidAvatarHash(hash) || len(av.Data) == 0 {
+		if !IsValidHexSHA256(hash) || len(av.Data) == 0 {
 			continue
 		}
 		if _, ok := referenced[hash]; !ok {
@@ -436,7 +436,7 @@ func (db *DB) loadHandleRuleIndex(ctx context.Context) (handleRuleIndex, error) 
 			continue
 		}
 		byHandle[norm] = append(byHandle[norm], guid)
-		if digits := digitsOnlyLocal(ident); len(digits) >= 10 {
+		if digits := ExtractDigits(ident); len(digits) >= 10 {
 			last10 := digits[len(digits)-10:]
 			byLast10[last10] = append(byLast10[last10], guid)
 		}
@@ -448,7 +448,7 @@ func (db *DB) loadHandleRuleIndex(ctx context.Context) (handleRuleIndex, error) 
 	}, rows.Err()
 }
 
-func digitsOnlyLocal(raw string) string {
+func ExtractDigits(raw string) string {
 	var b strings.Builder
 	for _, r := range raw {
 		if r >= '0' && r <= '9' {
@@ -466,7 +466,7 @@ func (idx handleRuleIndex) addressAllowed(rawAddr string) bool {
 	// Check matching 1:1 chats first (chat > handle > default precedence).
 	chatGUIDs := idx.chatGUIDsByHandle[norm]
 	if len(chatGUIDs) == 0 && !strings.Contains(norm, "@") {
-		if digits := digitsOnlyLocal(rawAddr); len(digits) >= 10 {
+		if digits := ExtractDigits(rawAddr); len(digits) >= 10 {
 			chatGUIDs = idx.chatGUIDsByLast10[digits[len(digits)-10:]]
 		}
 	}
@@ -484,11 +484,11 @@ func (idx handleRuleIndex) addressAllowed(rawAddr string) bool {
 		return m.sync == SyncAllow
 	}
 	if !strings.Contains(norm, "@") {
-		if digits := digitsOnlyLocal(rawAddr); len(digits) >= 10 {
+		if digits := ExtractDigits(rawAddr); len(digits) >= 10 {
 			suffix := digits[len(digits)-10:]
 			for k, m := range idx.snap.handle {
 				if m.sync != SyncInherit && !strings.Contains(k, "@") {
-					if kd := digitsOnlyLocal(k); len(kd) >= 10 && kd[len(kd)-10:] == suffix {
+					if kd := ExtractDigits(k); len(kd) >= 10 && kd[len(kd)-10:] == suffix {
 						return m.sync == SyncAllow
 					}
 				}
@@ -578,36 +578,32 @@ func (db *DB) GetFilteredMacContacts(ctx context.Context, since *int64) (MacCont
 	}, nil
 }
 
-// GetFilteredMacContactAvatar returns the avatar blob only if Mac contact sync is enabled
-// and at least one Sync-Control-allowed contact references the hash.
-func (db *DB) GetFilteredMacContactAvatar(ctx context.Context, hash string) (*MacContactAvatar, error) {
-	hash = strings.ToLower(strings.TrimSpace(hash))
-	if !isValidAvatarHash(hash) {
-		return nil, sql.ErrNoRows
+func (db *DB) isAvatarReferencedAndAllowed(ctx context.Context, hash string) (bool, error) {
+	if !IsValidHexSHA256(hash) {
+		return false, nil
 	}
 	syncEnabled, _, err := db.MacContactsSettings(ctx)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	if !syncEnabled {
-		return nil, sql.ErrNoRows
+		return false, nil
 	}
 
 	ruleIdx, err := db.loadHandleRuleIndex(ctx)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 
 	cRows, err := db.sqlDB.QueryContext(ctx, `SELECT addresses_json FROM mac_contacts WHERE avatar_hash = ?`, hash)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	allowed := false
+	defer cRows.Close()
 	for cRows.Next() {
 		var addrJSON string
 		if err := cRows.Scan(&addrJSON); err != nil {
-			cRows.Close()
-			return nil, err
+			return false, err
 		}
 		var addrs []string
 		if err := json.Unmarshal([]byte(addrJSON), &addrs); err != nil {
@@ -615,19 +611,39 @@ func (db *DB) GetFilteredMacContactAvatar(ctx context.Context, hash string) (*Ma
 		}
 		for _, a := range addrs {
 			if ruleIdx.addressAllowed(a) {
-				allowed = true
-				break
+				return true, nil
 			}
 		}
-		if allowed {
-			break
-		}
 	}
-	if err := cRows.Err(); err != nil {
-		cRows.Close()
+	return false, cRows.Err()
+}
+
+// IsAvatarAllowed verifies syncEnabled, Sync-Control access, and avatar
+// existence without loading the image BLOB (used for If-None-Match 304 fast path).
+func (db *DB) IsAvatarAllowed(ctx context.Context, hash string) (bool, error) {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	allowed, err := db.isAvatarReferencedAndAllowed(ctx, hash)
+	if err != nil || !allowed {
+		return false, err
+	}
+	var one int
+	if err := db.sqlDB.QueryRowContext(ctx, `SELECT 1 FROM mac_contact_avatars WHERE avatar_hash = ?`, hash).Scan(&one); err != nil {
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// GetFilteredMacContactAvatar returns the avatar blob only if Mac contact sync is enabled
+// and at least one Sync-Control-allowed contact references the hash.
+func (db *DB) GetFilteredMacContactAvatar(ctx context.Context, hash string) (*MacContactAvatar, error) {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	allowed, err := db.isAvatarReferencedAndAllowed(ctx, hash)
+	if err != nil {
 		return nil, err
 	}
-	cRows.Close()
 	if !allowed {
 		return nil, sql.ErrNoRows
 	}

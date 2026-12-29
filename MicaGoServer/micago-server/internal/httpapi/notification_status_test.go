@@ -72,8 +72,7 @@ func TestDisablingFCMPreservesFilesUntilExplicitClear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Handlers{cfg: cfg}
-	h.SetNotificationConfigurator(notify.NewDispatcher(cfg))
+	h := &Handlers{cfg: cfg, notifyConfig: notify.NewDispatcher(cfg)}
 	status := h.notificationStatus()
 	if status.FCMEnabled || status.FCMProjectID != "saved-project" || !status.PublicURLSync {
 		t.Fatal("status must expose the saved form settings independently of provider availability")
@@ -117,10 +116,8 @@ func TestUnifiedPushConfigServesGeneratedVAPIDKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Handlers{cfg: cfg}
 	dispatcher := notify.NewDispatcher(cfg)
-	h.notify = dispatcher
-	h.SetNotificationConfigurator(dispatcher)
+	h := &Handlers{cfg: cfg, notify: dispatcher, notifyConfig: dispatcher}
 
 	rec := httptest.NewRecorder()
 	h.GetUnifiedPushConfig(rec, httptest.NewRequest(http.MethodGet, "/api/push/unifiedpush", nil))
@@ -162,10 +159,10 @@ func TestNotificationConfigUpdatePreservesRuntimeOverridesAndIsRaceFree(t *testi
 	}
 	dispatcher := notify.NewDispatcher(cfg)
 	h := &Handlers{
-		cfg:    cfg,
-		notify: dispatcher,
+		cfg:          cfg,
+		notify:       dispatcher,
+		notifyConfig: dispatcher,
 	}
-	h.SetNotificationConfigurator(dispatcher)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {

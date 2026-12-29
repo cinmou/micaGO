@@ -25,7 +25,18 @@ type credentialStore interface {
 	DeviceForToken(context.Context, string) (string, error)
 	RevokeDevice(context.Context, string) error
 }
+
 type deviceAuthKey struct{}
+
+type authRole uint8
+
+const (
+	roleNone authRole = 0
+	roleAdmin authRole = 1 << iota
+	roleClient
+	roleWeb
+	roleProbe
+)
 
 // DeviceAuth serializes pairing, revocation and socket admission. Request
 // identity comes from the credential lookup, never from client metadata.
@@ -48,12 +59,24 @@ func NewDeviceAuth(store credentialStore, hub *realtime.Hub, adminToken, fingerp
 	if _, err := rand.Read(b[:]); err != nil {
 		panic("secure random unavailable")
 	}
-	return &DeviceAuth{lookupSlots: make(chan struct{}, 16), rateTokens: 240, rateUpdated: time.Now(), store: store, hub: hub, adminToken: adminToken, fingerprint: fingerprint, probeToken: hex.EncodeToString(b[:]), webLoginLimiter: newWebLoginRateLimiter()}
+	return &DeviceAuth{
+		lookupSlots:     make(chan struct{}, 16),
+		rateTokens:      240,
+		rateUpdated:     time.Now(),
+		store:           store,
+		hub:             hub,
+		adminToken:      adminToken,
+		fingerprint:     fingerprint,
+		probeToken:      hex.EncodeToString(b[:]),
+		webLoginLimiter: newWebLoginRateLimiter(),
+	}
 }
+
 func localControl(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	return err == nil && net.ParseIP(host).IsLoopback() && r.TLS == nil && r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Forwarded-Proto") == ""
 }
+
 func requestToken(r *http.Request) string {
 	value := r.Header.Get("Authorization")
 	if !strings.HasPrefix(value, "Bearer ") {
@@ -61,11 +84,13 @@ func requestToken(r *http.Request) string {
 	}
 	return strings.TrimSpace(strings.TrimPrefix(value, "Bearer "))
 }
+
 func deviceIdentity(r *http.Request) string {
 	id, _ := r.Context().Value(deviceAuthKey{}).(string)
 	return id
 }
-func (a *DeviceAuth) authorize(r *http.Request) (*http.Request, int) {
+
+func (a *DeviceAuth) authenticate(r *http.Request) (*http.Request, authRole, int) {
 	token := requestToken(r)
 	viaCookie := false
 	if token == "" {
@@ -75,20 +100,20 @@ func (a *DeviceAuth) authorize(r *http.Request) (*http.Request, int) {
 		}
 	}
 	if !viaCookie && localControl(r) && constantTimeEqual(token, a.adminToken) {
-		return r, http.StatusOK
+		return r, roleAdmin, http.StatusOK
 	}
-	if !viaCookie && r.URL.Path == "/api/auth/check" && r.Method == http.MethodPost && constantTimeEqual(token, a.probeToken) {
-		return r, http.StatusOK
+	if !viaCookie && constantTimeEqual(token, a.probeToken) {
+		return r, roleProbe, http.StatusOK
 	}
 	// Old global pairing tokens never grant remote access.
 	if len(token) != 64 {
-		return r, http.StatusUnauthorized
+		return r, roleNone, http.StatusUnauthorized
 	}
 	if viaCookie && !a.WebUIEnabled(r.Context()) {
-		return r, http.StatusUnauthorized
+		return r, roleNone, http.StatusUnauthorized
 	}
 	if !a.allowCredentialLookup() {
-		return r, http.StatusTooManyRequests
+		return r, roleNone, http.StatusTooManyRequests
 	}
 	slotTimer := time.NewTimer(500 * time.Millisecond)
 	select {
@@ -97,48 +122,42 @@ func (a *DeviceAuth) authorize(r *http.Request) (*http.Request, int) {
 		defer func() { <-a.lookupSlots }()
 	case <-r.Context().Done():
 		slotTimer.Stop()
-		return r, http.StatusServiceUnavailable
+		return r, roleNone, http.StatusServiceUnavailable
 	case <-slotTimer.C:
-		return r, http.StatusServiceUnavailable
+		return r, roleNone, http.StatusServiceUnavailable
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	id, err := a.store.DeviceForToken(ctx, token)
 	if errors.Is(err, sql.ErrNoRows) {
-		return r, http.StatusUnauthorized
+		return r, roleNone, http.StatusUnauthorized
 	}
 	if err != nil {
-		return r, http.StatusServiceUnavailable
+		return r, roleNone, http.StatusServiceUnavailable
 	}
 	if id == "" {
-		return r, http.StatusUnauthorized
+		return r, roleNone, http.StatusUnauthorized
 	}
 	isWebSession := strings.HasPrefix(id, "web-")
 	if viaCookie && !isWebSession {
-		return r, http.StatusUnauthorized
+		return r, roleNone, http.StatusUnauthorized
 	}
 	if isWebSession {
 		if !a.WebUIEnabled(r.Context()) {
-			return r, http.StatusUnauthorized
+			return r, roleNone, http.StatusUnauthorized
 		}
 		if viaCookie && (r.Method != http.MethodGet && r.Method != http.MethodHead || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")) {
 			if !verifySameOrigin(r) {
-				return r, http.StatusForbidden
+				return r, roleNone, http.StatusForbidden
 			}
 		}
-		if !webClientRouteAllowed(r, id) {
-			return r, http.StatusForbidden
-		}
-		return r.WithContext(context.WithValue(r.Context(), deviceAuthKey{}, id)), http.StatusOK
+		return r.WithContext(context.WithValue(r.Context(), deviceAuthKey{}, id)), roleWeb, http.StatusOK
 	}
-	if !clientRouteAllowed(r, id) {
-		return r, http.StatusForbidden
-	}
-	return r.WithContext(context.WithValue(r.Context(), deviceAuthKey{}, id)), http.StatusOK
+	return r.WithContext(context.WithValue(r.Context(), deviceAuthKey{}, id)), roleClient, http.StatusOK
 }
 
 // Bound anonymous database work without retaining attacker-controlled IP keys.
-// Loopback administrator requests bypass this budget in authorize.
+// Loopback administrator requests bypass this budget in authenticate.
 func (a *DeviceAuth) allowCredentialLookup() bool {
 	a.rateMu.Lock()
 	defer a.rateMu.Unlock()
@@ -152,67 +171,15 @@ func (a *DeviceAuth) allowCredentialLookup() bool {
 	return true
 }
 
-func clientRouteAllowed(r *http.Request, id string) bool {
-	p := r.URL.Path
-	switch r.Method {
-	case http.MethodGet:
-		switch p {
-		case "/ws", "/api/server/info", "/api/server/status", "/api/server/urls",
-			"/api/read-state", "/api/message-preferences", "/api/chat-preferences",
-			"/api/messages/recent", "/api/messages/history", "/api/messages/search", "/api/messages/delta",
-			"/api/messages/actions/capabilities", "/api/chats", "/api/chats/media", "/api/fcm/client", "/api/push/unifiedpush",
-			"/api/sync/settings", "/api/sync/rules", "/api/test-contact", "/api/contacts":
-			return true
-		}
-	case http.MethodPost:
-		switch p {
-		case "/api/auth/check", "/api/devices/register", "/api/sync/now", "/api/messages/actions/refresh":
-			return true
-		}
-		if p == "/api/devices/"+id+"/heartbeat" {
-			return true
-		}
-	case http.MethodPut:
-		return p == "/api/chats/mute" || p == "/api/sync/settings" || p == "/api/test-contact"
-	case http.MethodPatch:
-		switch p {
-		case "/api/read-state", "/api/message-preferences", "/api/chat-preferences", "/api/server/notifications/preview":
-			return true
-		}
-		return p == "/api/devices/"+id
-	case http.MethodDelete:
-		if p == "/api/devices/"+id {
-			return true
-		}
-	}
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	if len(parts) == 3 && parts[0] == "api" && parts[1] == "attachments" && r.Method == http.MethodGet {
-		return true
-	}
-	if len(parts) < 4 || parts[0] != "api" {
-		return false
-	}
-	if parts[1] == "attachments" && r.Method == http.MethodGet {
-		return len(parts) == 4 && (parts[3] == "playable" || parts[3] == "preview")
-	}
-	if parts[1] == "contacts" && r.Method == http.MethodGet {
-		return len(parts) == 4 && parts[2] == "avatars" && parts[3] != ""
-	}
-	if parts[1] != "chats" {
-		return false
-	}
-	if len(parts) == 4 {
-		return r.Method == http.MethodGet && parts[3] == "messages" ||
-			r.Method == http.MethodPost && (parts[3] == "send" || parts[3] == "send-attachment" || parts[3] == "send-attachments")
-	}
-	return parts[3] == "messages" && (len(parts) == 5 && r.Method == http.MethodDelete ||
-		len(parts) == 6 && r.Method == http.MethodPost && (parts[5] == "edit" || parts[5] == "retract"))
-}
-func (a *DeviceAuth) Wrap(next http.Handler) http.Handler {
+func (a *DeviceAuth) requireRoles(allowed authRole, check func(*http.Request, authRole) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authed, status := a.authorize(r)
+		authed, role, status := a.authenticate(r)
 		if status != http.StatusOK {
 			writeAuthorizationFailure(w, status)
+			return
+		}
+		if role&allowed == 0 || (check != nil && !check(authed, role)) {
+			writeAuthorizationFailure(w, http.StatusForbidden)
 			return
 		}
 		if limitRequestBody(w, authed) {
@@ -220,23 +187,70 @@ func (a *DeviceAuth) Wrap(next http.Handler) http.Handler {
 		}
 	})
 }
+
+func (a *DeviceAuth) Admin(next http.Handler) http.Handler {
+	return a.requireRoles(roleAdmin, nil, next)
+}
+
+func (a *DeviceAuth) Client(next http.Handler) http.Handler {
+	return a.requireRoles(roleAdmin|roleClient, nil, next)
+}
+
+func (a *DeviceAuth) ProbeOrClient(next http.Handler) http.Handler {
+	return a.requireRoles(roleAdmin|roleClient|roleProbe, nil, next)
+}
+
+func (a *DeviceAuth) WebOrClient(next http.Handler) http.Handler {
+	return a.requireRoles(roleAdmin|roleClient|roleWeb, nil, next)
+}
+
+func (a *DeviceAuth) SelfDevice(next http.Handler) http.Handler {
+	return a.requireRoles(roleAdmin|roleClient, func(r *http.Request, role authRole) bool {
+		if role == roleAdmin {
+			return true
+		}
+		id := strings.TrimSpace(r.PathValue("id"))
+		return id != "" && id == deviceIdentity(r)
+	}, next)
+}
+
 func (a *DeviceAuth) Socket(w http.ResponseWriter, r *http.Request) {
-	if _, status := a.authorize(r); status != http.StatusOK {
+	authed, role, status := a.authenticate(r)
+	if status != http.StatusOK {
 		writeAuthorizationFailure(w, status)
 		return
 	}
-	// Admission runs under the same lock as revoke; the hub registers the
-	// connection before unlocking, so a concurrent revoke cannot miss it.
-	a.mu.Lock()
-	authed, status := a.authorize(r)
-	if status != http.StatusOK {
-		a.mu.Unlock()
-		writeAuthorizationFailure(w, status)
+	if role&(roleAdmin|roleClient|roleWeb) == 0 {
+		writeAuthorizationFailure(w, http.StatusForbidden)
 		return
 	}
 	id := deviceIdentity(authed)
-	a.hub.ServeAuthorized(w, authed, id, a.mu.Unlock)
+	token := requestToken(r)
+	if token == "" {
+		token = requestCookieToken(r)
+	}
+	// Accept the WebSocket upgrade outside a.mu so slow handshakes never stall
+	// pairing or revocations. Under a.mu we atomically confirm the session was
+	// not revoked during handshake and register it in the hub before unlocking.
+	a.hub.ServeAuthorized(w, authed, id, func(register func()) bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if role == roleWeb && !a.WebUIEnabled(r.Context()) {
+			return false
+		}
+		if role == roleClient || role == roleWeb {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			currentID, err := a.store.DeviceForToken(ctx, token)
+			if err != nil || currentID == "" || currentID != id {
+				return false
+			}
+		}
+		register()
+		return true
+	})
 }
+
 func (a *DeviceAuth) CreateCode(w http.ResponseWriter, r *http.Request) {
 	if !localControl(r) || !constantTimeEqual(requestToken(r), a.adminToken) {
 		writeUnauthorized(w)
@@ -251,6 +265,7 @@ func (a *DeviceAuth) CreateCode(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pairingCode": code, "expiresAt": expires, "tlsFingerprint": a.fingerprint})
 }
+
 func (a *DeviceAuth) Redeem(w http.ResponseWriter, r *http.Request) {
 	if !a.allowCredentialLookup() {
 		writeAuthorizationFailure(w, http.StatusTooManyRequests)
@@ -286,6 +301,7 @@ func (a *DeviceAuth) Redeem(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deviceId": id, "token": token})
 }
+
 func (a *DeviceAuth) Revoke(ctx context.Context, id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

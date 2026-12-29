@@ -204,16 +204,27 @@ func verifySameOrigin(r *http.Request) bool {
 	return normalizeHostPort(parsed.Host, scheme) == normalizeHostPort(expectedHost, scheme)
 }
 
-func clientIPForRateLimit(r *http.Request) string {
-	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
-		return cf
+func isLoopbackRemoteAddr(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
+	if err != nil {
+		host = strings.Trim(strings.TrimSpace(remoteAddr), "[]")
 	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if idx := strings.Index(xff, ","); idx >= 0 {
-			xff = strings.TrimSpace(xff[:idx])
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func clientIPForRateLimit(r *http.Request) string {
+	if isLoopbackRemoteAddr(r.RemoteAddr) {
+		if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+			return cf
 		}
-		if xff != "" {
-			return xff
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			if idx := strings.Index(xff, ","); idx >= 0 {
+				xff = strings.TrimSpace(xff[:idx])
+			}
+			if xff != "" {
+				return xff
+			}
 		}
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
@@ -274,45 +285,6 @@ func browserSessionName(userAgent string) string {
 	return browser + " Web"
 }
 
-// webClientRouteAllowed enforces strict least privilege for WebUI sessions:
-// chat browsing, history, attachments, read-state, chat hide filter, messaging,
-// websocket, and web session logout only. No server/sync/push/device admin APIs.
-func webClientRouteAllowed(r *http.Request, _ string) bool {
-	p := r.URL.Path
-	switch r.Method {
-	case http.MethodGet:
-		switch p {
-		case "/ws", "/api/chats", "/api/messages/history", "/api/messages/search",
-			"/api/chats/media", "/api/read-state", "/api/chat-preferences",
-			"/api/web/session", "/api/web/contacts", "/api/contacts":
-			return true
-		}
-	case http.MethodPost:
-		if p == "/api/web/logout" {
-			return true
-		}
-	case http.MethodPatch:
-		if p == "/api/read-state" {
-			return true
-		}
-	}
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	if len(parts) == 3 && parts[0] == "api" && parts[1] == "attachments" && r.Method == http.MethodGet {
-		return true
-	}
-	if len(parts) == 4 && parts[0] == "api" && parts[1] == "attachments" && r.Method == http.MethodGet {
-		return parts[3] == "playable" || parts[3] == "preview"
-	}
-	if len(parts) == 4 && parts[0] == "api" && parts[1] == "contacts" && parts[2] == "avatars" && parts[3] != "" && r.Method == http.MethodGet {
-		return true
-	}
-	if len(parts) == 4 && parts[0] == "api" && parts[1] == "chats" {
-		return (r.Method == http.MethodGet && parts[3] == "messages") ||
-			(r.Method == http.MethodPost && (parts[3] == "send" || parts[3] == "send-attachment" || parts[3] == "send-attachments"))
-	}
-	return false
-}
-
 func (a *DeviceAuth) setWebSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     WebSessionCookieName,
@@ -353,9 +325,13 @@ func (a *DeviceAuth) WebSession(w http.ResponseWriter, r *http.Request) {
 		writeNotFound(w, "web UI is disabled")
 		return
 	}
-	authed, status := a.authorize(r)
+	authed, role, status := a.authenticate(r)
 	if status != http.StatusOK {
 		writeAuthorizationFailure(w, status)
+		return
+	}
+	if role&(roleAdmin|roleWeb) == 0 {
+		writeAuthorizationFailure(w, http.StatusForbidden)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -442,9 +418,9 @@ func (a *DeviceAuth) WebLogout(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizationFailure(w, http.StatusForbidden)
 		return
 	}
-	authed, status := a.authorize(r)
+	authed, role, status := a.authenticate(r)
 	a.clearWebSessionCookie(w, r)
-	if status == http.StatusOK {
+	if status == http.StatusOK && role == roleWeb {
 		if id := deviceIdentity(authed); strings.HasPrefix(id, "web-") {
 			_ = a.Revoke(r.Context(), id)
 		}

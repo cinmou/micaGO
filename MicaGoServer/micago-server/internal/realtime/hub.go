@@ -60,21 +60,29 @@ type ClientSession struct {
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.ServeAuthorized(w, r, "", func() {})
+	h.ServeAuthorized(w, r, "", nil)
 }
 
-func (h *Hub) ServeAuthorized(w http.ResponseWriter, r *http.Request, deviceID string, admitted func()) {
+func (h *Hub) ServeAuthorized(w http.ResponseWriter, r *http.Request, deviceID string, admit func(register func()) bool) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
-		admitted()
 		return
 	}
 	session := sessionFromRequest(r)
 	session.DeviceID = deviceID
-	entry := h.add(conn, session)
-	admitted()
+	var entry *hubClient
+	register := func() {
+		entry = h.add(conn, session)
+	}
+	if admit != nil && !admit(register) {
+		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
+		return
+	}
+	if entry == nil {
+		register()
+	}
 	defer h.remove(conn)
 	defer conn.Close(websocket.StatusNormalClosure, "")
 

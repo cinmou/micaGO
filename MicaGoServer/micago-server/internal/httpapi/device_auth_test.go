@@ -42,14 +42,14 @@ func TestDeviceCredentialsPairRevokeAndSocket(t *testing.T) {
 		t.Fatal("invitation reused")
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/api/chats", auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/api/chats", auth.WebOrClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if deviceIdentity(r) != id {
 			t.Error("identity not derived from credential")
 		}
 		w.WriteHeader(204)
 	})))
-	mux.Handle("/api/server/notifications", auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
-	mux.Handle("/api/devices/another/heartbeat", auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
+	mux.Handle("/api/server/notifications", auth.Admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
+	mux.Handle("/api/devices/{id}/heartbeat", auth.SelfDevice(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
 	mux.HandleFunc("/ws", auth.Socket)
 	server := httptest.NewTLSServer(mux)
 	defer server.Close()
@@ -102,7 +102,7 @@ func TestDeviceCredentialsPairRevokeAndSocket(t *testing.T) {
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.TLS = &tls.ConnectionState{}
 	req.Header.Set("Authorization", "Bearer old-shared-token")
-	if _, status := auth.authorize(req); status == http.StatusOK {
+	if _, _, status := auth.authenticate(req); status == http.StatusOK {
 		t.Fatal("TLS administrator bypass")
 	}
 }
@@ -262,7 +262,14 @@ func TestAuthorizationFailuresKeepTheirMeaning(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			r.Header.Set("Authorization", "Bearer "+token)
 			w := httptest.NewRecorder()
-			auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Fatal("unauthorized handler invoked") })).ServeHTTP(w, r)
+			noop := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Fatal("unauthorized handler invoked") })
+			var wrapped http.Handler
+			if tc.path == "/api/server/notifications" {
+				wrapped = auth.Admin(noop)
+			} else {
+				wrapped = auth.WebOrClient(noop)
+			}
+			wrapped.ServeHTTP(w, r)
 			if w.Code != tc.status {
 				t.Fatalf("got %d, want %d", w.Code, tc.status)
 			}
@@ -294,7 +301,7 @@ func TestPairedDevicePutSyncSettingsOnlyTogglesAllowSMSSend(t *testing.T) {
 
 	h := &Handlers{syncSettings: db}
 	auth := NewDeviceAuth(db, hub, "test-admin", "pin")
-	handler := auth.Wrap(http.HandlerFunc(h.PutSyncSettings))
+	handler := auth.Client(http.HandlerFunc(h.PutSyncSettings))
 
 	// Paired device attempts to enable SMS sending while also tampering with admin fields.
 	req := httptest.NewRequest(http.MethodPut, "/api/sync/settings", strings.NewReader(`{"allowSmsSend":true,"includeSMS":false,"recentMessagesPerChat":9999,"includeDebugInNormal":true}`))
@@ -345,8 +352,7 @@ func TestPairedDeviceCanToggleTestContact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := &Handlers{}
-	h.SetTestContactService(db)
+	h := NewHandlers(Deps{TestContact: db})
 	auth := NewDeviceAuth(db, hub, "test-admin", "pin")
 	router := NewRouter(h, hub, auth)
 
@@ -376,7 +382,7 @@ func TestPairedDeviceCanToggleTestContact(t *testing.T) {
 	previewReq := httptest.NewRequest(http.MethodPatch, "/api/server/notifications/preview", strings.NewReader(`{"preview":"sender"}`))
 	previewReq.Header.Set("Authorization", "Bearer "+token)
 	previewRec := httptest.NewRecorder()
-	auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	auth.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(previewRec, previewReq)
 	if previewRec.Code != http.StatusOK {

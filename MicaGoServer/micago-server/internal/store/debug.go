@@ -173,7 +173,7 @@ LEFT JOIN handle AS h
 		clauses = append(clauses, "m.is_from_me = 1")
 	}
 	if len(clauses) > 0 {
-		sb.WriteString("WHERE " + joinClauses(clauses) + "\n")
+		sb.WriteString("WHERE " + strings.Join(clauses, " AND ") + "\n")
 	}
 	sb.WriteString("ORDER BY m.date DESC\nLIMIT ? OFFSET ?;\n")
 	args = append(args, limit, offset)

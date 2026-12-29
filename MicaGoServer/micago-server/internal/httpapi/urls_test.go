@@ -36,11 +36,14 @@ func TestPublicURLFailuresReportHTTPStatusWithoutGuessingCause(t *testing.T) {
 }
 
 func newURLHandlers(httpAddr string, network *NetworkController) *Handlers {
-	return NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: httpAddr, PreferredPairingEndpoint: "auto", VerifyTLS: true},
-		StatusDeps{APIStore: "relaydb", Network: network},
-	)
+	return NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: httpAddr, PreferredPairingEndpoint: "auto", VerifyTLS: true},
+		Status:  StatusDeps{APIStore: "relaydb", Network: network},
+	})
 }
 
 // C25: a loopback bind exposes NO client-usable endpoints (Android can't reach

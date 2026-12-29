@@ -15,7 +15,7 @@ import (
 
 func TestHealthIsUnauthenticated(t *testing.T) {
 	router := NewRouter(
-		NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{}),
+		NewHandlers(Deps{Queries: &stubQueries{}, Logger: log.New(io.Discard, "", 0), Devices: &stubDeviceStore{}, Notify: stubNotifier{}, Config: config.Config{HTTPAddr: "127.0.0.1:3000"}}),
 		nil,
 		newTestAuth(t, "secret"),
 	)
@@ -31,7 +31,7 @@ func TestHealthIsUnauthenticated(t *testing.T) {
 
 func TestAuthMissingWrongAndCorrect(t *testing.T) {
 	router := NewRouter(
-		NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{}),
+		NewHandlers(Deps{Queries: &stubQueries{}, Logger: log.New(io.Discard, "", 0), Devices: &stubDeviceStore{}, Notify: stubNotifier{}, Config: config.Config{HTTPAddr: "127.0.0.1:3000"}}),
 		nil,
 		newTestAuth(t, "secret"),
 	)
@@ -61,10 +61,10 @@ func TestAuthMissingWrongAndCorrect(t *testing.T) {
 
 func TestServerInfoDoesNotExposeToken(t *testing.T) {
 	router := NewRouter(
-		NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{
+		NewHandlers(Deps{Queries: &stubQueries{}, Logger: log.New(io.Discard, "", 0), Devices: &stubDeviceStore{}, Notify: stubNotifier{}, Config: config.Config{
 			HTTPAddr:  "127.0.0.1:3000",
 			PublicURL: "https://example.com",
-		}, StatusDeps{}),
+		}}),
 		nil,
 		newTestAuth(t, "secret"),
 	)
@@ -87,7 +87,7 @@ func TestEmptyConfiguredTokenNeverAuthenticates(t *testing.T) {
 	for _, target := range []string{"/ws", "/ws?token="} {
 		r := newLocalRequest(http.MethodGet, target, nil)
 		r.Header.Set("Authorization", "Bearer ")
-		if _, status := auth.authorize(r); status == http.StatusOK {
+		if _, _, status := auth.authenticate(r); status == http.StatusOK {
 			t.Fatal("empty configured token authenticated")
 		}
 	}

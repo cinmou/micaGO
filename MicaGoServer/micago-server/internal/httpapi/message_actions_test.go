@@ -49,12 +49,17 @@ func (s *stubMessageActions) Delete(_ context.Context, req imessage.Request) err
 
 func newActionHandlers(actions imessage.Performer) (*Handlers, *int) {
 	syncs := 0
-	h := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
-	h.SetMessageActionPerformer(actions)
-	h.SetSyncNow(func(context.Context) (store.ServerSyncDiagnostics, error) {
-		syncs++
-		return store.ServerSyncDiagnostics{}, nil
+	h := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+		Actions: actions,
+		SyncNow: func(context.Context) (store.ServerSyncDiagnostics, error) {
+			syncs++
+			return store.ServerSyncDiagnostics{}, nil
+		},
 	})
 	return h, &syncs
 }

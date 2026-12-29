@@ -159,17 +159,13 @@ func (s stubNotifier) PreviewMode() string            { return "sender" }
 func (s stubNotifier) DefaultProvider() string        { return "none" }
 
 func newTestHandlers(queries *stubQueries) *Handlers {
-	return NewHandlers(
-		queries,
-		log.New(io.Discard, "", 0),
-		nil,
-		nil,
-		"",
-		&stubDeviceStore{},
-		stubNotifier{},
-		config.Config{WebhookURL: "", HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{},
-	)
+	return NewHandlers(Deps{
+		Queries: queries,
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{WebhookURL: "", HTTPAddr: "127.0.0.1:3000"},
+	})
 }
 
 func TestGetRecentMessagesDefaultsToIMessageWithoutEmpty(t *testing.T) {
@@ -341,10 +337,17 @@ func (noopSender) SendAttachment(context.Context, string, string) error { return
 
 func TestSendTextRejectsDuplicateTempGUID(t *testing.T) {
 	queries := &stubQueries{}
-	handlers := NewHandlers(queries, log.New(io.Discard, "", 0), &SendDependencies{
-		Pending: duplicatePendingManager{},
-		Sender:  noopSender{},
-	}, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries: queries,
+		Logger:  log.New(io.Discard, "", 0),
+		Send: &SendDependencies{
+			Pending: duplicatePendingManager{},
+			Sender:  noopSender{},
+		},
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/chat-guid/send", strings.NewReader(`{"tempGuid":"dup","message":"hello"}`))
 	req.SetPathValue("guid", "chat-guid")
@@ -428,10 +431,17 @@ func (errorSender) SendAttachment(context.Context, string, string) error {
 func TestSendTextCleansPendingOnFailure(t *testing.T) {
 	queries := &stubQueries{}
 	pending := &fakePendingManager{}
-	handlers := NewHandlers(queries, log.New(io.Discard, "", 0), &SendDependencies{
-		Pending: pending,
-		Sender:  errorSender{},
-	}, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries: queries,
+		Logger:  log.New(io.Discard, "", 0),
+		Send: &SendDependencies{
+			Pending: pending,
+			Sender:  errorSender{},
+		},
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/chat-guid/send", strings.NewReader(`{"tempGuid":"one","message":"hello"}`))
 	req.SetPathValue("guid", "chat-guid")
@@ -452,10 +462,17 @@ func TestSendTextConfirmsWhenMatchFound(t *testing.T) {
 	text := "hello world"
 	queries := &stubQueries{match: &store.MessageJSON{GUID: matchGUID, Text: &text}}
 	pending := &fakePendingManager{}
-	handlers := NewHandlers(queries, log.New(io.Discard, "", 0), &SendDependencies{
-		Pending: pending,
-		Sender:  noopSender{},
-	}, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries: queries,
+		Logger:  log.New(io.Discard, "", 0),
+		Send: &SendDependencies{
+			Pending: pending,
+			Sender:  noopSender{},
+		},
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/chat-guid/send", strings.NewReader(`{"tempGuid":"ok","message":"hello world"}`))
 	req.SetPathValue("guid", "chat-guid")
@@ -504,7 +521,15 @@ func TestGetAttachmentNotFoundWhenHidden(t *testing.T) {
 		GUID:           "att-1",
 		HideAttachment: true,
 	}
-	handlers := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, stubAttachmentStore{meta: meta}, root, &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries:         &stubQueries{},
+		Logger:          log.New(io.Discard, "", 0),
+		Attachments:     stubAttachmentStore{meta: meta},
+		AttachmentsRoot: root,
+		Devices:         &stubDeviceStore{},
+		Notify:          stubNotifier{},
+		Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/attachments/att-1", nil)
 	req.SetPathValue("guid", "att-1")
@@ -537,7 +562,15 @@ func TestGetAttachmentStreamsFile(t *testing.T) {
 		MimeType:     ptr("text/plain"),
 	}
 
-	handlers := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, stubAttachmentStore{meta: meta}, root, &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries:         &stubQueries{},
+		Logger:          log.New(io.Discard, "", 0),
+		Attachments:     stubAttachmentStore{meta: meta},
+		AttachmentsRoot: root,
+		Devices:         &stubDeviceStore{},
+		Notify:          stubNotifier{},
+		Config:          config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 	req := httptest.NewRequest(http.MethodGet, "/api/attachments/att-1", nil)
 	req.SetPathValue("guid", "att-1")
 	rec := httptest.NewRecorder()
@@ -580,7 +613,13 @@ func TestAttachmentPreviewConversionScope(t *testing.T) {
 
 func TestRegisterListAndDeleteDevice(t *testing.T) {
 	devices := &stubDeviceStore{}
-	handlers := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", devices, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: devices,
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	registerReq := httptest.NewRequest(http.MethodPost, "/api/devices/register", strings.NewReader(`{"name":"Cinmou Android","platform":"android","clientType":"flutter","pushProvider":"none","pushEnabled":false}`))
 	registerRec := httptest.NewRecorder()
@@ -620,7 +659,13 @@ func TestRegisterListAndDeleteDevice(t *testing.T) {
 }
 
 func TestRegisterDeviceRejectsInvalidPlatform(t *testing.T) {
-	handlers := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 	req := httptest.NewRequest(http.MethodPost, "/api/devices/register", strings.NewReader(`{"name":"Bad","platform":"beos","clientType":"flutter","pushProvider":"none","pushEnabled":false}`))
 	rec := httptest.NewRecorder()
 
@@ -632,7 +677,13 @@ func TestRegisterDeviceRejectsInvalidPlatform(t *testing.T) {
 }
 
 func TestTestNotificationsRequiresRegisteredDevice(t *testing.T) {
-	handlers := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 	req := httptest.NewRequest(http.MethodPost, "/api/server/notifications/test", nil)
 	rec := httptest.NewRecorder()
 
@@ -655,7 +706,13 @@ func TestTestNotificationsSendsToFcmDevices(t *testing.T) {
 		},
 	}
 	sent := 0
-	handlers := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", devices, stubNotifier{sent: &sent}, config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: devices,
+		Notify:  stubNotifier{sent: &sent},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 	req := httptest.NewRequest(http.MethodPost, "/api/server/notifications/test", nil)
 	rec := httptest.NewRecorder()
 
@@ -689,9 +746,12 @@ func TestGetServerStatus(t *testing.T) {
 		"last_sync_at":       "1717372800000",
 		"last_message_rowid": "4242",
 	}
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", devices, stubNotifier{},
-		config.Config{
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: devices,
+		Notify:  stubNotifier{},
+		Config: config.Config{
 			HTTPAddr:             "127.0.0.1:3000",
 			DisableSyncLoop:      false,
 			SyncInterval:         5 * time.Second,
@@ -699,7 +759,7 @@ func TestGetServerStatus(t *testing.T) {
 			NotificationProvider: "webhook",
 			NotificationPreview:  "sender",
 		},
-		StatusDeps{
+		Status: StatusDeps{
 			APIStore:    "relaydb",
 			ClientCount: func() int { return 3 },
 			SyncState: func(key string) (string, bool, error) {
@@ -707,7 +767,7 @@ func TestGetServerStatus(t *testing.T) {
 				return v, ok, nil
 			},
 		},
-	)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/server/status", nil)
 	rec := httptest.NewRecorder()
@@ -768,10 +828,13 @@ func TestGetServerStatus(t *testing.T) {
 }
 
 func TestGetServerConnections(t *testing.T) {
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+		Status: StatusDeps{
 			Connections: func() []realtime.ClientSession {
 				return []realtime.ClientSession{{
 					ID:          "ws_1",
@@ -784,7 +847,7 @@ func TestGetServerConnections(t *testing.T) {
 				}}
 			},
 		},
-	)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/server/connections", nil)
 	rec := httptest.NewRecorder()
@@ -805,11 +868,14 @@ func TestGetServerConnections(t *testing.T) {
 }
 
 func TestGetServerStatusTokenNeverExposed(t *testing.T) {
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000", AuthToken: "super-secret-token"},
-		StatusDeps{APIStore: "relaydb"},
-	)
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000", AuthToken: "super-secret-token"},
+		Status:  StatusDeps{APIStore: "relaydb"},
+	})
 	req := httptest.NewRequest(http.MethodGet, "/api/server/status", nil)
 	rec := httptest.NewRecorder()
 	handlers.GetServerStatus(rec, req)
@@ -833,17 +899,18 @@ func (s *stubErrorFinder) FindOutgoingMessageError(_ context.Context, _ string, 
 func TestSendTextFailsFastWhenMessagesNotRunning(t *testing.T) {
 	// errorSender would yield send_failed if reached; the precondition must
 	// short-circuit before the sender is invoked.
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Send: &SendDependencies{
 			Pending:         &fakePendingManager{},
 			Sender:          errorSender{},
 			MessagesRunning: func(context.Context) (bool, error) { return false, nil },
 		},
-		nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{},
-	)
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/chat-1/send",
 		strings.NewReader(`{"tempGuid":"t1","message":"hello"}`))
@@ -862,17 +929,18 @@ func TestSendTextFailsFastWhenMessagesNotRunning(t *testing.T) {
 func TestSendTextProbeErrorDoesNotBlockSend(t *testing.T) {
 	// If the probe itself errors, the send should proceed (here the sender then
 	// fails, yielding send_failed — proving we did NOT block on the probe error).
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Send: &SendDependencies{
 			Pending:         &fakePendingManager{},
 			Sender:          errorSender{},
 			MessagesRunning: func(context.Context) (bool, error) { return false, errors.New("pgrep missing") },
 		},
-		nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{},
-	)
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/chat-1/send",
 		strings.NewReader(`{"tempGuid":"t1","message":"hello"}`))
@@ -887,13 +955,15 @@ func TestSendTextProbeErrorDoesNotBlockSend(t *testing.T) {
 
 func TestSendTextFastFailsOnMessageError(t *testing.T) {
 	finder := &stubErrorFinder{code: 22, found: true}
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{Pending: &fakePendingManager{}, Sender: noopSender{}, ErrorFinder: finder},
-		nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{Capabilities: store.SchemaCapabilities{SendError: true}},
-	)
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Send:    &SendDependencies{Pending: &fakePendingManager{}, Sender: noopSender{}, ErrorFinder: finder},
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+		Status:  StatusDeps{Capabilities: store.SchemaCapabilities{SendError: true}},
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chats/chat-1/send",
 		strings.NewReader(`{"tempGuid":"t1","message":"hello"}`))
@@ -915,13 +985,15 @@ func TestSendTextFastFailsOnMessageError(t *testing.T) {
 
 func TestSendTextSkipsErrorCheckWhenCapabilityOff(t *testing.T) {
 	finder := &stubErrorFinder{code: 22, found: true}
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0),
-		&SendDependencies{Pending: &fakePendingManager{}, Sender: noopSender{}, ErrorFinder: finder},
-		nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{Capabilities: store.SchemaCapabilities{SendError: false}},
-	)
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Send:    &SendDependencies{Pending: &fakePendingManager{}, Sender: noopSender{}, ErrorFinder: finder},
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+		Status:  StatusDeps{Capabilities: store.SchemaCapabilities{SendError: false}},
+	})
 
 	// Short context so the wait loop exits quickly via cancellation instead of
 	// the 120s timeout.
@@ -948,11 +1020,14 @@ func TestGetServerStatusIncludesCapabilities(t *testing.T) {
 		DeliveredStatus: true,
 		// UnsentMessages, SendError, GroupActions, AttachmentMetadata left false
 	}
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{APIStore: "relaydb", Capabilities: caps},
-	)
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+		Status:  StatusDeps{APIStore: "relaydb", Capabilities: caps},
+	})
 	req := httptest.NewRequest(http.MethodGet, "/api/server/status", nil)
 	rec := httptest.NewRecorder()
 	handlers.GetServerStatus(rec, req)
@@ -1000,10 +1075,14 @@ func (s *stubRuleService) SetDefaultPolicies(_ context.Context, sync, push strin
 }
 
 func newRuleHandlers(rs ruleService) *Handlers {
-	h := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
-	h.SetRuleService(rs)
-	return h
+	return NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+		Rules:   rs,
+	})
 }
 
 func TestPutAndGetSyncRules(t *testing.T) {
@@ -1041,8 +1120,13 @@ func TestPutSyncRuleRejectsInvalidKind(t *testing.T) {
 }
 
 func TestSyncRulesUnavailableWhenUnset(t *testing.T) {
-	h := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"}, StatusDeps{})
+	h := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 	rec := httptest.NewRecorder()
 	h.GetSyncRules(rec, httptest.NewRequest(http.MethodGet, "/api/sync/rules", nil))
 	if rec.Code != http.StatusInternalServerError {
@@ -1098,21 +1182,18 @@ func (r *recordingBroadcaster) Broadcast(_ context.Context, event realtime.Event
 func TestSendTextPreservesPendingForLateReconcileOnClientDisconnect(t *testing.T) {
 	pending := micasend.NewPendingSendManager()
 	events := &recordingBroadcaster{}
-	handlers := NewHandlers(
-		&stubQueries{},
-		log.New(io.Discard, "", 0),
-		&SendDependencies{
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Send: &SendDependencies{
 			Pending: pending,
 			Sender:  noopSender{},
 			Events:  events,
 		},
-		nil,
-		"",
-		&stubDeviceStore{},
-		stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{},
-	)
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
 	defer cancel()
@@ -1135,11 +1216,14 @@ func TestSendTextPreservesPendingForLateReconcileOnClientDisconnect(t *testing.T
 		if ev.Type != "send:error" {
 			continue
 		}
-		data, _ := ev.Data.(map[string]any)
-		if data["code"] == "send_failed" {
+		data, ok := ev.Data.(realtime.SendErrorData)
+		if !ok {
+			t.Fatalf("expected realtime.SendErrorData, got %T (%#v)", ev.Data, ev.Data)
+		}
+		if data.Code == "send_failed" {
 			t.Fatalf("must not broadcast non-recoverable send_failed after AppleScript succeeded: %#v", data)
 		}
-		if data["recoverable"] == true && data["state"] == string(micasend.StatusSentUnconfirmed) {
+		if data.Recoverable && data.State == string(micasend.StatusSentUnconfirmed) {
 			sawRecoverable = true
 		}
 	}

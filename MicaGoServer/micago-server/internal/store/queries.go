@@ -89,52 +89,64 @@ func (q *Queries) ListSyncCustomReactions(ctx context.Context, afterRowID int64,
 	if !q.messageColumns["associated_message_emoji"] {
 		return nil, nil
 	}
+	return q.querySyncMessages(
+		ctx,
+		" AND m.ROWID > ? AND m.associated_message_type IN (2006, 3006)\n",
+		"ORDER BY m.ROWID ASC LIMIT ?",
+		false,
+		afterRowID, limit,
+	)
+}
+
+func (q *Queries) querySyncMessages(ctx context.Context, extraWhere, tail string, requireRowID bool, args ...any) ([]SyncMessageRow, error) {
 	present := presentSemanticColumns(q.messageColumns)
-	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], " AND m.ROWID > ? AND m.associated_message_type IN (2006, 3006)\n", "ORDER BY m.ROWID ASC LIMIT ?")
-	rows, err := q.db.QueryContext(ctx, sqlText, afterRowID, limit)
+	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], extraWhere, tail)
+	rows, err := q.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var messages []SyncMessageRow
-	for rows.Next() {
-		row, sem, err := scanSyncRowSemantic(rows, present)
-		if err != nil {
-			return nil, err
-		}
-		if message, ok := syncMessageFromRow(row, sem); ok {
-			messages = append(messages, message)
-		}
-	}
-	return messages, rows.Err()
-}
 
-// scanSyncRowSemantic scans the base sync columns plus the present semantic
-// columns into a MessageRow and semanticValues.
-func scanSyncRowSemantic(rows *sql.Rows, present []string) (MessageRow, semanticValues, error) {
-	var row MessageRow
-	// chat.db stores these flags as NULL for many rows (e.g. is_read on outgoing
-	// or older messages). Scanning NULL into a plain int64 fails and would abort
-	// the entire sync, so use NullInt64 and treat NULL as 0/false.
-	var dateRaw, isFromMe, isRead, isDelivered, hasAttachments sql.NullInt64
-	base := []any{
+	var (
+		row                                                 MessageRow
+		dateRaw, isFromMe, isRead, isDelivered, hasAttach   sql.NullInt64
+		semTargets, resetSem, finalizeSem                   = newSemanticScanBuffer(present)
+		targets                                             = make([]any, 0, 17+len(semTargets))
+	)
+	targets = append(targets,
 		&row.ChatGUID, &row.SourceRowID, &row.GUID, &row.Text, &row.AttributedBody,
 		&row.Subject, &row.Service, &row.Account, &dateRaw, &row.DateReadRaw, &row.DateDeliveredRaw,
-		&isFromMe, &isRead, &isDelivered, &hasAttachments, &row.HandleValue, &row.HandleService,
+		&isFromMe, &isRead, &isDelivered, &hasAttach, &row.HandleValue, &row.HandleService,
+	)
+	targets = append(targets, semTargets...)
+
+	var messages []SyncMessageRow
+	for rows.Next() {
+		row = MessageRow{}
+		dateRaw, isFromMe, isRead, isDelivered, hasAttach = sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}
+		resetSem()
+		if err := rows.Scan(targets...); err != nil {
+			return nil, fmt.Errorf("scan sync message row: %w", err)
+		}
+		if dateRaw.Valid {
+			v := dateRaw.Int64
+			row.DateRaw = &v
+		}
+		row.IsFromMe = isFromMe.Valid && isFromMe.Int64 != 0
+		row.IsRead = isRead.Valid && isRead.Int64 != 0
+		row.IsDelivered = isDelivered.Valid && isDelivered.Int64 != 0
+		row.CacheHasAttachments = hasAttach.Valid && hasAttach.Int64 != 0
+		if requireRowID && row.SourceRowID == nil {
+			continue
+		}
+		if msg, ok := syncMessageFromRow(row, finalizeSem()); ok {
+			messages = append(messages, msg)
+		}
 	}
-	semTargets, finalize := semanticScanTargets(present)
-	if err := rows.Scan(append(base, semTargets...)...); err != nil {
-		return MessageRow{}, semanticValues{}, fmt.Errorf("scan sync message row: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	if dateRaw.Valid {
-		v := dateRaw.Int64
-		row.DateRaw = &v
-	}
-	row.IsFromMe = isFromMe.Valid && isFromMe.Int64 != 0
-	row.IsRead = isRead.Valid && isRead.Int64 != 0
-	row.IsDelivered = isDelivered.Valid && isDelivered.Int64 != 0
-	row.CacheHasAttachments = hasAttachments.Valid && hasAttachments.Int64 != 0
-	return row, finalize(), nil
+	return messages, nil
 }
 
 // applySemantic copies parsed semantic values onto a SyncMessageRow.
@@ -246,42 +258,60 @@ func semanticSelectFragment(present []string) string {
 	return ",\n  " + strings.Join(parts, ",\n  ")
 }
 
-// semanticScanTargets builds scan holders for the present columns and returns a
-// finalizer that materializes them into semanticValues after Scan.
-func semanticScanTargets(present []string) (targets []any, finalize func() semanticValues) {
-	intH := map[string]*sql.NullInt64{}
-	strH := map[string]*sql.NullString{}
-	var payload []byte
+// newSemanticScanBuffer allocates reusable scan targets for the present
+// semantic columns once per query instead of per row.
+func newSemanticScanBuffer(present []string) (targets []any, reset func(), finalize func() semanticValues) {
+	var (
+		assocType, itemType, groupAction       sql.NullInt64
+		assocGUID, assocEmoji, threadOrig      sql.NullString
+		groupTitle, balloonBundle, exprStyle   sql.NullString
+		payload                                []byte
+	)
 	for _, name := range present {
 		switch name {
-		case "associated_message_guid", "associated_message_emoji", "thread_originator_guid", "group_title",
-			"balloon_bundle_id", "expressive_send_style_id":
-			h := &sql.NullString{}
-			strH[name] = h
-			targets = append(targets, h)
+		case "associated_message_type":
+			targets = append(targets, &assocType)
+		case "associated_message_guid":
+			targets = append(targets, &assocGUID)
+		case "associated_message_emoji":
+			targets = append(targets, &assocEmoji)
+		case "thread_originator_guid":
+			targets = append(targets, &threadOrig)
+		case "item_type":
+			targets = append(targets, &itemType)
+		case "group_action_type":
+			targets = append(targets, &groupAction)
+		case "group_title":
+			targets = append(targets, &groupTitle)
+		case "balloon_bundle_id":
+			targets = append(targets, &balloonBundle)
+		case "expressive_send_style_id":
+			targets = append(targets, &exprStyle)
 		case "payload_data":
 			targets = append(targets, &payload)
-		default: // associated_message_type, item_type, group_action_type
-			h := &sql.NullInt64{}
-			intH[name] = h
-			targets = append(targets, h)
 		}
+	}
+	reset = func() {
+		assocType, itemType, groupAction = sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}
+		assocGUID, assocEmoji, threadOrig = sql.NullString{}, sql.NullString{}, sql.NullString{}
+		groupTitle, balloonBundle, exprStyle = sql.NullString{}, sql.NullString{}, sql.NullString{}
+		payload = nil
 	}
 	finalize = func() semanticValues {
 		return semanticValues{
-			AssociatedType:        nullInt(intH["associated_message_type"]),
-			ItemType:              nullInt(intH["item_type"]),
-			GroupActionType:       nullInt(intH["group_action_type"]),
-			AssociatedGUID:        nullStr(strH["associated_message_guid"]),
-			AssociatedEmoji:       nullStr(strH["associated_message_emoji"]),
-			ThreadOriginatorGUID:  nullStr(strH["thread_originator_guid"]),
-			GroupTitle:            nullStr(strH["group_title"]),
-			BalloonBundleID:       nullStr(strH["balloon_bundle_id"]),
-			ExpressiveSendStyleID: nullStr(strH["expressive_send_style_id"]),
+			AssociatedType:        nullInt(&assocType),
+			ItemType:              nullInt(&itemType),
+			GroupActionType:       nullInt(&groupAction),
+			AssociatedGUID:        nullStr(&assocGUID),
+			AssociatedEmoji:       nullStr(&assocEmoji),
+			ThreadOriginatorGUID:  nullStr(&threadOrig),
+			GroupTitle:            nullStr(&groupTitle),
+			BalloonBundleID:       nullStr(&balloonBundle),
+			ExpressiveSendStyleID: nullStr(&exprStyle),
 			PayloadDataPresent:    len(payload) > 0,
 		}
 	}
-	return targets, finalize
+	return targets, reset, finalize
 }
 
 const attachmentBaseSelect = `
@@ -416,58 +446,14 @@ func splitParticipantHandles(raw string) []string {
 }
 
 func (q *Queries) ListSyncRecentMessages(ctx context.Context, limit int) ([]SyncMessageRow, error) {
-	present := presentSemanticColumns(q.messageColumns)
-	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], "", "ORDER BY m.date DESC\nLIMIT ?;\n")
-	rows, err := q.db.QueryContext(ctx, sqlText, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var messages []SyncMessageRow
-	for rows.Next() {
-		row, sem, err := scanSyncRowSemantic(rows, present)
-		if err != nil {
-			return nil, err
-		}
-		if msg, ok := syncMessageFromRow(row, sem); ok {
-			messages = append(messages, msg)
-		}
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return messages, nil
+	return q.querySyncMessages(ctx, "", "ORDER BY m.date DESC\nLIMIT ?;\n", false, limit)
 }
 
 // ListSyncRecentMessagesForChat mirrors IMSG history: read the latest N rows for
 // one independent chat through chat_message_join, newest first. It intentionally
 // does not filter by service; service visibility is a relay policy decision.
 func (q *Queries) ListSyncRecentMessagesForChat(ctx context.Context, chatGUID string, limit int) ([]SyncMessageRow, error) {
-	present := presentSemanticColumns(q.messageColumns)
-	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], "  AND c.guid = ?\n", "ORDER BY m.date DESC\nLIMIT ?;\n")
-	rows, err := q.db.QueryContext(ctx, sqlText, chatGUID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var messages []SyncMessageRow
-	for rows.Next() {
-		row, sem, err := scanSyncRowSemantic(rows, present)
-		if err != nil {
-			return nil, err
-		}
-		if msg, ok := syncMessageFromRow(row, sem); ok {
-			messages = append(messages, msg)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return messages, nil
+	return q.querySyncMessages(ctx, "  AND c.guid = ?\n", "ORDER BY m.date DESC\nLIMIT ?;\n", false, chatGUID, limit)
 }
 
 // ListSyncMessagesBeforeForChats reads up to [limit] historical messages for
@@ -483,7 +469,6 @@ func (q *Queries) ListSyncMessagesBeforeForChats(
 	if len(chatGUIDs) == 0 || limit <= 0 {
 		return nil, nil
 	}
-	present := presentSemanticColumns(q.messageColumns)
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(chatGUIDs)), ",")
 	extraWhere := "  AND c.guid IN (" + placeholders + ")\n"
 	args := make([]any, 0, len(chatGUIDs)+4)
@@ -498,94 +483,18 @@ func (q *Queries) ListSyncMessagesBeforeForChats(
 		args = append(args, beforeApple, beforeApple+1_000_000, *beforeRowID)
 	}
 	args = append(args, limit)
-	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], extraWhere, "ORDER BY m.date DESC, m.ROWID DESC\nLIMIT ?;\n")
-	rows, err := q.db.QueryContext(ctx, sqlText, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var messages []SyncMessageRow
-	for rows.Next() {
-		row, sem, err := scanSyncRowSemantic(rows, present)
-		if err != nil {
-			return nil, err
-		}
-		if row.SourceRowID == nil {
-			continue
-		}
-		if msg, ok := syncMessageFromRow(row, sem); ok {
-			messages = append(messages, msg)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return messages, nil
+	return q.querySyncMessages(ctx, extraWhere, "ORDER BY m.date DESC, m.ROWID DESC\nLIMIT ?;\n", true, args...)
 }
 
 // ListSyncRecentMessagesByDate returns renderable messages created on/after
 // [afterUnixMilli], newest first, up to [limit] (C11 bounded date lookback).
-// Unlike the ROWID query, this is resilient to WAL/rowid races: it re-scans a
-// recent window every sync so a row the rowid watermark skipped is recovered.
-// `message.date` is indexed, so the scan is cheap.
 func (q *Queries) ListSyncRecentMessagesByDate(ctx context.Context, afterUnixMilli int64, limit int) ([]SyncMessageRow, error) {
-	present := presentSemanticColumns(q.messageColumns)
-	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], "  AND m.date >= ?\n", "ORDER BY m.date DESC\nLIMIT ?;\n")
 	afterApple := timeutil.UnixMilliToAppleNanos(afterUnixMilli)
-	rows, err := q.db.QueryContext(ctx, sqlText, afterApple, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var messages []SyncMessageRow
-	for rows.Next() {
-		row, sem, err := scanSyncRowSemantic(rows, present)
-		if err != nil {
-			return nil, err
-		}
-		if row.SourceRowID == nil {
-			continue
-		}
-		if msg, ok := syncMessageFromRow(row, sem); ok {
-			messages = append(messages, msg)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return messages, nil
+	return q.querySyncMessages(ctx, "  AND m.date >= ?\n", "ORDER BY m.date DESC\nLIMIT ?;\n", true, afterApple, limit)
 }
 
 func (q *Queries) ListSyncRecentMessagesSince(ctx context.Context, afterRowID int64, limit int) ([]SyncMessageRow, error) {
-	present := presentSemanticColumns(q.messageColumns)
-	sqlText := buildSyncMessagesSQL(present, q.messageColumns["account"], "  AND m.ROWID > ?\n", "ORDER BY m.ROWID ASC\nLIMIT ?;\n")
-	rows, err := q.db.QueryContext(ctx, sqlText, afterRowID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var messages []SyncMessageRow
-	for rows.Next() {
-		row, sem, err := scanSyncRowSemantic(rows, present)
-		if err != nil {
-			return nil, err
-		}
-		if row.SourceRowID == nil {
-			continue
-		}
-		if msg, ok := syncMessageFromRow(row, sem); ok {
-			messages = append(messages, msg)
-		}
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return messages, nil
+	return q.querySyncMessages(ctx, "  AND m.ROWID > ?\n", "ORDER BY m.ROWID ASC\nLIMIT ?;\n", true, afterRowID, limit)
 }
 
 // ListMessageUpdatesPage resumes a bounded state scan by source ROWID.
@@ -638,39 +547,50 @@ LIMIT ?;`
 	}
 	defer rows.Close()
 
+	var (
+		sourceRowID                     int64
+		chatGUID                        *string
+		guid                            string
+		text                            *string
+		attributedBody                  []byte
+		subject, service                *string
+		dateRaw                         sql.NullInt64
+		dateReadRaw, dateDeliveredRaw   *int64
+		isFromMe, isRead, isDelivered   sql.NullInt64
+		hasAttachments                  sql.NullInt64
+		handleValue, handleService      *string
+		dateEditedRaw, dateRetractedRaw *int64
+		errorCode                       sql.NullInt64
+	)
+	targets := make([]any, 0, 19)
+	targets = append(targets,
+		&sourceRowID, &chatGUID, &guid, &text, &attributedBody, &subject, &service, &dateRaw,
+		&dateReadRaw, &dateDeliveredRaw, &isFromMe, &isRead, &isDelivered,
+		&hasAttachments, &handleValue, &handleService,
+	)
+	if caps.EditedMessages {
+		targets = append(targets, &dateEditedRaw)
+	}
+	if caps.UnsentMessages {
+		targets = append(targets, &dateRetractedRaw)
+	}
+	if caps.SendError {
+		targets = append(targets, &errorCode)
+	}
+
 	var updates []MessageUpdateRow
 	for rows.Next() {
-		// Base scan targets.
-		var (
-			sourceRowID                   int64
-			chatGUID                      *string
-			guid                          string
-			text                          *string
-			attributedBody                []byte
-			subject, service              *string
-			dateRaw                       sql.NullInt64
-			dateReadRaw, dateDeliveredRaw *int64
-			// NULL-safe: chat.db stores these flags as NULL on many rows.
-			isFromMe, isRead, isDelivered   sql.NullInt64
-			hasAttachments                  sql.NullInt64
-			handleValue, handleService      *string
-			dateEditedRaw, dateRetractedRaw *int64
-			errorCode                       sql.NullInt64
-		)
-		targets := []any{
-			&sourceRowID, &chatGUID, &guid, &text, &attributedBody, &subject, &service, &dateRaw,
-			&dateReadRaw, &dateDeliveredRaw, &isFromMe, &isRead, &isDelivered,
-			&hasAttachments, &handleValue, &handleService,
-		}
-		if caps.EditedMessages {
-			targets = append(targets, &dateEditedRaw)
-		}
-		if caps.UnsentMessages {
-			targets = append(targets, &dateRetractedRaw)
-		}
-		if caps.SendError {
-			targets = append(targets, &errorCode)
-		}
+		sourceRowID = 0
+		chatGUID, text, subject, service = nil, nil, nil, nil
+		guid = ""
+		attributedBody = nil
+		dateRaw = sql.NullInt64{}
+		dateReadRaw, dateDeliveredRaw = nil, nil
+		isFromMe, isRead, isDelivered, hasAttachments = sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}
+		handleValue, handleService = nil, nil
+		dateEditedRaw, dateRetractedRaw = nil, nil
+		errorCode = sql.NullInt64{}
+
 		if err := rows.Scan(targets...); err != nil {
 			return nil, fmt.Errorf("scan message update row: %w", err)
 		}
@@ -782,14 +702,6 @@ func derefInt64(v *int64) int64 {
 		return 0
 	}
 	return *v
-}
-
-func joinClauses(clauses []string) string {
-	result := clauses[0]
-	for i := 1; i < len(clauses); i++ {
-		result += " AND " + clauses[i]
-	}
-	return result
 }
 
 func stringValue(value *string) string {

@@ -274,13 +274,7 @@ func Run(options Options) error {
 		defer syncMu.Unlock()
 		return runSyncLocked(ctx)
 	}
-	syncAndBroadcast := func(ctx context.Context, reason string) (relaydb.SyncResult, error) {
-		diagnostics.recordTrigger(reason)
-		result, err := runSync(ctx)
-		if err != nil {
-			diagnostics.recordError(err)
-			return result, err
-		}
+	finishSync := func(ctx context.Context, result relaydb.SyncResult) {
 		lateMatches := pendingSends.ReconcileMessages(sendCandidates(result.NewMessages), time.Now())
 		if len(lateMatches) > 0 {
 			diagnostics.recordLateMatches(len(lateMatches))
@@ -296,6 +290,31 @@ func Run(options Options) error {
 			}
 		}
 		dispatchNotifications(ctx, dispatcher, relay, result)
+	}
+	syncAndBroadcast := func(ctx context.Context, reason string) (relaydb.SyncResult, error) {
+		diagnostics.recordTrigger(reason)
+		result, err := runSync(ctx)
+		if err != nil {
+			diagnostics.recordError(err)
+			return result, err
+		}
+		finishSync(ctx, result)
+		return result, nil
+	}
+	syncIncrementalAndBroadcast := func(ctx context.Context, reason string) (relaydb.SyncResult, error) {
+		diagnostics.recordTrigger(reason)
+		start := time.Now()
+		syncMu.Lock()
+		result, err := relaydb.SyncIncrementalMessages(ctx, queries, relay, cfg.InitialSyncLimit)
+		if err == nil {
+			diagnostics.recordRun(start, result)
+		}
+		syncMu.Unlock()
+		if err != nil {
+			diagnostics.recordError(err)
+			return result, err
+		}
+		finishSync(ctx, result)
 		return result, nil
 	}
 
@@ -347,17 +366,16 @@ func Run(options Options) error {
 		Pending: pendingSends,
 		Sender:  micasend.AppleScriptSender{},
 		SyncNow: func(sendCtx context.Context) error {
-			// Immediate sync so the send handler can poll fresh chat.db state,
-			// plus a short coalesced burst so a delayed outgoing DB row (chat.db
-			// write lag) is picked up within a few seconds.
-			_, err := syncAndBroadcast(sendCtx, "send")
-			engine.TriggerBurst(ctx, "send_burst", 12, 1500*time.Millisecond)
+			// Lightweight ROWID-only sync during send confirmation polling
+			// (skips UpdatePass and full ListSyncChats so polling never starves SQLite).
+			_, err := syncIncrementalAndBroadcast(sendCtx, "send")
 			return err
 		},
-		Events: hub,
-		// relay.db 不保存 message.error，发送错误直接从 chat.db 读取。
-		ErrorFinder: queries,
-		// Fast precondition: Messages.app must be running for AppleScript send.
+		TriggerBurst: func() {
+			engine.TriggerBurst(ctx, "send_burst", 12, 1500*time.Millisecond)
+		},
+		Events:          hub,
+		ErrorFinder:     queries,
 		MessagesRunning: micasend.MessagesRunning,
 	}
 
@@ -418,23 +436,12 @@ func Run(options Options) error {
 		},
 	}
 
-	handlers := httpapi.NewHandlers(relay, log.Default(), sendDeps, relay, cfg.AttachmentsRoot, relay, dispatcher, cfg, statusDeps)
-	handlers.SetRuleService(relay)
-	handlers.SetChatPreferences(relay, hub)
-	handlers.SetMessagePreferences(relay, hub)
-	handlers.SetReadState(relay, hub)
-	handlers.SetLANVisibility(relay, hub)
-	handlers.SetTestContactService(relay) // offline loopback test contact
 	// Each server (re)start resets the test conversation to a clean scratchpad.
 	if enabled, terr := relay.TestContactEnabled(ctx); terr == nil && enabled {
 		if rerr := relay.ResetTestContactMessages(ctx); rerr != nil {
 			log.Printf("reset test contact messages: %v", rerr)
 		}
 	}
-	handlers.SetSyncSettingsService(relay)           // C13 service scope + backfill strategy
-	handlers.SetNotificationConfigurator(dispatcher) // v0.12 live FCM/Firebase config
-	handlers.SetContactCacheReceiver(dispatcher)     // local-only contact names for notification titles
-	handlers.SetMacContactsService(relay, hub)       // persisted Mac contacts & thumbnail avatars
 	if persistedContacts, cerr := relay.ListAllMacContacts(ctx); cerr == nil && len(persistedContacts) > 0 {
 		notifyContacts := make([]notify.ContactEntry, 0, len(persistedContacts))
 		for _, c := range persistedContacts {
@@ -442,56 +449,6 @@ func Run(options Options) error {
 		}
 		dispatcher.SetContactCache(notifyContacts)
 	}
-	handlers.SetMessageActionPerformer(imessage.NewHelperPerformer(""))
-	handlers.SetSyncNow(func(ctx context.Context) (store.ServerSyncDiagnostics, error) {
-		if _, err := syncAndBroadcast(ctx, "client_request"); err != nil {
-			return store.ServerSyncDiagnostics{}, err
-		}
-		return diagnostics.snapshot(pendingSends.PendingCount(), engine.PendingCount()), nil
-	})
-	handlers.SetDatabaseRebuilder(func(ctx context.Context) (httpapi.DatabaseRebuildResult, error) {
-		start := time.Now()
-		syncMu.Lock()
-		defer syncMu.Unlock()
-		diagnostics.recordTrigger("database_rebuild")
-		if err := relay.ResetSyncedMessageData(ctx); err != nil {
-			diagnostics.recordError(err)
-			return httpapi.DatabaseRebuildResult{}, err
-		}
-		cleared := httpapi.ClearDerivedMediaCaches()
-		// Silent initial resync: rebuilds chats/messages/attachments from chat.db
-		// without dispatching push notifications or flooding WebSocket clients.
-		res, err := runSyncLocked(ctx)
-		if err != nil {
-			diagnostics.recordError(err)
-			return httpapi.DatabaseRebuildResult{}, err
-		}
-		if enabled, terr := relay.TestContactEnabled(ctx); terr == nil && enabled {
-			if rerr := relay.SetTestContactEnabled(ctx, true); rerr != nil {
-				log.Printf("re-seed test contact after rebuild: %v", rerr)
-			}
-		}
-		elapsed := time.Since(start).Milliseconds()
-		log.Printf("database rebuild completed: chats=%d messages=%d attachments=%d mediaCacheCleared=%d durationMs=%d",
-			res.ChatsSynced, res.MessagesWritten, res.AttachmentsWritten, cleared, elapsed)
-		return httpapi.DatabaseRebuildResult{
-			OK:                 true,
-			ChatsSynced:        res.ChatsSynced,
-			MessagesWritten:    res.MessagesWritten,
-			AttachmentsWritten: res.AttachmentsWritten,
-			MediaCacheCleared:  cleared,
-			DurationMs:         elapsed,
-			Diagnostics:        diagnostics.snapshot(pendingSends.PendingCount(), engine.PendingCount()),
-		}, nil
-	})
-
-	// Message inspector (debug): always backed by the live chat.db so it can
-	// surface iMessage fields the synced relay does not keep. Reuses the probed
-	// `message` column set. Auth-protected at the router.
-	handlers.SetDebugService(queries, messageColumns)
-	handlers.SetHistoryBackfiller(func(ctx context.Context, routes []string, beforeDate, beforeRowID *int64, limit int) (int, error) {
-		return relaydb.BackfillHistoryBefore(ctx, relay, queries, routes, beforeDate, beforeRowID, limit)
-	})
 
 	tlsConfig, fingerprint, err := security.ServerTLS(filepath.Join(filepath.Dir(cfg.ConfigPath), "tls"))
 	if err != nil {
@@ -507,15 +464,79 @@ func Run(options Options) error {
 	}
 	tlsPort := strconv.Itoa(numericPort + 1)
 	deviceAuth := httpapi.NewDeviceAuth(relay, hub, cfg.AuthToken, fingerprint)
-	handlers.SetSecurity(deviceAuth, tlsPort, fingerprint)
-	if handlersNetwork := handlers.NetworkController(); handlersNetwork != nil {
-		handlersNetwork.SecureProbe(deviceAuth)
-	}
-	handler := httpapi.NewRouter(
-		handlers,
-		hub,
-		deviceAuth,
-	)
+	netController.SecureProbe(deviceAuth)
+
+	handlers := httpapi.NewHandlers(httpapi.Deps{
+		Queries:         relay,
+		Logger:          log.Default(),
+		Send:            sendDeps,
+		Attachments:     relay,
+		AttachmentsRoot: cfg.AttachmentsRoot,
+		Devices:         relay,
+		Notify:          dispatcher,
+		NotifyConfig:    dispatcher,
+		Config:          cfg,
+		Status:          statusDeps,
+		Events:          hub,
+		Rules:           relay,
+		ChatPrefs:       relay,
+		MessagePrefs:    relay,
+		ReadState:       relay,
+		LANVisibility:   relay,
+		TestContact:     relay,
+		SyncSettings:    relay,
+		ContactCache:    dispatcher,
+		MacContacts:     relay,
+		Actions:         imessage.NewHelperPerformer(""),
+		Debug:           queries,
+		DebugColumns:    messageColumns,
+		DeviceAuth:      deviceAuth,
+		TLSPort:         tlsPort,
+		TLSFingerprint:  fingerprint,
+		SyncNow: func(ctx context.Context) (store.ServerSyncDiagnostics, error) {
+			if _, err := syncAndBroadcast(ctx, "client_request"); err != nil {
+				return store.ServerSyncDiagnostics{}, err
+			}
+			return diagnostics.snapshot(pendingSends.PendingCount(), engine.PendingCount()), nil
+		},
+		RebuildDatabase: func(ctx context.Context) (httpapi.DatabaseRebuildResult, error) {
+			start := time.Now()
+			syncMu.Lock()
+			defer syncMu.Unlock()
+			diagnostics.recordTrigger("database_rebuild")
+			if err := relay.ResetSyncedMessageData(ctx); err != nil {
+				diagnostics.recordError(err)
+				return httpapi.DatabaseRebuildResult{}, err
+			}
+			cleared := httpapi.ClearDerivedMediaCaches()
+			res, err := runSyncLocked(ctx)
+			if err != nil {
+				diagnostics.recordError(err)
+				return httpapi.DatabaseRebuildResult{}, err
+			}
+			if enabled, terr := relay.TestContactEnabled(ctx); terr == nil && enabled {
+				if rerr := relay.SetTestContactEnabled(ctx, true); rerr != nil {
+					log.Printf("re-seed test contact after rebuild: %v", rerr)
+				}
+			}
+			elapsed := time.Since(start).Milliseconds()
+			log.Printf("database rebuild completed: chats=%d messages=%d attachments=%d mediaCacheCleared=%d durationMs=%d",
+				res.ChatsSynced, res.MessagesWritten, res.AttachmentsWritten, cleared, elapsed)
+			return httpapi.DatabaseRebuildResult{
+				OK:                 true,
+				ChatsSynced:        res.ChatsSynced,
+				MessagesWritten:    res.MessagesWritten,
+				AttachmentsWritten: res.AttachmentsWritten,
+				MediaCacheCleared:  cleared,
+				DurationMs:         elapsed,
+				Diagnostics:        diagnostics.snapshot(pendingSends.PendingCount(), engine.PendingCount()),
+			}, nil
+		},
+		HistoryBackfill: func(ctx context.Context, routes []string, beforeDate, beforeRowID *int64, limit int) (int, error) {
+			return relaydb.BackfillHistoryBefore(ctx, relay, queries, routes, beforeDate, beforeRowID, limit)
+		},
+	})
+	handler := httpapi.NewRouter(handlers, hub, deviceAuth)
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("127.0.0.1", port),
@@ -553,10 +574,7 @@ func Run(options Options) error {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			_ = hub.Broadcast(ctx, realtime.Event{
-				Type: "connection:updated",
-				Data: map[string]any{"reason": "startup"},
-			})
+			_ = hub.Broadcast(ctx, realtime.ConnectionUpdatedEvent("", "startup"))
 		}
 	}()
 
@@ -717,26 +735,13 @@ func broadcastSyncResult(ctx context.Context, hub *realtime.Hub, result relaydb.
 		if diagnostics != nil {
 			diagnostics.recordEvent("message:update", update.Message.ChatGUID)
 		}
-		_ = hub.Broadcast(ctx, realtime.Event{
-			Type: "message:update",
-			Data: map[string]any{
-				"message": update.Message,
-				"changed": update.Changed,
-			},
-		})
+		_ = hub.Broadcast(ctx, realtime.MessageUpdateEvent(update.Message, update.Changed))
 	}
 	for _, unsent := range result.Unsent {
 		if diagnostics != nil {
 			diagnostics.recordEvent("message:unsend", &unsent.ChatGUID)
 		}
-		_ = hub.Broadcast(ctx, realtime.Event{
-			Type: "message:unsend",
-			Data: map[string]any{
-				"guid":          unsent.GUID,
-				"chatGuid":      unsent.ChatGUID,
-				"dateRetracted": unsent.DateRetracted,
-			},
-		})
+		_ = hub.Broadcast(ctx, realtime.MessageUnsendEvent(unsent.GUID, unsent.ChatGUID, unsent.DateRetracted))
 	}
 }
 
@@ -744,14 +749,7 @@ func broadcastSendMatch(ctx context.Context, hub *realtime.Hub, tempGUID string,
 	if diagnostics != nil {
 		diagnostics.recordEvent("send:match", message.ChatGUID)
 	}
-	_ = hub.Broadcast(ctx, realtime.Event{
-		Type: "send:match",
-		Data: map[string]any{
-			"tempGuid": tempGUID,
-			"message":  message,
-			"late":     true,
-		},
-	})
+	_ = hub.Broadcast(ctx, realtime.SendMatchEvent(tempGUID, message, true))
 }
 
 func logSyncResult(result relaydb.SyncResult, force bool) {

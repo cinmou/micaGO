@@ -435,15 +435,7 @@ func (h *Handlers) SetPublicURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := h.buildServerURLs()
-	// C23: tell connected clients their connection candidates changed so they
-	// refresh without rescanning a QR. Best-effort; the client also re-checks
-	// the revision on its normal reconnect/poll cycle.
-	if h.send != nil && h.send.Events != nil {
-		_ = h.send.Events.Broadcast(r.Context(), realtime.Event{
-			Type: "connection:updated",
-			Data: map[string]any{"configRevision": resp.ConnectionRevision},
-		})
-	}
+	h.broadcast(r.Context(), realtime.ConnectionUpdatedEvent(resp.ConnectionRevision, "public_url"))
 	writeJSON(w, http.StatusOK, resp)
 }
 

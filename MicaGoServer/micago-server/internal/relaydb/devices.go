@@ -129,25 +129,6 @@ ORDER BY updated_at DESC, created_at DESC, id ASC;
 	return devices, rows.Err()
 }
 
-func (db *DB) PatchDevice(ctx context.Context, id string, patch store.DeviceRecord) (*store.DeviceRecord, error) {
-	current, err := db.GetDeviceByID(ctx, id)
-	if err != nil || current == nil {
-		return current, err
-	}
-	if patch.Name != "" {
-		current.Name = patch.Name
-	}
-	if patch.PushProvider != "" {
-		current.PushProvider = patch.PushProvider
-	}
-	if patch.PushToken != nil {
-		current.PushToken = patch.PushToken
-	}
-	current.PushEnabled = patch.PushEnabled
-	current.UpdatedAt = patch.UpdatedAt
-	return db.UpsertDevice(ctx, *current)
-}
-
 // SetDeviceCustomName stores a sticky user-chosen display name for a paired
 // device so subsequent client re-registrations do not overwrite it. Passing an
 // empty string clears the override and reverts to the client-reported name.

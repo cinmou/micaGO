@@ -39,12 +39,7 @@ func (h *Handlers) RefreshMessageActionCapabilities(w http.ResponseWriter, r *ht
 		rf.InvalidateCapabilities()
 	}
 	caps := h.messageActionCapabilities(r.Context())
-	if h.send != nil && h.send.Events != nil {
-		_ = h.send.Events.Broadcast(r.Context(), realtime.Event{
-			Type: "capabilities:updated",
-			Data: map[string]any{"messageActions": caps.State},
-		})
-	}
+	h.broadcast(r.Context(), realtime.CapabilitiesUpdatedEvent(caps.State))
 	writeJSON(w, http.StatusOK, caps)
 }
 

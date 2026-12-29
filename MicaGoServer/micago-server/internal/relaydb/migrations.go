@@ -239,6 +239,7 @@ func (db *DB) Migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_messages_source_rowid ON messages(source_rowid)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_date_created ON messages(date_created)`,
 		`CREATE INDEX IF NOT EXISTS idx_attachments_message_guid ON attachments(message_guid)`,
+		`CREATE INDEX IF NOT EXISTS idx_mac_contacts_avatar_hash ON mac_contacts(avatar_hash)`,
 	}
 	for _, statement := range indexes {
 		if _, err := db.sqlDB.Exec(statement); err != nil {

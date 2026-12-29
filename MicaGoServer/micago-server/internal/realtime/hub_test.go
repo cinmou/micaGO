@@ -94,7 +94,7 @@ func TestHubConcurrentBroadcastAddRemoveAndDisconnect(t *testing.T) {
 
 	ln := newPipeListener()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), func() {})
+		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), nil)
 	}))
 	srv.Listener = ln
 	srv.Start()
@@ -171,7 +171,7 @@ func TestHubBroadcastDoesNotBlockOnStalledClient(t *testing.T) {
 
 	ln := newPipeListener()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), func() {})
+		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), nil)
 	}))
 	srv.Listener = ln
 	srv.Start()
@@ -225,7 +225,7 @@ func TestHubEvictsStalledClientWhenQueueFillsAndDeliversAllToHealthy(t *testing.
 
 	ln := newPipeListener()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), func() {})
+		hub.ServeAuthorized(w, r, r.URL.Query().Get("device"), nil)
 	}))
 	srv.Listener = ln
 	srv.Start()

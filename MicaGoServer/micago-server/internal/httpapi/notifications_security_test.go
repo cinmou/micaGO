@@ -15,7 +15,7 @@ import (
 
 func TestNotificationConfigFailureHidesCredentialPath(t *testing.T) {
 	h, _ := newActionHandlers(nil)
-	h.SetNotificationConfigurator(notify.NewDispatcher(config.Config{}))
+	h.notifyConfig = notify.NewDispatcher(config.Config{})
 	privatePath := filepath.Join(t.TempDir(), "private-credential.json")
 	body, _ := json.Marshal(notificationsConfigRequest{FCMEnabled: true, Provider: "fcm", Preview: "none", ServiceAccountPath: privatePath})
 	r := httptest.NewRequest(http.MethodPost, "/api/server/notifications", bytes.NewReader(body))
@@ -33,7 +33,7 @@ func TestRemovedPushProvidersAreRejected(t *testing.T) {
 	for _, provider := range []string{"hms", "harmony_push", "ntfy"} {
 		t.Run(provider, func(t *testing.T) {
 			h, _ := newActionHandlers(nil)
-			h.SetNotificationConfigurator(notify.NewDispatcher(config.Config{}))
+			h.notifyConfig = notify.NewDispatcher(config.Config{})
 			body, _ := json.Marshal(notificationsConfigRequest{Provider: provider, Preview: "sender"})
 			w := httptest.NewRecorder()
 			h.PutNotificationsConfig(w, httptest.NewRequest(http.MethodPost, "/api/server/notifications", bytes.NewReader(body)))

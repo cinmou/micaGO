@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strconv"
+	"strings"
 	"time"
 
 	"micagoserver/internal/store"
@@ -16,18 +17,18 @@ type updateSource interface {
 	ListMessageUpdatesPage(context.Context, int64, int64, int, store.SchemaCapabilities) ([]store.MessageUpdateRow, error)
 }
 
+type persistedMutable struct {
+	text          *string
+	subject       *string
+	dateRead      *int64
+	dateDelivered *int64
+	isRead        bool
+	isDelivered   bool
+}
+
 // UpdatePass runs the bounded lookback update pass (v0.11.x). It detects mutable
 // state changes (read/delivered/edited/unsent/send-error) on messages already
-// tracked in relay.db and returns the events to broadcast. It is additive to,
-// and independent of, the rowid-only new-message sync in SyncOnce.
-//
-// First sight of a message seeds its state WITHOUT emitting, so a fresh relay.db
-// (or a brand-new message) never triggers a rebroadcast storm. Only messages
-// already present in relay.messages are tracked, so system/non-renderable rows
-// are ignored. A lookback of 0 disables the pass.
-//
-// Missing schema capabilities are skipped: the source query only selects columns
-// that exist, and DiffMessageState only compares enabled fields.
+// tracked in relay.db and returns the events to broadcast.
 func UpdatePass(ctx context.Context, source updateSource, relay *DB, caps store.SchemaCapabilities, lookback time.Duration) (UpdatePassResult, error) {
 	var result UpdatePassResult
 	if lookback <= 0 {
@@ -51,90 +52,103 @@ func UpdatePass(ctx context.Context, source updateSource, relay *DB, caps store.
 		return result, err
 	}
 
-	// v0.11.3: skip updates for blocked chats/handles (no insert/update/emit).
+	var next int64
+	if len(rows) == updateWindowLimit {
+		next = rows[len(rows)-1].SourceRowID
+	}
+
+	if len(rows) == 0 {
+		if next != cursor {
+			if err := relay.SetSyncState("update_scan_rowid", strconv.FormatInt(next, 10)); err != nil {
+				return result, err
+			}
+		}
+		return result, nil
+	}
+
 	snapshot, err := relay.LoadRuleSnapshot(ctx)
 	if err != nil {
 		return result, err
 	}
 
-	tx, err := relay.sqlDB.BeginTx(ctx, nil)
+	pageGUIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		pageGUIDs = append(pageGUIDs, row.GUID)
+	}
+	uniqueGUIDs := dedupeStrings(pageGUIDs)
+
+	existingMessages, err := loadPersistedMutableByGUID(ctx, relay.sqlDB, uniqueGUIDs)
 	if err != nil {
 		return result, err
 	}
-	defer tx.Rollback()
+	existingStates, err := loadMessageStatesByGUID(ctx, relay.sqlDB, uniqueGUIDs)
+	if err != nil {
+		return result, err
+	}
 
-	now := time.Now().UnixMilli()
-
-	// Collected during the tx; MessageJSON is fetched after commit so it reflects
-	// the updated row.
 	type pendingUpdate struct {
 		guid    string
 		changed []string
 	}
-	var pendingUpdates []pendingUpdate
+	type stateWrite struct {
+		guid        string
+		state       store.MessageState
+		fingerprint string
+	}
+
+	var (
+		msgUpdates     []store.MessageUpdateRow
+		stateUpserts   []stateWrite
+		pendingUpdates []pendingUpdate
+	)
 
 	for _, row := range rows {
-		exists, err := messageExistsTx(tx, row.GUID)
-		if err != nil {
-			return result, err
-		}
+		persisted, exists := existingMessages[row.GUID]
 		if !exists {
-			continue // not a message we track; new-message sync owns insertion
+			continue
 		}
 		if !snapshot.SyncAllowed(row.ChatGUID, row.HandleID) {
-			continue // blocked target: no further updates/emits
+			continue
 		}
 		result.Scanned++
 
 		current := row.State()
-		old, had, err := getMessageStateTx(tx, row.GUID)
-		if err != nil {
-			return result, err
-		}
 		fingerprint := current.Fingerprint(caps)
+		old, had := existingStates[row.GUID]
 
 		if !had {
-			// Refresh persisted data while seeding, without a startup broadcast storm.
-			if _, err := updateMessageMutableTx(tx, row); err != nil {
-				return result, err
+			if mutableDiffers(persisted, row) {
+				msgUpdates = append(msgUpdates, row)
+				existingMessages[row.GUID] = mutableFromRow(row)
 			}
-			if err := upsertMessageStateTx(tx, row.GUID, current, fingerprint, now); err != nil {
-				return result, err
-			}
+			stateUpserts = append(stateUpserts, stateWrite{guid: row.GUID, state: current, fingerprint: fingerprint})
+			existingStates[row.GUID] = current
 			result.Seeded++
 			continue
 		}
+
 		if old.Fingerprint(caps) == fingerprint {
-			// Repair rows left stale by older seed-only versions, and content
-			// changes without a new state timestamp. The SQL guard avoids writes
-			// for genuinely unchanged messages.
-			repairFields, err := persistedMutableDiffTx(tx, row, caps)
-			if err != nil {
-				return result, err
+			if !mutableDiffers(persisted, row) {
+				continue
 			}
-			affected, err := updateMessageMutableTx(tx, row)
-			if err != nil {
-				return result, err
-			}
-			if affected > 0 {
-				if caps.UnsentMessages && row.DateRetracted != nil && *row.DateRetracted > 0 {
-					result.Unsent = append(result.Unsent, UnsentEvent{GUID: row.GUID, ChatGUID: row.ChatGUID, DateRetracted: row.DateRetracted})
-				} else if len(repairFields) > 0 {
-					pendingUpdates = append(pendingUpdates, pendingUpdate{guid: row.GUID, changed: repairFields})
-				}
+			repairFields := diffPersistedMutable(persisted, row, caps)
+			msgUpdates = append(msgUpdates, row)
+			existingMessages[row.GUID] = mutableFromRow(row)
+			if caps.UnsentMessages && row.DateRetracted != nil && *row.DateRetracted > 0 {
+				result.Unsent = append(result.Unsent, UnsentEvent{GUID: row.GUID, ChatGUID: row.ChatGUID, DateRetracted: row.DateRetracted})
+			} else if len(repairFields) > 0 {
+				pendingUpdates = append(pendingUpdates, pendingUpdate{guid: row.GUID, changed: repairFields})
 			}
 			continue
 		}
 
 		changed, retracted := store.DiffMessageState(old, current, caps)
-
-		// Reflect the new mutable state into the relay row.
-		if _, err := updateMessageMutableTx(tx, row); err != nil {
-			return result, err
+		if mutableDiffers(persisted, row) {
+			msgUpdates = append(msgUpdates, row)
+			existingMessages[row.GUID] = mutableFromRow(row)
 		}
-		if err := upsertMessageStateTx(tx, row.GUID, current, fingerprint, now); err != nil {
-			return result, err
-		}
+		stateUpserts = append(stateUpserts, stateWrite{guid: row.GUID, state: current, fingerprint: fingerprint})
+		existingStates[row.GUID] = current
 
 		if retracted {
 			result.Unsent = append(result.Unsent, UnsentEvent{
@@ -147,84 +161,268 @@ func UpdatePass(ctx context.Context, source updateSource, relay *DB, caps store.
 		}
 	}
 
-	var next int64
-	if len(rows) == updateWindowLimit {
-		next = rows[len(rows)-1].SourceRowID
-	}
-	if err := setSyncStateTx(tx, "update_scan_rowid", strconv.FormatInt(next, 10)); err != nil {
-		return result, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return result, err
-	}
-
-	// Build message:update payloads from the now-committed relay rows.
-	for _, p := range pendingUpdates {
-		messages, err := relay.GetMessagesByGUIDs(ctx, []string{p.guid})
+	if len(msgUpdates) > 0 || len(stateUpserts) > 0 || next != cursor {
+		tx, err := relay.sqlDB.BeginTx(ctx, nil)
 		if err != nil {
 			return result, err
 		}
-		if len(messages) == 0 {
-			continue
+		defer tx.Rollback()
+
+		if len(msgUpdates) > 0 {
+			stmt, err := tx.Prepare(`
+UPDATE messages SET
+	text = ?,
+	subject = ?,
+	date_read = ?,
+	date_delivered = ?,
+	is_read = ?,
+	is_delivered = ?
+WHERE guid = ? AND (
+	text IS NOT ? OR subject IS NOT ? OR date_read IS NOT ? OR date_delivered IS NOT ?
+	OR is_read IS NOT ? OR is_delivered IS NOT ?
+);
+`)
+			if err != nil {
+				return result, err
+			}
+			for _, row := range msgUpdates {
+				isRead := boolToInt(row.IsRead)
+				isDelivered := boolToInt(row.IsDelivered)
+				if _, err := stmt.Exec(
+					row.Text, row.Subject, row.DateRead, row.DateDelivered, isRead, isDelivered,
+					row.GUID,
+					row.Text, row.Subject, row.DateRead, row.DateDelivered, isRead, isDelivered,
+				); err != nil {
+					stmt.Close()
+					return result, err
+				}
+			}
+			stmt.Close()
 		}
-		result.Updates = append(result.Updates, MessageUpdate{
-			Message: messages[0],
-			Changed: p.changed,
-		})
+
+		if len(stateUpserts) > 0 {
+			now := time.Now().UnixMilli()
+			stmt, err := tx.Prepare(upsertMessageStateSQL)
+			if err != nil {
+				return result, err
+			}
+			for _, sw := range stateUpserts {
+				if _, err := stmt.Exec(
+					sw.guid,
+					boolToInt(sw.state.IsRead),
+					sw.state.DateRead,
+					boolToInt(sw.state.IsDelivered),
+					sw.state.DateDelivered,
+					sw.state.DateEdited,
+					sw.state.DateRetracted,
+					sw.state.ErrorCode,
+					sw.fingerprint,
+					now,
+				); err != nil {
+					stmt.Close()
+					return result, err
+				}
+			}
+			stmt.Close()
+		}
+
+		if next != cursor {
+			if err := setSyncStateTx(tx, "update_scan_rowid", strconv.FormatInt(next, 10)); err != nil {
+				return result, err
+			}
+		}
+
+		if err := tx.Commit(); err != nil {
+			return result, err
+		}
+	}
+
+	if len(pendingUpdates) > 0 {
+		guids := make([]string, len(pendingUpdates))
+		for i, p := range pendingUpdates {
+			guids[i] = p.guid
+		}
+		messages, err := relay.GetMessagesByGUIDs(ctx, guids)
+		if err != nil {
+			return result, err
+		}
+		byGUID := make(map[string]store.MessageJSON, len(messages))
+		for _, m := range messages {
+			byGUID[m.GUID] = m
+		}
+		for _, p := range pendingUpdates {
+			msg, ok := byGUID[p.guid]
+			if !ok {
+				continue
+			}
+			result.Updates = append(result.Updates, MessageUpdate{
+				Message: msg,
+				Changed: p.changed,
+			})
+		}
 	}
 
 	return result, nil
 }
 
-func messageExistsTx(tx *sql.Tx, guid string) (bool, error) {
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM messages WHERE guid = ? LIMIT 1`, guid).Scan(&one)
-	if err == sql.ErrNoRows {
-		return false, nil
+func loadPersistedMutableByGUID(ctx context.Context, db *sql.DB, guids []string) (map[string]persistedMutable, error) {
+	out := make(map[string]persistedMutable, len(guids))
+	for start := 0; start < len(guids); start += sqlVariableChunkSize {
+		end := min(start+sqlVariableChunkSize, len(guids))
+		chunk := guids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, g := range chunk {
+			args[i] = g
+		}
+		rows, err := db.QueryContext(ctx, `
+SELECT guid, text, subject, date_read, date_delivered, is_read, is_delivered
+FROM messages
+WHERE guid IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var (
+				guid                    string
+				text, subject           *string
+				dateRead, dateDelivered *int64
+				isRead, isDelivered     sql.NullInt64
+			)
+			if err := rows.Scan(&guid, &text, &subject, &dateRead, &dateDelivered, &isRead, &isDelivered); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[guid] = persistedMutable{
+				text:          text,
+				subject:       subject,
+				dateRead:      dateRead,
+				dateDelivered: dateDelivered,
+				isRead:        isRead.Valid && isRead.Int64 != 0,
+				isDelivered:   isDelivered.Valid && isDelivered.Int64 != 0,
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+	return out, nil
 }
 
-func getMessageStateTx(tx *sql.Tx, guid string) (store.MessageState, bool, error) {
-	var (
-		isRead        sql.NullInt64
-		dateRead      sql.NullInt64
-		isDelivered   sql.NullInt64
-		dateDelivered sql.NullInt64
-		dateEdited    sql.NullInt64
-		dateRetracted sql.NullInt64
-		errorCode     sql.NullInt64
-		fingerprint   string
-		updatedAt     int64
-	)
-	err := tx.QueryRow(`
-SELECT is_read, date_read, is_delivered, date_delivered, date_edited, date_retracted, error, fingerprint, updated_at
-FROM message_state WHERE guid = ?`, guid).Scan(
-		&isRead, &dateRead, &isDelivered, &dateDelivered, &dateEdited, &dateRetracted, &errorCode, &fingerprint, &updatedAt,
-	)
-	if err == sql.ErrNoRows {
-		return store.MessageState{}, false, nil
+func loadMessageStatesByGUID(ctx context.Context, db *sql.DB, guids []string) (map[string]store.MessageState, error) {
+	out := make(map[string]store.MessageState, len(guids))
+	for start := 0; start < len(guids); start += sqlVariableChunkSize {
+		end := min(start+sqlVariableChunkSize, len(guids))
+		chunk := guids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, g := range chunk {
+			args[i] = g
+		}
+		rows, err := db.QueryContext(ctx, `
+SELECT guid, is_read, date_read, is_delivered, date_delivered, date_edited, date_retracted, error
+FROM message_state
+WHERE guid IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var (
+				guid          string
+				isRead        sql.NullInt64
+				dateRead      sql.NullInt64
+				isDelivered   sql.NullInt64
+				dateDelivered sql.NullInt64
+				dateEdited    sql.NullInt64
+				dateRetracted sql.NullInt64
+				errorCode     sql.NullInt64
+			)
+			if err := rows.Scan(&guid, &isRead, &dateRead, &isDelivered, &dateDelivered, &dateEdited, &dateRetracted, &errorCode); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[guid] = store.MessageState{
+				IsRead:        isRead.Valid && isRead.Int64 != 0,
+				DateRead:      nullToPtr(dateRead),
+				IsDelivered:   isDelivered.Valid && isDelivered.Int64 != 0,
+				DateDelivered: nullToPtr(dateDelivered),
+				DateEdited:    nullToPtr(dateEdited),
+				DateRetracted: nullToPtr(dateRetracted),
+				ErrorCode:     errorCode.Int64,
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
-	if err != nil {
-		return store.MessageState{}, false, err
-	}
-	return store.MessageState{
-		IsRead:        isRead.Valid && isRead.Int64 != 0,
-		DateRead:      nullToPtr(dateRead),
-		IsDelivered:   isDelivered.Valid && isDelivered.Int64 != 0,
-		DateDelivered: nullToPtr(dateDelivered),
-		DateEdited:    nullToPtr(dateEdited),
-		DateRetracted: nullToPtr(dateRetracted),
-		ErrorCode:     errorCode.Int64,
-	}, true, nil
+	return out, nil
 }
 
-func upsertMessageStateTx(tx *sql.Tx, guid string, state store.MessageState, fingerprint string, now int64) error {
-	_, err := tx.Exec(`
+func mutableFromRow(row store.MessageUpdateRow) persistedMutable {
+	return persistedMutable{
+		text:          row.Text,
+		subject:       row.Subject,
+		dateRead:      row.DateRead,
+		dateDelivered: row.DateDelivered,
+		isRead:        row.IsRead,
+		isDelivered:   row.IsDelivered,
+	}
+}
+
+func mutableDiffers(p persistedMutable, row store.MessageUpdateRow) bool {
+	return !ptrStringEqual(p.text, row.Text) ||
+		!ptrStringEqual(p.subject, row.Subject) ||
+		!ptrInt64Equal(p.dateRead, row.DateRead) ||
+		!ptrInt64Equal(p.dateDelivered, row.DateDelivered) ||
+		p.isRead != row.IsRead ||
+		p.isDelivered != row.IsDelivered
+}
+
+func diffPersistedMutable(p persistedMutable, row store.MessageUpdateRow, caps store.SchemaCapabilities) []string {
+	var fields []string
+	if caps.EditedMessages && (!ptrStringEqual(p.text, row.Text) || !ptrStringEqual(p.subject, row.Subject)) {
+		fields = append(fields, store.ChangeText)
+	}
+	if caps.ReadStatus && p.isRead != row.IsRead {
+		fields = append(fields, store.ChangeIsRead)
+	}
+	if caps.ReadStatus && !ptrInt64Equal(p.dateRead, row.DateRead) {
+		fields = append(fields, store.ChangeDateRead)
+	}
+	if caps.DeliveredStatus && p.isDelivered != row.IsDelivered {
+		fields = append(fields, store.ChangeIsDelivered)
+	}
+	if caps.DeliveredStatus && !ptrInt64Equal(p.dateDelivered, row.DateDelivered) {
+		fields = append(fields, store.ChangeDateDelivered)
+	}
+	return fields
+}
+
+func ptrStringEqual(a, b *string) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func ptrInt64Equal(a, b *int64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+const upsertMessageStateSQL = `
 INSERT INTO message_state (
 	guid, is_read, date_read, is_delivered, date_delivered, date_edited, date_retracted, error, fingerprint, updated_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -238,7 +436,10 @@ ON CONFLICT(guid) DO UPDATE SET
 	error = excluded.error,
 	fingerprint = excluded.fingerprint,
 	updated_at = excluded.updated_at;
-`,
+`
+
+func upsertMessageStateTx(tx *sql.Tx, guid string, state store.MessageState, fingerprint string, now int64) error {
+	_, err := tx.Exec(upsertMessageStateSQL,
 		guid,
 		boolToInt(state.IsRead),
 		state.DateRead,
@@ -253,66 +454,10 @@ ON CONFLICT(guid) DO UPDATE SET
 	return err
 }
 
-func updateMessageMutableTx(tx *sql.Tx, row store.MessageUpdateRow) (int64, error) {
-	res, err := tx.Exec(`
-UPDATE messages SET
-	text = ?,
-	subject = ?,
-	date_read = ?,
-	date_delivered = ?,
-	is_read = ?,
-	is_delivered = ?
-WHERE guid = ? AND (
- text IS NOT ? OR subject IS NOT ? OR date_read IS NOT ? OR date_delivered IS NOT ?
- OR is_read IS NOT ? OR is_delivered IS NOT ?
-);
-`,
-		row.Text,
-		row.Subject,
-		row.DateRead,
-		row.DateDelivered,
-		boolToInt(row.IsRead),
-		boolToInt(row.IsDelivered),
-		row.GUID,
-		row.Text, row.Subject, row.DateRead, row.DateDelivered, boolToInt(row.IsRead), boolToInt(row.IsDelivered),
-	)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 func nullToPtr(v sql.NullInt64) *int64 {
 	if !v.Valid {
 		return nil
 	}
 	out := v.Int64
 	return &out
-}
-
-// The persistent state fingerprint may already be current while relay.messages
-// was left stale by an older release. Compare only fields supported by source.
-func persistedMutableDiffTx(tx *sql.Tx, row store.MessageUpdateRow, caps store.SchemaCapabilities) ([]string, error) {
-	var text, read, dateRead, delivered, dateDelivered bool
-	err := tx.QueryRow(`SELECT (text IS NOT ? OR subject IS NOT ?),is_read IS NOT ?,date_read IS NOT ?,is_delivered IS NOT ?,date_delivered IS NOT ? FROM messages WHERE guid=?`, row.Text, row.Subject, boolToInt(row.IsRead), row.DateRead, boolToInt(row.IsDelivered), row.DateDelivered, row.GUID).Scan(&text, &read, &dateRead, &delivered, &dateDelivered)
-	if err != nil {
-		return nil, err
-	}
-	var fields []string
-	if caps.EditedMessages && text {
-		fields = append(fields, store.ChangeText)
-	}
-	if caps.ReadStatus && read {
-		fields = append(fields, store.ChangeIsRead)
-	}
-	if caps.ReadStatus && dateRead {
-		fields = append(fields, store.ChangeDateRead)
-	}
-	if caps.DeliveredStatus && delivered {
-		fields = append(fields, store.ChangeIsDelivered)
-	}
-	if caps.DeliveredStatus && dateDelivered {
-		fields = append(fields, store.ChangeDateDelivered)
-	}
-	return fields, nil
 }

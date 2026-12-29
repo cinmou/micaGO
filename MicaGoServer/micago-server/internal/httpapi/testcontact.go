@@ -22,10 +22,6 @@ type testContactStore interface {
 	TestContactWelcome(ctx context.Context) (*store.MessageJSON, error)
 }
 
-// SetTestContactService wires the offline test-contact loopback. Nil means the
-// endpoints report it as unavailable and the chat simply never exists.
-func (h *Handlers) SetTestContactService(svc testContactStore) { h.testContact = svc }
-
 // GetTestContact reports whether the offline test contact is on.
 func (h *Handlers) GetTestContact(w http.ResponseWriter, r *http.Request) {
 	if h.testContact == nil {
@@ -66,9 +62,9 @@ func (h *Handlers) PutTestContact(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	if req.Enabled && h.send != nil && h.send.Events != nil {
+	if req.Enabled {
 		if msg, err := h.testContact.TestContactWelcome(r.Context()); err == nil && msg != nil {
-			_ = h.send.Events.Broadcast(r.Context(), realtime.Event{Type: "message:new", Data: *msg})
+			h.broadcast(r.Context(), realtime.Event{Type: "message:new", Data: *msg})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -113,9 +109,7 @@ func (h *Handlers) PostTestContactInbound(w http.ResponseWriter, r *http.Request
 		writeInternalError(w)
 		return
 	}
-	if h.send != nil && h.send.Events != nil {
-		_ = h.send.Events.Broadcast(r.Context(), realtime.Event{Type: "message:new", Data: *msg})
-	}
+	h.broadcast(r.Context(), realtime.Event{Type: "message:new", Data: *msg})
 	h.dispatchTestContactNotification(r.Context(), *msg)
 	writeJSON(w, http.StatusOK, msg)
 }

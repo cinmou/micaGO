@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"micagoserver/internal/config"
 	"micagoserver/internal/relaydb"
 	"micagoserver/internal/store"
 )
@@ -139,9 +138,11 @@ func TestMergedHistoryBackfillsGapBetweenLongSeparatedAccounts(t *testing.T) {
 	}
 
 	fullSrc := &multiRouteSyncSource{chats: chats, messages: allChatDB}
-	h := NewHandlers(db, nil, nil, nil, "", nil, nil, config.Config{}, StatusDeps{})
-	h.SetHistoryBackfiller(func(ctx context.Context, routes []string, beforeDate, beforeRowID *int64, limit int) (int, error) {
-		return relaydb.BackfillHistoryBefore(ctx, db, fullSrc, routes, beforeDate, beforeRowID, limit)
+	h := NewHandlers(Deps{
+		Queries: db,
+		HistoryBackfill: func(ctx context.Context, routes []string, beforeDate, beforeRowID *int64, limit int) (int, error) {
+			return relaydb.BackfillHistoryBefore(ctx, db, fullSrc, routes, beforeDate, beforeRowID, limit)
+		},
 	})
 
 	// Walk every page with limit=5 from newest to oldest.

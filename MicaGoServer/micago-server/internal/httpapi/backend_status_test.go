@@ -38,17 +38,20 @@ func TestGetServerStatusReportsBackendIdentityAndSettings(t *testing.T) {
 		IncludeSMS:            true,
 	}
 
-	handlers := NewHandlers(
-		&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{},
-		config.Config{HTTPAddr: "127.0.0.1:3000"},
-		StatusDeps{
+	handlers := NewHandlers(Deps{
+		Queries: &stubQueries{},
+		Logger:  log.New(io.Discard, "", 0),
+		Devices: &stubDeviceStore{},
+		Notify:  stubNotifier{},
+		Config:  config.Config{HTTPAddr: "127.0.0.1:3000"},
+		Status: StatusDeps{
 			APIStore: "relaydb",
 			Backend:  backend,
 			SyncSettings: func(context.Context) *store.ServerSyncSettings {
 				return settings
 			},
 		},
-	)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/server/status", nil)
 	rec := httptest.NewRecorder()

@@ -16,10 +16,6 @@ type lanVisibilityService interface {
 	SetLANPreferences(context.Context, []string, map[string]bool) error
 }
 
-func (h *Handlers) SetLANVisibility(service lanVisibilityService, events eventBroadcaster) {
-	h.lanVisibility = service
-	h.lanVisibilityEvents = events
-}
 func (h *Handlers) PutLANVisibility(w http.ResponseWriter, r *http.Request) {
 	if h.lanVisibility == nil {
 		writeInternalError(w)
@@ -66,8 +62,8 @@ func (h *Handlers) PutLANVisibility(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := h.buildServerURLs()
-	if result.ConnectionRevision != before && h.lanVisibilityEvents != nil {
-		_ = h.lanVisibilityEvents.Broadcast(r.Context(), realtime.Event{Type: "connection:updated", Data: map[string]any{"connectionRevision": result.ConnectionRevision}})
+	if result.ConnectionRevision != before {
+		h.broadcast(r.Context(), realtime.ConnectionUpdatedEvent(result.ConnectionRevision, "lan_visibility"))
 	}
 	writeJSON(w, http.StatusOK, result)
 }

@@ -30,10 +30,18 @@ func newWebUITestServer(t *testing.T) (http.Handler, *relaydb.DB, string) {
 
 	auth := httpapi.NewDeviceAuth(db, hub, adminToken, "fp-test")
 	cfg := config.Config{HTTPAddr: "127.0.0.1:3000", AuthToken: adminToken}
-	handlers := httpapi.NewHandlers(db, nil, nil, db, "", db, nil, cfg, httpapi.StatusDeps{})
-	handlers.SetReadState(db, hub)
-	handlers.SetChatPreferences(db, hub)
-	handlers.SetSecurity(auth, "3001", "fp-test")
+	handlers := httpapi.NewHandlers(httpapi.Deps{
+		Queries:        db,
+		Attachments:    db,
+		Devices:        db,
+		Config:         cfg,
+		Events:         hub,
+		ReadState:      db,
+		ChatPrefs:      db,
+		DeviceAuth:     auth,
+		TLSPort:        "3001",
+		TLSFingerprint: "fp-test",
+	})
 	return httpapi.NewRouter(handlers, hub, auth), db, adminToken
 }
 
@@ -145,6 +153,43 @@ func TestWebUILoginCookieLeastPrivilegeAndLogout(t *testing.T) {
 	handler.ServeHTTP(chatsRec, chatsReq)
 	if chatsRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/chats with web cookie = %d: %s", chatsRec.Code, chatsRec.Body.String())
+	}
+
+	// GET & same-origin PATCH /api/chat-preferences succeed with web cookie
+	prefsGetReq := httptest.NewRequest(http.MethodGet, "/api/chat-preferences", nil)
+	prefsGetReq.AddCookie(sessionCookie)
+	prefsGetRec := httptest.NewRecorder()
+	handler.ServeHTTP(prefsGetRec, prefsGetReq)
+	if prefsGetRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/chat-preferences with web cookie = %d: %s", prefsGetRec.Code, prefsGetRec.Body.String())
+	}
+	var prefsSnap struct {
+		ServerID string `json:"serverId"`
+	}
+	if err := json.Unmarshal(prefsGetRec.Body.Bytes(), &prefsSnap); err != nil {
+		t.Fatalf("decode chat-preferences: %v", err)
+	}
+	prefsPatchBody := `{"serverId":"` + prefsSnap.ServerID + `","mutationId":"web-hide-1","changes":[{"chatGuid":"chat-a","hidden":true,"baseRevision":0}]}`
+	prefsPatchReq := httptest.NewRequest(http.MethodPatch, "/api/chat-preferences", strings.NewReader(prefsPatchBody))
+	prefsPatchReq.Host = "msg.example.com"
+	prefsPatchReq.Header.Set("Origin", "https://msg.example.com")
+	prefsPatchReq.Header.Set("Content-Type", "application/json")
+	prefsPatchReq.AddCookie(sessionCookie)
+	prefsPatchRec := httptest.NewRecorder()
+	handler.ServeHTTP(prefsPatchRec, prefsPatchReq)
+	if prefsPatchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/chat-preferences with web cookie = %d: %s", prefsPatchRec.Code, prefsPatchRec.Body.String())
+	}
+
+	// Cross-origin PATCH /api/chat-preferences with web cookie is rejected with 403
+	prefsCsrfReq := httptest.NewRequest(http.MethodPatch, "/api/chat-preferences", strings.NewReader(prefsPatchBody))
+	prefsCsrfReq.Host = "msg.example.com"
+	prefsCsrfReq.Header.Set("Origin", "https://evil.example.net")
+	prefsCsrfReq.AddCookie(sessionCookie)
+	prefsCsrfRec := httptest.NewRecorder()
+	handler.ServeHTTP(prefsCsrfRec, prefsCsrfReq)
+	if prefsCsrfRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin PATCH /api/chat-preferences = %d, want 403", prefsCsrfRec.Code)
 	}
 
 	// Forbidden admin/management routes return 403 for web session

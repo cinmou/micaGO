@@ -34,9 +34,14 @@ func debugSample() []store.DebugMessageJSON {
 }
 
 func newDebugHandlers(rows []store.DebugMessageJSON) (*Handlers, *fakeDebugService) {
-	h := newTestHandlers(&stubQueries{})
 	svc := &fakeDebugService{rows: rows}
-	h.SetDebugService(svc, map[string]bool{"item_type": true})
+	h := NewHandlers(Deps{
+		Queries:      &stubQueries{},
+		Devices:      &stubDeviceStore{},
+		Notify:       stubNotifier{},
+		Debug:        svc,
+		DebugColumns: map[string]bool{"item_type": true},
+	})
 	return h, svc
 }
 

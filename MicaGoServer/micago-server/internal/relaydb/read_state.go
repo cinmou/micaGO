@@ -44,21 +44,21 @@ func (db *DB) ReadState(ctx context.Context) (store.ReadState, error) {
 }
 
 // MAX makes retries idempotent and concurrent/offline reads commutative.
-func (db *DB) AdvanceReadState(ctx context.Context, request store.ReadStateMutation) (store.ReadState, error) {
+func (db *DB) AdvanceReadState(ctx context.Context, request store.ReadStateMutation) (store.ReadState, bool, error) {
 	tx, err := db.sqlDB.BeginTx(ctx, nil)
 	if err != nil {
-		return store.ReadState{}, err
+		return store.ReadState{}, false, err
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, "UPDATE read_state SET revision=revision WHERE id=1"); err != nil {
-		return store.ReadState{}, err
+		return store.ReadState{}, false, err
 	}
 	result, err := readState(ctx, tx)
 	if err != nil {
-		return result, err
+		return result, false, err
 	}
 	if request.ServerID != result.ServerID {
-		return result, ErrPreferenceScope
+		return result, false, ErrPreferenceScope
 	}
 	current := map[string]store.ReadPosition{}
 	for _, row := range result.Data {
@@ -91,7 +91,7 @@ func (db *DB) AdvanceReadState(ctx context.Context, request store.ReadStateMutat
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO read_positions(chat_guid,read_through,marked_unread,unread_revision) VALUES(?,?,?,?)
    ON CONFLICT(chat_guid) DO UPDATE SET read_through=excluded.read_through,marked_unread=excluded.marked_unread,unread_revision=excluded.unread_revision`, row.ChatGUID, at, marked, revision); err != nil {
-			return result, err
+			return result, false, err
 		}
 		markedCopy := marked
 		current[row.ChatGUID] = store.ReadPosition{
@@ -104,12 +104,12 @@ func (db *DB) AdvanceReadState(ctx context.Context, request store.ReadStateMutat
 	}
 	if changed {
 		if _, err = tx.ExecContext(ctx, "UPDATE read_state SET revision=revision+1 WHERE id=1"); err != nil {
-			return result, err
+			return result, false, err
 		}
 	}
 	result, err = readState(ctx, tx)
 	if err != nil {
-		return result, err
+		return result, false, err
 	}
-	return result, tx.Commit()
+	return result, changed, tx.Commit()
 }

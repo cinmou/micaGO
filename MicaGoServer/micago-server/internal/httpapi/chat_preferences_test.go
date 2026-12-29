@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"log"
-	"micagoserver/internal/config"
 	"micagoserver/internal/relaydb"
 	"micagoserver/internal/store"
 	"net/http"
@@ -20,8 +19,7 @@ func TestChatPreferenceHTTPContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	h := NewHandlers(&stubQueries{}, log.New(io.Discard, "", 0), nil, nil, "", &stubDeviceStore{}, stubNotifier{}, config.Config{}, StatusDeps{})
-	h.SetChatPreferences(db, nil)
+	h := NewHandlers(Deps{Queries: &stubQueries{}, Logger: log.New(io.Discard, "", 0), Devices: &stubDeviceStore{}, Notify: stubNotifier{}, ChatPrefs: db})
 	router := NewRouter(h, nil, newTestAuth(t, "test-token"))
 	call := func(method, path, body string, auth bool) *httptest.ResponseRecorder {
 		r := newLocalRequest(method, path, strings.NewReader(body))

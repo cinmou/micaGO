@@ -93,26 +93,43 @@ func (db *DB) ListChats(ctx context.Context, limit, offset int, withArchived boo
 		return nil, err
 	}
 	effectiveDebug := includeDebug || settings.IncludeDebugInNormal
-	// Per-chat renderable summary via correlated subqueries over the persisted
-	// is_debug_only flag. Chats whose only content is debug-only/noise are
-	// flagged and (by default) hidden from the normal client list.
+	// Per-chat renderable summary computed via CTEs (single aggregation +
+	// ROW_NUMBER() window) instead of repeated correlated subqueries.
 	query := `
+WITH msg_stats AS (
+  SELECT
+    chat_guid,
+    COUNT(*) AS total,
+    SUM(CASE WHEN COALESCE(is_debug_only, 0) = 0 AND COALESCE(is_reaction, 0) = 0 THEN 1 ELSE 0 END) AS renderable,
+    SUM(CASE WHEN service IN ('iMessage','iMessageLite') THEN 1 ELSE 0 END) AS imessage_count
+  FROM messages
+  GROUP BY chat_guid
+),
+latest_renderable AS (
+  SELECT
+    chat_guid, date_created, guid, text, service, is_from_me,
+    ROW_NUMBER() OVER (PARTITION BY chat_guid ORDER BY date_created DESC, source_rowid DESC) AS rn
+  FROM messages
+  WHERE COALESCE(is_debug_only, 0) = 0 AND COALESCE(is_reaction, 0) = 0
+)
 SELECT c.guid, c.chat_identifier, c.service_name, c.display_name, c.is_archived,
   c.style,
   COALESCE(c.participant_count, 0) AS participant_count,
   COALESCE(c.participants, '') AS participants,
-  (SELECT COUNT(*) FROM messages m WHERE m.chat_guid = c.guid) AS total,
-  (SELECT COUNT(*) FROM messages m WHERE m.chat_guid = c.guid AND COALESCE(m.is_debug_only, 0) = 0 AND COALESCE(m.is_reaction, 0) = 0) AS renderable,
-  (SELECT m.date_created FROM messages m WHERE m.chat_guid = c.guid AND COALESCE(m.is_debug_only, 0) = 0 AND COALESCE(m.is_reaction, 0) = 0 ORDER BY m.date_created DESC, m.source_rowid DESC LIMIT 1) AS latest_at,
-  (SELECT m.guid FROM messages m WHERE m.chat_guid = c.guid AND COALESCE(m.is_debug_only, 0) = 0 AND COALESCE(m.is_reaction, 0) = 0 ORDER BY m.date_created DESC, m.source_rowid DESC LIMIT 1) AS latest_guid,
-  (SELECT m.text FROM messages m WHERE m.chat_guid = c.guid AND COALESCE(m.is_debug_only, 0) = 0 AND COALESCE(m.is_reaction, 0) = 0 ORDER BY m.date_created DESC, m.source_rowid DESC LIMIT 1) AS latest_text,
-  (SELECT m.service FROM messages m WHERE m.chat_guid = c.guid AND COALESCE(m.is_debug_only, 0) = 0 AND COALESCE(m.is_reaction, 0) = 0 ORDER BY m.date_created DESC, m.source_rowid DESC LIMIT 1) AS latest_service,
-  (SELECT m.is_from_me FROM messages m WHERE m.chat_guid = c.guid AND COALESCE(m.is_debug_only, 0) = 0 AND COALESCE(m.is_reaction, 0) = 0 ORDER BY m.date_created DESC, m.source_rowid DESC LIMIT 1) AS latest_from_me,
-  (SELECT COUNT(*) FROM messages m WHERE m.chat_guid = c.guid AND m.service IN ('iMessage','iMessageLite')) AS imessage_count
+  COALESCE(ms.total, 0) AS total,
+  COALESCE(ms.renderable, 0) AS renderable,
+  lr.date_created AS latest_at,
+  lr.guid AS latest_guid,
+  lr.text AS latest_text,
+  lr.service AS latest_service,
+  lr.is_from_me AS latest_from_me,
+  COALESCE(ms.imessage_count, 0) AS imessage_count
 FROM chats c
+LEFT JOIN msg_stats ms ON ms.chat_guid = c.guid
+LEFT JOIN latest_renderable lr ON lr.chat_guid = c.guid AND lr.rn = 1
 WHERE (? = 1 OR COALESCE(c.is_archived, 0) = 0)
   AND (? = 'all' OR c.service_name = ?)
-ORDER BY COALESCE(latest_at, 0) DESC, c.updated_at DESC;
+ORDER BY COALESCE(lr.date_created, 0) DESC, c.updated_at DESC;
 `
 	var rows *sql.Rows
 	if service == "unknown" {
@@ -227,6 +244,45 @@ func isGroupChat(guid string, style sql.NullInt64, participantCount int64) bool 
 		return true
 	}
 	return strings.Contains(guid, ";+;")
+}
+
+// ListChatHandles returns all non-empty chat_identifier and participant handles
+// from non-archived chats without scanning the messages table.
+func (db *DB) ListChatHandles(ctx context.Context) ([]string, error) {
+	rows, err := db.sqlDB.QueryContext(ctx, `
+SELECT COALESCE(chat_identifier, ''), COALESCE(participants, '')
+FROM chats
+WHERE COALESCE(is_archived, 0) = 0;
+`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	seen := make(map[string]struct{})
+	var handles []string
+	add := func(raw string) {
+		h := strings.TrimSpace(raw)
+		if h == "" {
+			return
+		}
+		if _, ok := seen[h]; ok {
+			return
+		}
+		seen[h] = struct{}{}
+		handles = append(handles, h)
+	}
+	for rows.Next() {
+		var ident, participants string
+		if err := rows.Scan(&ident, &participants); err != nil {
+			return nil, err
+		}
+		add(ident)
+		for _, p := range splitParticipants(participants) {
+			add(p)
+		}
+	}
+	return handles, rows.Err()
 }
 
 func splitParticipants(raw string) []string {

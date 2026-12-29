@@ -20,7 +20,7 @@ func TestReadStateMonotonicScopeAndVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	patch := func(at int64) store.ReadState {
-		state, err := db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: initial.ServerID, Changes: []store.ReadPosition{{ChatGUID: "a", ReadThrough: at}}})
+		state, _, err := db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: initial.ServerID, Changes: []store.ReadPosition{{ChatGUID: "a", ReadThrough: at}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,10 +32,10 @@ func TestReadStateMonotonicScopeAndVisibility(t *testing.T) {
 	if first.Revision != second.Revision || retry.Revision != first.Revision || retry.Data[0].ReadThrough != 200 {
 		t.Fatal("older/replayed read changed state")
 	}
-	if _, err = db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: "other", Changes: []store.ReadPosition{{ChatGUID: "a", ReadThrough: 999}}}); !errors.Is(err, ErrPreferenceScope) {
+	if _, _, err = db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: "other", Changes: []store.ReadPosition{{ChatGUID: "a", ReadThrough: 999}}}); !errors.Is(err, ErrPreferenceScope) {
 		t.Fatal("accepted foreign read")
 	}
-	_, err = db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: initial.ServerID, Changes: []store.ReadPosition{{ChatGUID: "b", ReadThrough: 50}}})
+	_, _, err = db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: initial.ServerID, Changes: []store.ReadPosition{{ChatGUID: "b", ReadThrough: 50}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestManualUnreadCASAndReplay(t *testing.T) {
 	initial, _ := db.ReadState(ctx)
 	send := func(row store.ReadPosition) store.ReadPosition {
 		t.Helper()
-		state, err := db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: initial.ServerID, Changes: []store.ReadPosition{row}})
+		state, _, err := db.AdvanceReadState(ctx, store.ReadStateMutation{ServerID: initial.ServerID, Changes: []store.ReadPosition{row}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +109,7 @@ func TestAdvanceReadStateDuplicateChatGUIDInSingleBatch(t *testing.T) {
 
 	yes := true
 	rev1 := int64(1)
-	state, err := db.AdvanceReadState(ctx, store.ReadStateMutation{
+	state, _, err := db.AdvanceReadState(ctx, store.ReadStateMutation{
 		ServerID: initial.ServerID,
 		Changes: []store.ReadPosition{
 			{ChatGUID: "a", ReadThrough: 300},

@@ -14,13 +14,9 @@ import (
 
 type readStateService interface {
 	ReadState(context.Context) (store.ReadState, error)
-	AdvanceReadState(context.Context, store.ReadStateMutation) (store.ReadState, error)
+	AdvanceReadState(context.Context, store.ReadStateMutation) (store.ReadState, bool, error)
 }
 
-func (h *Handlers) SetReadState(service readStateService, events eventBroadcaster) {
-	h.readState = service
-	h.readStateEvents = events
-}
 func (h *Handlers) GetReadState(w http.ResponseWriter, r *http.Request) {
 	if h.readState == nil {
 		writeInternalError(w)
@@ -34,6 +30,7 @@ func (h *Handlers) GetReadState(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, result)
 }
+
 func (h *Handlers) PatchReadState(w http.ResponseWriter, r *http.Request) {
 	if h.readState == nil {
 		writeInternalError(w)
@@ -62,12 +59,7 @@ func (h *Handlers) PatchReadState(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[row.ChatGUID] = true
 	}
-	before, err := h.readState.ReadState(r.Context())
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	result, err := h.readState.AdvanceReadState(r.Context(), request)
+	result, changed, err := h.readState.AdvanceReadState(r.Context(), request)
 	if errors.Is(err, relaydb.ErrPreferenceScope) {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "read_server_changed"})
 		return
@@ -77,8 +69,8 @@ func (h *Handlers) PatchReadState(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	if result.Revision > before.Revision && h.readStateEvents != nil {
-		_ = h.readStateEvents.Broadcast(r.Context(), realtime.Event{Type: "read-state:changed", Data: map[string]any{"revision": result.Revision}})
+	if changed {
+		h.broadcast(r.Context(), realtime.RevisionEvent("read-state:changed", result.Revision))
 	}
 	writeJSON(w, http.StatusOK, result)
 }

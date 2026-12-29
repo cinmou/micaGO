@@ -15,14 +15,6 @@ type debugQueryService interface {
 	ListDebugRecentMessages(ctx context.Context, opts store.DebugListOptions, cols map[string]bool) ([]store.DebugMessageJSON, error)
 }
 
-// SetDebugService wires the debug message inspector source (live chat.db) plus
-// the set of available `message` columns used for capability-gated selection.
-// Nil disables GET /api/debug/recent-messages.
-func (h *Handlers) SetDebugService(svc debugQueryService, messageColumns map[string]bool) {
-	h.debug = svc
-	h.debugColumns = messageColumns
-}
-
 // DebugRecentMessagesResponse is the inspector payload. `groups` is present only
 // when a groupBy mode was requested. All fields are redaction-safe by
 // construction (no token, local paths, or tokenized URLs).

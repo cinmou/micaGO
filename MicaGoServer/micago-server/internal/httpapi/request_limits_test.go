@@ -23,7 +23,7 @@ func TestAuthenticatedRequestLimits(t *testing.T) {
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
 			called := false
-			handler := auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(200) }))
+			handler := auth.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(200) }))
 			r := newLocalRequest(http.MethodPost, tc.path, strings.NewReader("x"))
 			r.Pattern = tc.pattern
 			r.ContentLength = tc.size
@@ -40,7 +40,7 @@ func TestAuthenticatedRequestLimits(t *testing.T) {
 func TestChunkedBodyCannotBypassLimit(t *testing.T) {
 	auth := newTestAuth(t, "test-token")
 	var count int64
-	handler := auth.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := auth.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var err error
 		count, err = io.Copy(io.Discard, r.Body)
 		var tooLarge *http.MaxBytesError
