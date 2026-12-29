@@ -99,4 +99,9 @@ For source builds and architecture (maintained in Chinese), start with [Architec
 
 [BlueBubbles](https://github.com/BlueBubblesApp) and [imsg](https://imsg.sh) informed research into Messages behaviour; they are independent projects. Third-party graphics and libraries retain their [notices](MicaGoWindowsClient/THIRD-PARTY-NOTICES.md) and [symbol attribution](MicaGoFlutterClient/tool/compat_symbols/NOTICE.md).
 
+
+## Licence
+
+Code is licensed under [MIT](LICENSE).
+
 Made with ❤️ for everyone.
