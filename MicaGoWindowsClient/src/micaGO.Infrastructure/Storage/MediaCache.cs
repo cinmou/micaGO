@@ -19,11 +19,12 @@ public sealed class MediaCache : IDisposable
         Root = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "micaGO", "media_cache", "v1");
         Directory.CreateDirectory(Root);
         _maxBytes = maxBytes;
-        _ = Task.Run(PruneOnStartupAsync);
+        StartupPruneTask = Task.Run(PruneOnStartupAsync);
     }
 
     public string Root { get; }
     public bool AccessAllowed { get; set; } = true;
+    public Task StartupPruneTask { get; }
 
     private async Task PruneOnStartupAsync()
     {
@@ -59,6 +60,12 @@ public sealed class MediaCache : IDisposable
     {
         var file = new FileInfo(path);
         if (!file.Exists || file.Length == 0) return null;
+        if (DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromDays(30))
+        {
+            try { file.Delete(); }
+            catch (IOException) { }
+            return null;
+        }
         if (file.LastWriteTimeUtc < DateTime.UtcNow.AddMinutes(-1))
         {
             try { file.LastWriteTimeUtc = DateTime.UtcNow; }

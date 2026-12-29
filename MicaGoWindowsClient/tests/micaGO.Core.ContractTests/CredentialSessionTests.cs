@@ -132,7 +132,9 @@ internal static class CredentialSessionTests
             if (media.TryGetPath("broken") != null || directory.EnumerateFiles("*.part").Any())
                 throw new Exception("Interrupted download left partial content.");
             File.SetLastWriteTimeUtc(playable, DateTime.UtcNow.AddDays(-31));
+            media.Dispose();
             media = new MediaCache(directory.FullName);
+            await media.StartupPruneTask;
             if (File.Exists(playable)) throw new Exception("Expired cache entry survived restart.");
             media.AccessAllowed = false;
             try { media.TryGetPath("private"); throw new Exception("Rejected media cache remained readable."); }

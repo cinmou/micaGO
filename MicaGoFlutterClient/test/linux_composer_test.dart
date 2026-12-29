@@ -31,6 +31,8 @@ class _Store implements SecureStore {
 
 class _Cache extends LocalCacheStore {
   @override
+  Future<bool> hasOtherUnreadChats(Set<String> excludeGuids) async => false;
+  @override
   Future<List<ChatSummary>> listChats({
     bool includeDebug = false,
     bool includeHidden = false,

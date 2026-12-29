@@ -70,6 +70,9 @@ class _TestCache extends LocalCacheStore {
   Future<void> open() async {}
 
   @override
+  Future<bool> hasOtherUnreadChats(Set<String> excludeGuids) async => false;
+
+  @override
   Future<String?> readMetadata(String key) async => null;
 
   @override

@@ -59,6 +59,9 @@ class _TestCache extends LocalCacheStore {
   Future<void> writeMetadata(String key, String value) async {}
 
   @override
+  Future<bool> hasOtherUnreadChats(Set<String> excludeGuids) async => false;
+
+  @override
   Future<List<ChatSummary>> listChats({
     bool includeDebug = false,
     bool includeHidden = false,
