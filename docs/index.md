@@ -2,7 +2,7 @@
 
 **English** · [简体中文](index.zh-Hans.md) · [Project README](../README.md)
 
-User guides are maintained in British English and Simplified Chinese. Engineering documentation is maintained in Simplified Chinese while keeping exact code and API identifiers.
+User guides are maintained in English and Simplified Chinese. Engineering documentation is maintained in Simplified Chinese while keeping exact code and API identifiers.
 
 ## User guides
 

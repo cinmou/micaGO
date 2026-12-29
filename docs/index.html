@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -469,7 +469,7 @@ cd MicaGoFlutterClient/linux/packaging/aur &amp;&amp; makepkg -si</code></pre>
           }
           document.title = text(lang, "meta.title");
           if (meta) meta.setAttribute("content", text(lang, "meta.description"));
-          document.documentElement.lang = lang === "en" ? "en-GB" : lang;
+          document.documentElement.lang = lang;
           for (i = 0; i < buttons.length; i++) {
             buttons[i].setAttribute("aria-pressed", String(buttons[i].getAttribute("data-lang") === lang));
           }
