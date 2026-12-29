@@ -13,7 +13,7 @@
 [![Documentation](https://img.shields.io/badge/Documentation-0064E0?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/index.md)
 [![Website](https://img.shields.io/badge/Website-007AFF?style=for-the-badge)](https://micago.cinmou.uk)
 [![Getting started](https://img.shields.io/badge/Getting_started-0A1317?style=for-the-badge)](https://github.com/cinmou/micaGO/blob/main/docs/getting-started.md)
-[![Security](https://img.shields.io/badge/Security_model-31A24C?style=for-the-badge)](#security)
+[![Security model](https://img.shields.io/badge/Security_model-31A24C?style=for-the-badge)](#security)
 [![Releases](https://img.shields.io/badge/Releases-B89B5E?style=for-the-badge)](https://github.com/cinmou/micaGO/releases)
 
 </div>
