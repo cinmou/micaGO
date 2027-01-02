@@ -23,6 +23,7 @@ import '../settings/message_display_controller.dart';
 import 'avatar.dart';
 import 'chat_list_controller.dart';
 import 'chat_service.dart';
+import 'emoji_text.dart';
 import 'message_render.dart' show chatListPreviewText, chatTimestampLabel;
 import 'models/chat_summary.dart';
 import 'models/merged_chat.dart';
@@ -1581,7 +1582,7 @@ class _ChatRow extends StatelessWidget {
                         Row(
                           children: [
                             Flexible(
-                              child: Text(
+                              child: EmojiText(
                                 title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1629,7 +1630,7 @@ class _ChatRow extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 3),
-                        Text(
+                        EmojiText(
                           _subtitle(),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

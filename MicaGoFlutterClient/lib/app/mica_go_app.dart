@@ -12,7 +12,6 @@ import 'package:provider/provider.dart';
 import '../core/app_controller.dart';
 import '../core/l10n/app_localizations.dart';
 import '../core/theme_controller.dart';
-import '../core/platform/android_emoji_font.dart';
 import '../core/platform/linux_desktop.dart';
 import '../core/ui/glass_theme_widgets.dart';
 import '../features/contacts/contacts_service.dart';
@@ -94,10 +93,8 @@ class _MicaGoAppState extends State<MicaGoApp> {
           value: widget.messageDisplay,
         ),
       ],
-      child: ValueListenableBuilder<String?>(
-        valueListenable: AndroidUpdatedEmojiFont.loadedFamily,
-        builder: (context, updatedEmojiFont, _) => Consumer<ThemeController>(
-          builder: (context, theme, _) {
+      child: Consumer<ThemeController>(
+        builder: (context, theme, _) {
           return DynamicColorBuilder(
             builder: (lightDynamic, darkDynamic) {
               final dynamicAvailable = lightDynamic != null;
@@ -221,39 +218,23 @@ class _MicaGoAppState extends State<MicaGoApp> {
                 theme: theme.useLinuxTheme
                     ? MicaGoTheme.linux(Brightness.light)
                     : useMiuix
-                    ? MicaGoTheme.miuix(
-                        lightMiuix!,
-                        Brightness.light,
-                        extraEmojiFont: updatedEmojiFont,
-                      )
+                    ? MicaGoTheme.miuix(lightMiuix!, Brightness.light)
                     : useLiquidGlass
                     ? MicaGoTheme.liquidGlass(
                         lightScheme,
                         glassOpacity: theme.liquidGlassOpacity,
-                        extraEmojiFont: updatedEmojiFont,
                       )
-                    : MicaGoTheme.fromScheme(
-                        lightScheme,
-                        extraEmojiFont: updatedEmojiFont,
-                      ),
+                    : MicaGoTheme.fromScheme(lightScheme),
                 darkTheme: theme.useLinuxTheme
                     ? MicaGoTheme.linux(Brightness.dark)
                     : useMiuix
-                    ? MicaGoTheme.miuix(
-                        darkMiuix!,
-                        Brightness.dark,
-                        extraEmojiFont: updatedEmojiFont,
-                      )
+                    ? MicaGoTheme.miuix(darkMiuix!, Brightness.dark)
                     : useLiquidGlass
                     ? MicaGoTheme.liquidGlass(
                         darkScheme,
                         glassOpacity: theme.liquidGlassOpacity,
-                        extraEmojiFont: updatedEmojiFont,
                       )
-                    : MicaGoTheme.fromScheme(
-                        darkScheme,
-                        extraEmojiFont: updatedEmojiFont,
-                      ),
+                    : MicaGoTheme.fromScheme(darkScheme),
                 themeMode: theme.themeMode,
                 locale: theme.locale,
                 supportedLocales: const [
@@ -287,7 +268,6 @@ class _MicaGoAppState extends State<MicaGoApp> {
             },
           );
         },
-        ),
       ),
     );
   }

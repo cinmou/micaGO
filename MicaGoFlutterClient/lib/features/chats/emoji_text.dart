@@ -7,7 +7,9 @@
 /// Pure + unit-testable; intentionally not a full grapheme parser.
 library;
 
-import 'package:characters/characters.dart';
+import 'package:flutter/widgets.dart';
+
+import '../../core/platform/android_emoji_font.dart';
 
 // Extended_Pictographic covers the vast majority of emoji. Country flags are
 // different: they are made from two regional indicator code points, so handle
@@ -16,6 +18,7 @@ final RegExp _regionalIndicatorPair = RegExp(
   r'[\u{1F1E6}-\u{1F1FF}]{2}',
   unicode: true,
 );
+final RegExp _keycapEmoji = RegExp(r'^[0-9#*]\uFE0F?\u{20E3}$', unicode: true);
 
 // Strip the emoji "glue" code points (skin-tone modifiers, regional indicators,
 // ZWJ U+200D, variation selector U+FE0F, keycap U+20E3) so multi-codepoint emoji
@@ -28,6 +31,14 @@ final RegExp _emojiGlue = RegExp(
 // but Dart's runtime does (covered by emoji_text_test.dart).
 final RegExp _pictographic = RegExp(
   r'\p{Extended_Pictographic}',
+  unicode: true,
+);
+final RegExp _emojiPresentation = RegExp(
+  r'\p{Emoji_Presentation}',
+  unicode: true,
+);
+final RegExp _possibleEmoji = RegExp(
+  r'[\u{1F1E6}-\u{1F1FF}\u200D\uFE0F\u{20E3}]|\p{Emoji_Presentation}',
   unicode: true,
 );
 
@@ -51,15 +62,219 @@ int emojiCount(String text) =>
 bool _isEmojiCluster(String cluster) {
   if (_imageBackedEmoji.hasMatch(cluster)) return true;
   if (_regionalIndicatorPair.stringMatch(cluster) == cluster) return true;
-  if (RegExp(r'^[0-9#*]\uFE0F?\u{20E3}$', unicode: true).hasMatch(cluster)) {
-    return true;
-  }
+  if (_keycapEmoji.hasMatch(cluster)) return true;
   if (_pictographic.firstMatch(cluster) == null) return false;
   final stripped = cluster
       .replaceAll(_pictographic, '')
       .replaceAll(_emojiGlue, '')
       .replaceAll(RegExp(r'\s+'), '');
   return stripped.isEmpty;
+}
+
+/// Fast pre-check before grapheme splitting; returns false for pure ASCII and
+/// normal CJK/Latin text without emoji markers.
+bool mayContainEmoji(String text) {
+  for (var i = 0; i < text.length; i++) {
+    if (text.codeUnitAt(i) >= 0x80) {
+      return _possibleEmoji.hasMatch(text);
+    }
+  }
+  return false;
+}
+
+/// True when a single grapheme [cluster] should be rendered with Android's
+/// dynamically loaded updated emoji font.
+///
+/// NotoColorEmoji maps bare ASCII digits (`0-9`), `#`, `*`, and space
+/// (`U+0020`) for keycap sequences, so the font must never be placed on global
+/// or mixed-text fallback chains; isolating it to emoji-presentation clusters
+/// preserves 3D emoji while keeping digits and spaces in the normal text font.
+bool isEmojiFontCluster(String cluster) {
+  if (cluster.contains('\uFE0E') || _imageBackedEmoji.hasMatch(cluster)) {
+    return false;
+  }
+  if (_regionalIndicatorPair.stringMatch(cluster) == cluster) return true;
+  if (_keycapEmoji.hasMatch(cluster)) return true;
+  if (_emojiPresentation.hasMatch(cluster)) return true;
+  return _pictographic.hasMatch(cluster) &&
+      (cluster.contains('\uFE0F') || cluster.contains('\u200D'));
+}
+
+/// Appends [text] to [out], isolating emoji-presentation clusters onto
+/// [emojiFont]. Returns true if at least one emoji span was emitted.
+bool appendEmojiTextSpans(
+  List<InlineSpan> out,
+  String text, {
+  required String emojiFont,
+  TextStyle? baseStyle,
+}) {
+  if (text.isEmpty) return false;
+  if (!mayContainEmoji(text)) {
+    out.add(TextSpan(text: text, style: baseStyle));
+    return false;
+  }
+  final emojiStyle = (baseStyle ?? const TextStyle()).copyWith(
+    fontFamily: emojiFont,
+  );
+  final buffer = StringBuffer();
+  var inEmoji = false;
+  var foundEmoji = false;
+  void flush() {
+    if (buffer.isEmpty) return;
+    out.add(
+      TextSpan(
+        text: buffer.toString(),
+        style: inEmoji ? emojiStyle : baseStyle,
+      ),
+    );
+    buffer.clear();
+  }
+
+  for (final cluster in text.characters) {
+    final emoji = isEmojiFontCluster(cluster);
+    if (emoji) foundEmoji = true;
+    if (buffer.isNotEmpty && emoji != inEmoji) flush();
+    inEmoji = emoji;
+    buffer.write(cluster);
+  }
+  flush();
+  return foundEmoji;
+}
+
+/// Splits [text] into plain and emoji-font spans, or returns `null` when
+/// [text] contains no emoji clusters that need [emojiFont].
+List<InlineSpan>? buildEmojiTextSpans(
+  String text, {
+  required String emojiFont,
+  TextStyle? baseStyle,
+}) {
+  if (!mayContainEmoji(text)) return null;
+  final spans = <InlineSpan>[];
+  return appendEmojiTextSpans(
+        spans,
+        text,
+        emojiFont: emojiFont,
+        baseStyle: baseStyle,
+      )
+      ? spans
+      : null;
+}
+
+/// Drop-in [Text] for user-facing chat strings that may contain emoji.
+/// Renders plain [Text] unless Android's updated emoji font is loaded and
+/// [data] actually contains emoji clusters.
+class EmojiText extends StatelessWidget {
+  final String data;
+  final TextStyle? style;
+  final StrutStyle? strutStyle;
+  final TextAlign? textAlign;
+  final int? maxLines;
+  final TextOverflow? overflow;
+  final bool? softWrap;
+
+  const EmojiText(
+    this.data, {
+    super.key,
+    this.style,
+    this.strutStyle,
+    this.textAlign,
+    this.maxLines,
+    this.overflow,
+    this.softWrap,
+  });
+
+  Widget _plain() => Text(
+    data,
+    style: style,
+    strutStyle: strutStyle,
+    textAlign: textAlign,
+    maxLines: maxLines,
+    overflow: overflow,
+    softWrap: softWrap,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!mayContainEmoji(data)) return _plain();
+    return ValueListenableBuilder<String?>(
+      valueListenable: AndroidUpdatedEmojiFont.loadedFamily,
+      builder: (context, emojiFont, _) {
+        final spans = emojiFont == null
+            ? null
+            : buildEmojiTextSpans(data, emojiFont: emojiFont);
+        if (spans == null) return _plain();
+        return Text.rich(
+          TextSpan(style: style, children: spans),
+          strutStyle: strutStyle,
+          textAlign: textAlign,
+          maxLines: maxLines,
+          overflow: overflow,
+          softWrap: softWrap,
+        );
+      },
+    );
+  }
+}
+
+/// [TextEditingController] that isolates emoji clusters onto Android's updated
+/// emoji font without altering UTF-16 offsets or composing ranges.
+class EmojiTextEditingController extends TextEditingController {
+  EmojiTextEditingController({super.text}) {
+    AndroidUpdatedEmojiFont.loadedFamily.addListener(_onEmojiFontChanged);
+  }
+
+  void _onEmojiFontChanged() {
+    if (mayContainEmoji(text)) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    AndroidUpdatedEmojiFont.loadedFamily.removeListener(_onEmojiFontChanged);
+    super.dispose();
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final emojiFont = AndroidUpdatedEmojiFont.loadedFamily.value;
+    if (emojiFont == null || !mayContainEmoji(text)) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    if (!value.isComposingRangeValid || !withComposing) {
+      final spans = buildEmojiTextSpans(text, emojiFont: emojiFont);
+      return spans == null
+          ? TextSpan(style: style, text: text)
+          : TextSpan(style: style, children: spans);
+    }
+    final composingStyle =
+        style?.merge(const TextStyle(decoration: TextDecoration.underline)) ??
+        const TextStyle(decoration: TextDecoration.underline);
+    final spans = <InlineSpan>[];
+    appendEmojiTextSpans(
+      spans,
+      value.composing.textBefore(value.text),
+      emojiFont: emojiFont,
+    );
+    appendEmojiTextSpans(
+      spans,
+      value.composing.textInside(value.text),
+      emojiFont: emojiFont,
+      baseStyle: composingStyle,
+    );
+    appendEmojiTextSpans(
+      spans,
+      value.composing.textAfter(value.text),
+      emojiFont: emojiFont,
+    );
+    return TextSpan(style: style, children: spans);
+  }
 }
 
 /// BlueBubbles-style "big emoji": emoji-only with at most 3 emoji. These render

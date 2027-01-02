@@ -14,6 +14,7 @@ import 'package:mica_go/core/storage/media_cache.dart';
 import 'package:mica_go/features/chats/attachment_panel.dart';
 import 'package:mica_go/features/chats/attachment_views.dart';
 import 'package:mica_go/features/chats/emoji_catalog.dart';
+import 'package:mica_go/features/chats/emoji_text.dart';
 import 'package:mica_go/features/chats/image_input_helpers.dart';
 import 'package:mica_go/features/chats/message_thread_screen.dart'
     show withCompatSymbolFallback;
@@ -89,7 +90,7 @@ void main() {
       expect(AndroidUpdatedEmojiFont.loadedFamily.value, isNull);
     });
 
-    test('loads updated Android emoji font and wires theme fallback', () async {
+    test('loads updated Android emoji font without adding it to global theme fallback', () async {
       String? registeredFamily;
       int? registeredLength;
       final loaded = await AndroidUpdatedEmojiFont.loadIfAvailable(
@@ -111,14 +112,97 @@ void main() {
 
       final theme = MicaGoTheme.fromScheme(
         ColorScheme.fromSeed(seedColor: Colors.blue),
-        extraEmojiFont: loaded,
       );
       expect(
         theme.textTheme.bodyMedium?.fontFamilyFallback,
-        containsAllInOrder([
-          'MicaGoCompatSymbols',
-          AndroidUpdatedEmojiFont.familyName,
-        ]),
+        contains('MicaGoCompatSymbols'),
+      );
+      expect(
+        theme.textTheme.bodyMedium?.fontFamilyFallback,
+        isNot(contains(AndroidUpdatedEmojiFont.familyName)),
+      );
+    });
+
+    test('isolates updated Android emoji font to emoji clusters, never digits or spaces', () {
+      const font = AndroidUpdatedEmojiFont.familyName;
+      expect(
+        buildEmojiTextSpans('10.132.234.6:3001 73 ms #1 *0 © ❤︎', emojiFont: font),
+        isNull,
+      );
+
+      final spans = buildEmojiTextSpans(
+        '14:17 😀🔥 100 ms 1️⃣ 🇬🇧 ❤️‍🔥',
+        emojiFont: font,
+      );
+      expect(spans, isNotNull);
+      final entries = [
+        for (final span in spans!.cast<TextSpan>())
+          (span.text, span.style?.fontFamily),
+      ];
+      expect(entries, [
+        ('14:17 ', null),
+        ('😀🔥', font),
+        (' 100 ms ', null),
+        ('1️⃣', font),
+        (' ', null),
+        ('🇬🇧', font),
+        (' ', null),
+        ('❤️‍🔥', font),
+      ]);
+    });
+
+    testWidgets('EmojiText and EmojiTextEditingController isolate emoji spans', (
+      tester,
+    ) async {
+      AndroidUpdatedEmojiFont.loadedFamily.value =
+          AndroidUpdatedEmojiFont.familyName;
+      final controller = EmojiTextEditingController(text: '14:17 😀 ok');
+      addTearDown(controller.dispose);
+
+      late TextSpan composerSpan;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                composerSpan = controller.buildTextSpan(
+                  context: context,
+                  style: const TextStyle(fontSize: 16),
+                  withComposing: false,
+                );
+                return const Column(
+                  children: [
+                    EmojiText('10.132.234.6:3001'),
+                    EmojiText('Read • 14:17 😀'),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('10.132.234.6:3001'), findsOneWidget);
+      final emojiRich = tester.widget<Text>(
+        find.byWidgetPredicate(
+          (w) => w is Text && w.textSpan != null && w.textSpan!.toPlainText() == 'Read • 14:17 😀',
+        ),
+      );
+      final children = (emojiRich.textSpan! as TextSpan).children!.cast<TextSpan>();
+      expect(children.map((s) => (s.text, s.style?.fontFamily)).toList(), [
+        ('Read • 14:17 ', null),
+        ('😀', AndroidUpdatedEmojiFont.familyName),
+      ]);
+
+      expect(composerSpan.toPlainText(), '14:17 😀 ok');
+      final composerChildren = composerSpan.children!.cast<TextSpan>();
+      expect(
+        composerChildren.map((s) => (s.text, s.style?.fontFamily)).toList(),
+        [
+          ('14:17 ', null),
+          ('😀', AndroidUpdatedEmojiFont.familyName),
+          (' ok', null),
+        ],
       );
     });
 
@@ -341,19 +425,17 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    test('big-emoji text style preserves Android updated 3D emoji fallback', () {
+    test('withCompatSymbolFallback does not attach Android updated emoji globally', () {
       AndroidUpdatedEmojiFont.loadedFamily.value =
           AndroidUpdatedEmojiFont.familyName;
       final style = withCompatSymbolFallback(
         const TextStyle(fontSize: 86.4, height: 1.1),
-        inheritedFallback: const [
-          'MicaGoCompatSymbols',
-          AndroidUpdatedEmojiFont.familyName,
-        ],
+        inheritedFallback: const ['MicaGoCompatSymbols'],
       );
+      expect(style.fontFamilyFallback, contains('MicaGoCompatSymbols'));
       expect(
         style.fontFamilyFallback,
-        contains(AndroidUpdatedEmojiFont.familyName),
+        isNot(contains(AndroidUpdatedEmojiFont.familyName)),
       );
       expect(style.fontSize, 86.4);
     });

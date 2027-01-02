@@ -126,7 +126,7 @@ class MicaGoTheme {
 
   /// Builds a theme from a ready-made [ColorScheme] (used for Android 12+
   /// dynamic / Material You colors).
-  static ThemeData fromScheme(ColorScheme scheme, {String? extraEmojiFont}) {
+  static ThemeData fromScheme(ColorScheme scheme) {
     final inkWash =
         (scheme.primary == const Color(0xFF111111) &&
             scheme.brightness == Brightness.light) ||
@@ -138,7 +138,6 @@ class MicaGoTheme {
       fontFamily: isLinuxDesktop ? 'sans-serif' : null,
       fontFamilyFallback: [
         'MicaGoCompatSymbols',
-        if (extraEmojiFont != null && extraEmojiFont.isNotEmpty) extraEmojiFont,
         if (isLinuxDesktop) 'Noto Color Emoji',
       ],
       appBarTheme: const AppBarTheme(centerTitle: false),
@@ -220,9 +219,8 @@ class MicaGoTheme {
   static ThemeData liquidGlass(
     ColorScheme scheme, {
     double glassOpacity = 0.20,
-    String? extraEmojiFont,
   }) {
-    final base = fromScheme(scheme, extraEmojiFont: extraEmojiFont);
+    final base = fromScheme(scheme);
     final dark = scheme.brightness == Brightness.dark;
     final canvasColor = dark
         ? const Color(0xFF000000)
@@ -290,11 +288,7 @@ class MicaGoTheme {
   /// (used ONLY when Miuix theme is enabled). Uses authentic HyperOS surface
   /// hierarchy (`surface` canvas + borderless `MiuixSquircleBorder(16)` cards),
   /// hairline `dividerLine`, and 16dp squircle controls.
-  static ThemeData miuix(
-    MiuixColors miuix,
-    Brightness brightness, {
-    String? extraEmojiFont,
-  }) {
+  static ThemeData miuix(MiuixColors miuix, Brightness brightness) {
     final dark = brightness == Brightness.dark;
     final scheme =
         (dark ? const ColorScheme.dark() : const ColorScheme.light()).copyWith(
@@ -328,7 +322,7 @@ class MicaGoTheme {
           outlineVariant: miuix.dividerLine,
           surfaceTint: Colors.transparent,
         );
-    final base = fromScheme(scheme, extraEmojiFont: extraEmojiFont);
+    final base = fromScheme(scheme);
     final buttonShape = RoundedSuperellipseBorder(
       borderRadius: BorderRadius.circular(MiuixButtonDefaults.cornerRadius),
     );

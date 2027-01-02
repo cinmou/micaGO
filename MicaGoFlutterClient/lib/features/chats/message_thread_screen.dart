@@ -122,7 +122,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
   final Set<String> _knownMessageKeys = {};
   int _latestKnownTimestamp = 0;
   String? _lastTailItemKey;
-  final _composer = TextEditingController();
+  final _composer = EmojiTextEditingController();
   final _composerHasText = ValueNotifier<bool>(false);
   final Map<String, GlobalKey> _messageKeys = {};
   late final ConfettiController _confettiController;
@@ -1832,7 +1832,7 @@ class _MessageThreadScreenState extends State<MessageThreadScreen>
                 Row(
                   children: [
                     Flexible(
-                      child: Text(
+                      child: EmojiText(
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -5219,7 +5219,7 @@ class _MessageBubble extends StatelessWidget {
         if (showGroupSender && showSenderName && senderText.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(left: 2, bottom: 2, top: 2),
-            child: Text(
+            child: EmojiText(
               senderText,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -5697,7 +5697,7 @@ class _ReactionChips extends StatelessWidget {
           ),
         ],
       ),
-      child: Text(emojis.join(' '), style: const TextStyle(fontSize: 12)),
+      child: EmojiText(emojis.join(' '), style: const TextStyle(fontSize: 12)),
     );
   }
 }
@@ -5908,7 +5908,7 @@ class _ReplyPreviewBlock extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (reply.targetLoaded && reply.sender.isNotEmpty)
-                            Text(
+                            EmojiText(
                               reply.sender,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -5918,7 +5918,7 @@ class _ReplyPreviewBlock extends StatelessWidget {
                                     fontWeight: FontWeight.w700,
                                   ),
                             ),
-                          Text(
+                          EmojiText(
                             label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -6053,7 +6053,7 @@ class _SystemRow extends StatelessWidget {
                     ),
                   ),
                 Flexible(
-                  child: Text(
+                  child: EmojiText(
                     label,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -6253,11 +6253,21 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
   final List<TapGestureRecognizer> _recognizers = [];
   List<InlineSpan>? _spans;
   static final RegExp _shibuyaEmoji = RegExp(r'\uE50A');
+  bool _hasAndroidEmojiSpans = false;
 
   @override
   void initState() {
     super.initState();
+    AndroidUpdatedEmojiFont.loadedFamily.addListener(_onEmojiFontChanged);
     _spans = _buildSpans();
+  }
+
+  void _onEmojiFontChanged() {
+    if (!mayContainEmoji(widget.text)) return;
+    setState(() {
+      _disposeRecognizers();
+      _spans = _buildSpans();
+    });
   }
 
   @override
@@ -6273,6 +6283,7 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
 
   @override
   void dispose() {
+    AndroidUpdatedEmojiFont.loadedFamily.removeListener(_onEmojiFontChanged);
     _disposeRecognizers();
     super.dispose();
   }
@@ -6289,7 +6300,7 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
     final hasLinks = urlPreviewRegex.hasMatch(widget.text);
     final hasShibuya = _shibuyaEmoji.hasMatch(widget.text);
     Widget content(BuildContext textContext) {
-      if (!hasLinks && !hasShibuya) {
+      if (!hasLinks && !hasShibuya && !_hasAndroidEmojiSpans) {
         return Text(widget.text, style: textStyle);
       }
       var richStyle = DefaultTextStyle.of(textContext).style.merge(textStyle);
@@ -6313,6 +6324,19 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
 
   List<InlineSpan> _buildSpans() {
     final spans = <InlineSpan>[];
+    final emojiFont = AndroidUpdatedEmojiFont.loadedFamily.value;
+    var hasEmojiSpans = false;
+    void addPlain(String slice) {
+      if (slice.isEmpty) return;
+      if (emojiFont == null) {
+        spans.add(TextSpan(text: slice));
+        return;
+      }
+      if (appendEmojiTextSpans(spans, slice, emojiFont: emojiFont)) {
+        hasEmojiSpans = true;
+      }
+    }
+
     final tokens =
         [
           for (final match in urlPreviewRegex.allMatches(widget.text))
@@ -6336,7 +6360,7 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
     for (final token in tokens) {
       if (token.start < cursor) continue;
       if (token.start > cursor) {
-        spans.add(TextSpan(text: widget.text.substring(cursor, token.start)));
+        addPlain(widget.text.substring(cursor, token.start));
       }
       final raw = widget.text.substring(token.start, token.end);
       if (token.kind == _MessageTextTokenKind.shibuya) {
@@ -6371,8 +6395,9 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
       cursor = token.end;
     }
     if (cursor < widget.text.length) {
-      spans.add(TextSpan(text: widget.text.substring(cursor)));
+      addPlain(widget.text.substring(cursor));
     }
+    _hasAndroidEmojiSpans = hasEmojiSpans;
     return spans;
   }
 
@@ -6388,11 +6413,8 @@ class _LinkedMessageTextState extends State<_LinkedMessageText> {
 TextStyle withCompatSymbolFallback(
   TextStyle? style, {
   List<String>? inheritedFallback,
-  String? extraEmojiFont,
 }) {
   const compatFamily = 'MicaGoCompatSymbols';
-  final updatedEmoji =
-      extraEmojiFont ?? AndroidUpdatedEmojiFont.loadedFamily.value;
   final fallback = <String>[
     ...?style?.fontFamilyFallback,
     ...?inheritedFallback,
@@ -6410,7 +6432,6 @@ TextStyle withCompatSymbolFallback(
   return (style ?? const TextStyle()).copyWith(
     fontFamilyFallback: <String>{
       compatFamily,
-      if (updatedEmoji != null && updatedEmoji.isNotEmpty) updatedEmoji,
       ...fallback,
     }.toList(growable: false),
   );
@@ -7795,7 +7816,7 @@ class _EmojiPanelState extends State<EmojiPanel> {
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => widget.onPick(e),
                   child: Center(
-                    child: Text(e, style: const TextStyle(fontSize: 26)),
+                    child: EmojiText(e, style: const TextStyle(fontSize: 26)),
                   ),
                 ),
             ],
